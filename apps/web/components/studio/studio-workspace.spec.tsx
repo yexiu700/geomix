@@ -3794,4 +3794,100 @@ describe('StudioWorkspace 3-Pane UI (M4-A #331)', () => {
     // Sibling line pl_nas fact MUST NOT leak into Studio's active fact cache
     expect(document.body.textContent ?? '').not.toContain('8-bay 10GbE NAS');
   });
+
+  it('PR1: runs free full-article humanize modal from StudioWorkspace and applies rewritten markdown via PATCH', async () => {
+    const rewrittenMarkdown =
+      '星辰存储 DXP4800 实测满载噪音 18.5dB，放在客厅电视柜旁夜里也不算吵。\n\n## 核心参数\n\n待机功耗实测为 [待补充：如待机功耗 W]。';
+    const humanizeSpy = vi.spyOn(studioApi, 'humanizeArticle').mockResolvedValue({
+      markdown: rewrittenMarkdown,
+      preset: 'REVIEWER',
+      before: {
+        naturalness: 68,
+        hits: [],
+        stats: {
+          unitCount: 40,
+          sentenceCount: 2,
+          burstinessScore: 0.45,
+          emDashCount: 0,
+          emDashPer300: 0,
+          boldLeadBulletRatio: 0,
+          hitsPerThousand: 0,
+        },
+        summaryTags: ['大厂顾问黑话'],
+      },
+      after: {
+        naturalness: 92,
+        hits: [],
+        stats: {
+          unitCount: 42,
+          sentenceCount: 2,
+          burstinessScore: 0.55,
+          emDashCount: 0,
+          emDashPer300: 0,
+          boldLeadBulletRatio: 0,
+          hitsPerThousand: 0,
+        },
+        summaryTags: [],
+      },
+      factCheck: {
+        passed: true,
+        droppedSpecs: [],
+        inventedSpecs: [],
+        droppedSlots: [],
+        droppedImages: [],
+        droppedEntities: [],
+        tableCountChanged: false,
+      },
+      revertedBlocks: [],
+      geoScoreProtected: false,
+      complianceFlags: [],
+      model: 'fake-geo',
+      tokensIn: 80,
+      tokensOut: 110,
+    });
+    const updateSpy = vi.spyOn(studioApi, 'updateArticle').mockResolvedValue({
+      ...SAMPLE_ARTICLE,
+      contentMarkdown: rewrittenMarkdown,
+    });
+
+    useWorkspaceStore.setState({
+      brandsLoading: false,
+      brandsLoaded: true,
+      brands: [DUAL_BRAND],
+      activeBrandId: DUAL_BRAND.id,
+      activeMarket: 'CN',
+      productLines: [],
+      productLinesBrandId: DUAL_BRAND.id,
+      productLinesLoaded: true,
+      productLinesLoading: false,
+      activeProductLineId: null,
+    });
+
+    render(<StudioWorkspace />);
+
+    fireEvent.click(await screen.findByText(SAMPLE_ARTICLE.title));
+    expect(await screen.findByTestId('studio-naturalness-score')).toBeTruthy();
+    fireEvent.click(await screen.findByTestId('studio-humanize-btn'));
+
+    expect(await screen.findByTestId('studio-humanize-modal')).toBeTruthy();
+    await waitFor(() => {
+      expect(humanizeSpy).toHaveBeenCalledWith(
+        SAMPLE_ARTICLE.id,
+        { preset: 'REVIEWER' },
+        expect.anything(),
+      );
+    });
+
+    const applyBtn = await screen.findByTestId('studio-humanize-apply-btn');
+    await waitFor(() => expect((applyBtn as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(applyBtn);
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(SAMPLE_ARTICLE.id, {
+        title: SAMPLE_ARTICLE.title,
+        contentMarkdown: rewrittenMarkdown,
+      });
+      expect(mockNotifySuccess).toHaveBeenCalledWith('已应用去 AI 味润色');
+    });
+  });
 });

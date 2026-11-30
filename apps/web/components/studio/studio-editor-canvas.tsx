@@ -5,6 +5,8 @@ import {
   GEO_REWRITE_ACTIONS,
   extractMissingFactSlots,
   markdownToSanitizedHtml,
+  type AiTasteHit,
+  type AiTasteReport,
   type BrandFactSlot,
   type GeoArticleRecord,
   type GeoRewriteAction,
@@ -71,6 +73,8 @@ export type StudioEditorCanvasProps = {
   onOpenLeftDrawer?: () => void;
   onOpenRightDrawer?: () => void;
   onOpenBatchMissingFact?: () => void;
+  aiTasteReport?: AiTasteReport | null;
+  onOpenHumanize?: () => void;
 };
 
 type ViewMode = 'preview' | 'edit';
@@ -206,6 +210,109 @@ function highlightMissingFactHtml(
   return parts.join('');
 }
 
+function escapeHtmlAttr(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Splits sanitized HTML strictly on tag boundaries (`<[^>]+>`) so attributes,
+ * tags, code/pre blocks, and `.gm-studio-tbd-inline` spans are never altered.
+ */
+function highlightAiTasteHtml(sanitizedHtml: string, hits: readonly AiTasteHit[]): string {
+  if (!sanitizedHtml || hits.length === 0) return sanitizedHtml;
+
+  const phraseToLabel = new Map<string, string>();
+  for (const hit of hits) {
+    const clean = hit.excerpt.trim();
+    if (clean.length < 2 || clean.length > 120) continue;
+    const key = clean.toLowerCase();
+    if (!phraseToLabel.has(key)) {
+      phraseToLabel.set(key, hit.label);
+    }
+    if (phraseToLabel.size >= 40) break;
+  }
+  if (phraseToLabel.size === 0) return sanitizedHtml;
+
+  const escapedForms: string[] = [];
+  const escapedToMeta = new Map<string, { raw: string; label: string }>();
+  for (const [lowerKey, label] of phraseToLabel.entries()) {
+    const sample =
+      hits.find((h) => h.excerpt.trim().toLowerCase() === lowerKey)?.excerpt.trim() ?? lowerKey;
+    const htmlEscaped = sample
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+    const escKey = htmlEscaped.toLowerCase();
+    if (!escapedToMeta.has(escKey)) {
+      escapedToMeta.set(escKey, { raw: sample, label });
+      escapedForms.push(htmlEscaped);
+    }
+  }
+
+  escapedForms.sort((a, b) => b.length - a.length);
+  const matcher = new RegExp(escapedForms.map(escapeRegExp).join('|'), 'gi');
+
+  const parts = sanitizedHtml.split(/(<[^>]+>)/g);
+  const skipStack: string[] = [];
+
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i];
+    if (!part) continue;
+
+    if (i % 2 === 1) {
+      const closeMatch = /^<\/([a-z0-9]+)/i.exec(part);
+      if (closeMatch) {
+        const tag = closeMatch[1]!.toLowerCase();
+        for (let k = skipStack.length - 1; k >= 0; k -= 1) {
+          if (skipStack[k] === tag || (tag === 'span' && skipStack[k] === 'tbd-span')) {
+            skipStack.splice(k, 1);
+            break;
+          }
+        }
+        continue;
+      }
+
+      if (/\/>$/.test(part)) continue;
+      const openMatch = /^<([a-z0-9]+)\b/i.exec(part);
+      if (openMatch) {
+        const tag = openMatch[1]!.toLowerCase();
+        if (
+          tag === 'code' ||
+          tag === 'pre' ||
+          tag === 'script' ||
+          tag === 'style' ||
+          tag === 'mark'
+        ) {
+          skipStack.push(tag);
+        } else if (tag === 'span' && part.includes('gm-studio-tbd-inline')) {
+          skipStack.push('tbd-span');
+        }
+      }
+      continue;
+    }
+
+    if (skipStack.length > 0) continue;
+
+    parts[i] = part.replace(matcher, (matched) => {
+      const meta = escapedToMeta.get(matched.toLowerCase());
+      const rawExcerpt = meta?.raw ?? decodeStandardHtmlEntities(matched);
+      const label = meta?.label ?? '疑似 AI 套话';
+      return `<mark class="gm-studio-ai-smell-mark" data-ai-excerpt="${escapeHtmlAttr(rawExcerpt)}" title="${escapeHtmlAttr(label)}" role="button" tabindex="0">${matched}</mark>`;
+    });
+  }
+
+  return parts.join('');
+}
+
 function clampBubbleCoords(rawLeft: number, rawTop: number): { left: number; top: number } {
   if (typeof window === 'undefined') {
     return { left: rawLeft, top: rawTop };
@@ -246,8 +353,11 @@ export function StudioEditorCanvas({
   onOpenLeftDrawer,
   onOpenRightDrawer,
   onOpenBatchMissingFact,
+  aiTasteReport = null,
+  onOpenHumanize,
 }: StudioEditorCanvasProps): JSX.Element {
   const [viewMode, setViewMode] = useState<ViewMode>('preview');
+  const [highlightAiTaste, setHighlightAiTaste] = useState(false);
   const [openSlotKey, setOpenSlotKey] = useState<string | null>(null);
   const [slotInputValue, setSlotInputValue] = useState('');
   const [syncToFact, setSyncToFact] = useState(true);
@@ -283,8 +393,13 @@ export function StudioEditorCanvas({
       markdownToSanitizedHtml(effectiveMarkdown),
       resolveMediaUrl,
     );
-    return streaming ? sanitized : highlightMissingFactHtml(sanitized, missingSlots);
-  }, [effectiveMarkdown, missingSlots, streaming]);
+    if (streaming) return sanitized;
+    const withTbd = highlightMissingFactHtml(sanitized, missingSlots);
+    if (!highlightAiTaste || !aiTasteReport || aiTasteReport.hits.length === 0) {
+      return withTbd;
+    }
+    return highlightAiTasteHtml(withTbd, aiTasteReport.hits);
+  }, [effectiveMarkdown, missingSlots, streaming, highlightAiTaste, aiTasteReport]);
 
   const activeArticleIdRef = useRef<string | null>(article?.id ?? null);
   const streamingRef = useRef<boolean>(streaming);
@@ -300,6 +415,7 @@ export function StudioEditorCanvas({
     setOpenSlotKey(null);
     setSlotInputValue('');
     setRewritingAction(null);
+    setHighlightAiTaste(false);
   }, [article?.id, streaming]);
 
   useEffect(() => {
@@ -489,15 +605,30 @@ export function StudioEditorCanvas({
     }
   };
 
+  const triggerHumanizeForExcerpt = (excerpt: string) => {
+    const clean = excerpt.trim();
+    if (!clean || readOnly || streaming) return;
+    const lower = clean.toLowerCase();
+    const containingParagraph = paragraphs.find((p) => p.toLowerCase().includes(lower));
+    void handleTriggerRewrite('HUMANIZE', containingParagraph ?? clean);
+  };
+
   const handlePreviewClick = (e: ReactMouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
     const inlineTbd = target?.closest<HTMLElement>('.gm-studio-tbd-inline');
-    if (!inlineTbd) return;
-    const rawIdx = inlineTbd.getAttribute('data-tbd-index');
-    if (rawIdx === null) return;
-    const parsed = Number.parseInt(rawIdx, 10);
-    if (Number.isFinite(parsed) && parsed >= 0) {
-      openSlotByIndex(parsed);
+    if (inlineTbd) {
+      const rawIdx = inlineTbd.getAttribute('data-tbd-index');
+      if (rawIdx === null) return;
+      const parsed = Number.parseInt(rawIdx, 10);
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        openSlotByIndex(parsed);
+      }
+      return;
+    }
+    const aiMark = target?.closest<HTMLElement>('.gm-studio-ai-smell-mark');
+    if (aiMark) {
+      const excerpt = aiMark.getAttribute('data-ai-excerpt') ?? aiMark.textContent ?? '';
+      triggerHumanizeForExcerpt(excerpt);
     }
   };
 
@@ -505,13 +636,21 @@ export function StudioEditorCanvas({
     if (e.key !== 'Enter' && e.key !== ' ') return;
     const target = e.target as HTMLElement | null;
     const inlineTbd = target?.closest<HTMLElement>('.gm-studio-tbd-inline');
-    if (!inlineTbd) return;
-    const rawIdx = inlineTbd.getAttribute('data-tbd-index');
-    if (rawIdx === null) return;
-    const parsed = Number.parseInt(rawIdx, 10);
-    if (Number.isFinite(parsed) && parsed >= 0) {
+    if (inlineTbd) {
+      const rawIdx = inlineTbd.getAttribute('data-tbd-index');
+      if (rawIdx === null) return;
+      const parsed = Number.parseInt(rawIdx, 10);
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        e.preventDefault();
+        openSlotByIndex(parsed);
+      }
+      return;
+    }
+    const aiMark = target?.closest<HTMLElement>('.gm-studio-ai-smell-mark');
+    if (aiMark) {
       e.preventDefault();
-      openSlotByIndex(parsed);
+      const excerpt = aiMark.getAttribute('data-ai-excerpt') ?? aiMark.textContent ?? '';
+      triggerHumanizeForExcerpt(excerpt);
     }
   };
 
@@ -648,6 +787,30 @@ export function StudioEditorCanvas({
                 改写
               </Button>
             </Dropdown>
+          ) : null}
+          {article && !streaming && viewMode === 'preview' ? (
+            <Button
+              size="small"
+              type="default"
+              autoInsertSpace={false}
+              className={highlightAiTaste ? 'gm-studio-ai-toggle-active' : undefined}
+              aria-pressed={highlightAiTaste}
+              data-testid="studio-ai-taste-toggle-btn"
+              onClick={() => setHighlightAiTaste((v) => !v)}
+            >
+              标AI味
+            </Button>
+          ) : null}
+          {article && !streaming && onOpenHumanize && !readOnly ? (
+            <Button
+              size="small"
+              type="default"
+              autoInsertSpace={false}
+              data-testid="studio-humanize-btn"
+              onClick={onOpenHumanize}
+            >
+              去AI味
+            </Button>
           ) : null}
           {!isNarrowDrawerViewport && onToggleFocusMode ? (
             <Button

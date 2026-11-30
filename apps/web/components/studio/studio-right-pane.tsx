@@ -4,6 +4,8 @@ import {
   GEO_SCORE_DIMENSION_KEYS,
   UX_GLOSSARY_TOOLTIPS,
   UX_TERMS,
+  analyzeAiTaste,
+  type AiTasteReport,
   type BrandFactRecord,
   type GeoArticleRecord,
   type GeoMarket,
@@ -11,6 +13,7 @@ import {
 } from '@geomix/shared';
 import { Button, Progress, Tag, Tooltip } from 'antd';
 import type { JSX, ReactNode } from 'react';
+import { useMemo } from 'react';
 import { Explain, StatusBadge } from '../ui';
 
 export type StudioRightPaneProps = {
@@ -24,6 +27,9 @@ export type StudioRightPaneProps = {
   navigatingPublish?: boolean;
   onFocusMissingFacts?: () => void;
   onNavigatePublish?: () => void;
+  draftMarkdown?: string;
+  aiTasteReport?: AiTasteReport | null;
+  onOpenHumanize?: () => void;
   readOnly: boolean;
   evaluatorSlot?: ReactNode;
 };
@@ -46,10 +52,38 @@ export function StudioRightPane({
   navigatingPublish = false,
   onFocusMissingFacts,
   onNavigatePublish,
-  readOnly: _readOnly,
+  draftMarkdown,
+  aiTasteReport,
+  onOpenHumanize,
+  readOnly,
   evaluatorSlot,
 }: StudioRightPaneProps): JSX.Element {
   const scoreDetail = article ? readScoreDetail(article.geoScoreDetail) : null;
+  const computedAiTaste = useMemo(
+    () =>
+      !aiTasteReport && article
+        ? analyzeAiTaste(draftMarkdown ?? article.contentMarkdown, {
+            locale: article.targetLocale ?? undefined,
+            market: activeMarket,
+          })
+        : null,
+    [aiTasteReport, article, draftMarkdown, activeMarket],
+  );
+  const effectiveAiTaste = aiTasteReport ?? computedAiTaste;
+  const naturalnessTone = effectiveAiTaste
+    ? effectiveAiTaste.naturalness >= 85
+      ? 'success'
+      : effectiveAiTaste.naturalness >= 65
+        ? 'warning'
+        : 'danger'
+    : 'neutral';
+  const naturalnessLabel = effectiveAiTaste
+    ? effectiveAiTaste.naturalness >= 85
+      ? '自然'
+      : effectiveAiTaste.naturalness >= 65
+        ? '待润色'
+        : 'AI味重'
+    : '';
   const factTitleMap = new Map(brandFacts.map((f) => [f.id, f.title]));
   const matchedFacts = matchedFactIds
     .map((id) => factTitleMap.get(id))
@@ -136,6 +170,52 @@ export function StudioRightPane({
             )}
             {evaluatorSlot}
           </div>
+
+          {/* Card 1.5: Independent Naturalness Score (Does not affect GEO Score or Publish Gate) */}
+          {article && effectiveAiTaste ? (
+            <div className="gm-studio-right-card" data-testid="studio-naturalness-card">
+              <div className="gm-studio-naturalness-head">
+                <span className="gm-studio-section-label gm-studio-explain-row">
+                  <span>自然度</span>
+                  <Explain text="独立评估中英文表达自然度，不影响 0–100 GEO 评分与发布门禁" />
+                </span>
+                {!readOnly && !streaming && onOpenHumanize ? (
+                  <Button
+                    size="small"
+                    type="default"
+                    autoInsertSpace={false}
+                    data-testid="studio-right-humanize-btn"
+                    onClick={onOpenHumanize}
+                  >
+                    去AI味
+                  </Button>
+                ) : null}
+              </div>
+              <div className="gm-studio-score-hero">
+                <div>
+                  <span
+                    className="gm-studio-score-num gm-num"
+                    data-testid="studio-naturalness-score"
+                  >
+                    {effectiveAiTaste.naturalness}
+                  </span>
+                  <span className="gm-studio-score-denom">/ 100</span>
+                </div>
+                <StatusBadge tone={naturalnessTone}>{naturalnessLabel}</StatusBadge>
+              </div>
+              {effectiveAiTaste.summaryTags.length > 0 ? (
+                <div className="gm-studio-chip-group">
+                  {effectiveAiTaste.summaryTags.slice(0, 3).map((tag) => (
+                    <Tag key={tag} className="gm-studio-tag-reset">
+                      {tag}
+                    </Tag>
+                  ))}
+                </div>
+              ) : (
+                <div className="gm-studio-text-success">无明显AI味</div>
+              )}
+            </div>
+          ) : null}
 
           {/* Card 2: Dual-Track Compliance & Matched Facts */}
           <div className="gm-studio-right-card">

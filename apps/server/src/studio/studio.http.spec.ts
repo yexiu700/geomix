@@ -10,6 +10,7 @@ import {
   type GeoArticleListResponse,
   type GeoArticleRecord,
   type GeoBatchJobRecord,
+  type GeoHumanizeArticleResponse,
   type GeoRewriteSectionResponse,
   type PromptPreferenceRecord,
 } from '@geomix/shared';
@@ -1582,5 +1583,138 @@ describe('Studio HTTP v2 endpoints, SSE streaming, billing refund & WorkerModule
     } finally {
       enqueueSpy.mockRestore();
     }
+  });
+
+  it('supports HUMANIZE rewrite-section, full-article /humanize (0 pts, FEATURE_HUMANIZE gate, independent rate-limit), without mutating DB until PATCH', async () => {
+    // 1. Seed a CN article with deliberate AI tells & preserved specs
+    const streamRes = await fetch(`${baseUrl}/brands/brand_a/articles/stream`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${tokenTenantA}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'idem-hum-http-seed-01',
+      },
+      body: JSON.stringify({
+        market: 'CN',
+        recipe: 'AUTHORITY_GUIDE',
+        targetFormat: 'CN_DEEP_REVIEW',
+        targetPrompt: '家用静音四盘位 NAS 选购对比',
+      }),
+    });
+    expect(streamRes.status).toBe(200);
+    const completeFrame = parseSseFrames(await streamRes.text()).find(
+      (f) => f.event === 'complete',
+    );
+    const seededArticle = (completeFrame?.data as { article: GeoArticleRecord }).article;
+
+    const dirtyMd = [
+      '## 🚀 核心选购要点',
+      '',
+      '在数字化浪潮下，星辰存储不仅是一台家用 NAS，更是全面赋能家庭数据的生态闭环。实测功耗 14 W、噪音 18.5 dB，待补参数 [待补充：散热风扇转速]。',
+      '',
+      '综上所述，让我们共同迎接智能存储未来！',
+    ].join('\n');
+
+    await fetch(`${baseUrl}/articles/${seededArticle.id}`, {
+      method: 'PATCH',
+      headers: {
+        authorization: `Bearer ${tokenTenantA}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ contentMarkdown: dirtyMd }),
+    });
+
+    // 2. Section-level HUMANIZE action works without error
+    const sectionRes = await fetch(`${baseUrl}/articles/${seededArticle.id}/rewrite-section`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${tokenTenantA}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        selectedText: '在数字化浪潮下，星辰存储全面赋能家庭数据闭环。',
+        action: 'HUMANIZE',
+      }),
+    });
+    expect(sectionRes.status).toBe(200);
+    const sectionBody = (await sectionRes.json()) as Envelope<GeoRewriteSectionResponse>;
+    expect(sectionBody.data.action).toBe('HUMANIZE');
+    expect(sectionBody.data.rewrittenText).not.toContain('赋能');
+
+    // 3. FEATURE_HUMANIZE=false returns 403
+    const prevFlag = process.env.FEATURE_HUMANIZE;
+    process.env.FEATURE_HUMANIZE = 'false';
+    try {
+      const disabledRes = await fetch(`${baseUrl}/articles/${seededArticle.id}/humanize`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${tokenTenantA}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ preset: 'REVIEWER' }),
+      });
+      expect(disabledRes.status).toBe(403);
+    } finally {
+      if (prevFlag === undefined) delete process.env.FEATURE_HUMANIZE;
+      else process.env.FEATURE_HUMANIZE = prevFlag;
+    }
+
+    // 4. Full /humanize improves naturalness, keeps 0 pts spent, keeps DB untouched, and enforces independent 429 limit
+    const pointsBefore = wallets.get('tenant_a')!.points;
+    const humRes = await fetch(`${baseUrl}/articles/${seededArticle.id}/humanize`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${tokenTenantA}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ preset: 'REVIEWER' }),
+    });
+    expect(humRes.status).toBe(200);
+    const humBody = (await humRes.json()) as Envelope<GeoHumanizeArticleResponse>;
+    expect(humBody.data.after.naturalness).toBeGreaterThan(humBody.data.before.naturalness);
+    expect(humBody.data.factCheck.passed).toBe(true);
+    expect(humBody.data.markdown).toContain('14 W');
+    expect(humBody.data.markdown).toContain('[待补充：散热风扇转速]');
+    expect(wallets.get('tenant_a')!.points).toBe(pointsBefore);
+
+    // Article in DB stays unchanged until explicit PATCH
+    const getAfter = (await (
+      await fetch(`${baseUrl}/articles/${seededArticle.id}`, {
+        headers: { authorization: `Bearer ${tokenTenantA}` },
+      })
+    ).json()) as Envelope<GeoArticleRecord>;
+    expect(getAfter.data.contentMarkdown).toBe(dirtyMd);
+
+    // Burst past 6/10m -> 429 with Retry-After, while rewrite-section bucket remains unblocked
+    let humanize429: Response | null = null;
+    for (let i = 0; i < 8; i += 1) {
+      const r = await fetch(`${baseUrl}/articles/${seededArticle.id}/humanize`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${tokenTenantA}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ preset: 'EDITORIAL' }),
+      });
+      if (r.status === 429) {
+        humanize429 = r;
+        break;
+      }
+    }
+    expect(humanize429).not.toBeNull();
+    expect(Number(humanize429!.headers.get('retry-after'))).toBeGreaterThan(0);
+
+    const rwStillOk = await fetch(`${baseUrl}/articles/${seededArticle.id}/rewrite-section`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${tokenTenantA}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        selectedText: '星辰存储保持 18.5 dB 低噪表现。',
+        action: 'HUMANIZE',
+      }),
+    });
+    expect(rwStillOk.status).toBe(200);
   });
 });

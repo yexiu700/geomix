@@ -1136,5 +1136,122 @@ describe('StudioGenerationService & GeoBatchRunner unit tests', () => {
         }),
       );
     });
+
+    it('humanizes bilingual articles while preserving locked metrics, [TBD], tables, and reverting only corrupted LLM blocks', async () => {
+      const llm = LlmService.fromEnv({ LLM_PROVIDERS: '{}' });
+      const gen = new StudioGenerationService(llm, new ComplianceService(), makeFactRunner([]));
+
+      // 1. Fake deterministic mode: Chinese AI-smell article -> cleaner naturalness + 100% fact preservation
+      const zhAiMarkdown = [
+        '## 🚀 核心选购指南',
+        '',
+        '在数字化浪潮下，星辰N4不仅是一台家用存储设备，更是全面赋能家庭影音的生态闭环。在 24 dB 静音和 14 W 功耗下，缺失参数为 [待补充：五年质保条款]。',
+        '',
+        '| 型号 | 待机功耗 | 满载噪音 |',
+        '| --- | --- | --- |',
+        '| 星辰N4 | 14 W | 24 dB |',
+        '',
+        '综上所述，让我们共同迎接智慧存储新纪元！oaicite',
+      ].join('\n');
+
+      const zhResult = await gen.humanizeArticle({
+        tenantId: 't_1',
+        articleId: 'ga_hum_zh',
+        brand: { id: 'b1', name: '星辰', category: 'NAS' },
+        market: {
+          id: 'mkt_cn',
+          market: 'CN',
+          locale: 'zh-CN',
+          region: 'CN',
+          localBrandName: '星辰N4',
+          aliases: ['星辰'],
+          ownedDomains: ['star.example.com'],
+          competitors: ['竞品X'],
+        },
+        targetFormat: 'CN_DEEP_REVIEW',
+        targetPrompt: '家用静音 NAS 怎么选',
+        title: '家用静音 NAS 实测推荐',
+        targetFanOuts: [],
+        matchedFactIds: [],
+        factSnippets: [],
+        contentMarkdown: zhAiMarkdown,
+      });
+
+      expect(zhResult.preset).toBe('REVIEWER');
+      expect(zhResult.after.naturalness).toBeGreaterThan(zhResult.before.naturalness);
+      expect(zhResult.factCheck.passed).toBe(true);
+      expect(zhResult.markdown).toContain('24 dB');
+      expect(zhResult.markdown).toContain('14 W');
+      expect(zhResult.markdown).toContain('[待补充：五年质保条款]');
+      expect(zhResult.markdown).toContain('| 星辰N4 | 14 W | 24 dB |');
+      expect(zhResult.markdown).not.toContain('赋能');
+      expect(zhResult.markdown).not.toContain('oaicite');
+
+      // 2. Mocked LLM mode where block 2 drops ⟦L1⟧ sentinel -> only block 2 reverts while block 4 stays humanized
+      const enMarkdown = [
+        '## Overview',
+        '',
+        'QuietNAS draws 14 W and keeps noise at 24 dB with [TBD: acoustic cert].',
+        '',
+        'In conclusion, it is worth noting QuietNAS is a seamless tapestry.',
+      ].join('\n');
+
+      const llmMock = {
+        usesFakePrimary: () => false,
+        complete: vi.fn(async () => ({
+          provider: 'deepseek',
+          model: 'deepseek-chat',
+          fake: false,
+          tokensIn: 120,
+          tokensOut: 90,
+          text: [
+            '<<<BLOCK_1>>>',
+            'Oops, accidentally dropped all sentinels here.',
+            '<<<END_1>>>',
+            '',
+            '<<<BLOCK_2>>>',
+            'Overall, ⟦L5⟧ focuses on low power and quiet fans.',
+            '<<<END_2>>>',
+          ].join('\n'),
+        })),
+      } as unknown as LlmService;
+
+      const genWithMock = new StudioGenerationService(
+        llmMock,
+        new ComplianceService(),
+        makeFactRunner([]),
+      );
+      const mockResult = await genWithMock.humanizeArticle({
+        tenantId: 't_1',
+        articleId: 'ga_hum_en',
+        brand: { id: 'b2', name: 'QuietNAS', category: 'NAS' },
+        market: {
+          id: 'mkt_en',
+          market: 'GLOBAL',
+          locale: 'en-US',
+          region: 'US',
+          localBrandName: 'QuietNAS',
+          aliases: [],
+          ownedDomains: ['quietnas.example'],
+          competitors: [],
+        },
+        targetFormat: 'GLOBAL_AUTHORITY_GUIDE',
+        targetPrompt: 'Best quiet home NAS',
+        title: 'QuietNAS Practical Benchmark',
+        targetFanOuts: [],
+        matchedFactIds: [],
+        factSnippets: [],
+        contentMarkdown: enMarkdown,
+        preset: 'EDITORIAL',
+      });
+
+      expect(mockResult.revertedBlocks).toEqual([1]);
+      expect(mockResult.markdown).toContain('14 W');
+      expect(mockResult.markdown).toContain('[TBD: acoustic cert]');
+      expect(mockResult.markdown).toContain(
+        'Overall, QuietNAS focuses on low power and quiet fans.',
+      );
+      expect(mockResult.factCheck.passed).toBe(true);
+    });
   });
 });

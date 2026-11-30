@@ -6,6 +6,7 @@ import type {
   GeoRecipe,
   GeoRewriteAction,
   GeoTargetFormat,
+  HumanizePreset,
   L1ChannelProvider,
   NearMissTier,
 } from '@geomix/shared';
@@ -60,6 +61,13 @@ export const GEO_REWRITE_ACTION_SHORT: Record<GeoRewriteAction, string> = {
   TO_TABLE: '转表格',
   ADD_EVIDENCE: '补数据',
   CONCISE_ANSWER: '精简直答',
+  HUMANIZE: '去AI味',
+};
+
+export const HUMANIZE_PRESET_SHORT: Record<HumanizePreset, string> = {
+  EDITORIAL: '专业',
+  REVIEWER: '评测',
+  COMMUNITY: '社区',
 };
 
 export const GEO_BRIEF_SOURCE_SHORT: Record<GeoBriefSource, string> = {

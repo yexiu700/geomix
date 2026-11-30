@@ -6,6 +6,8 @@ import {
   GEO_MARKET_LABELS,
   GEO_WRITE_DEFAULT_UNIT_POINTS,
   GLOBAL_SUPPORTED_LOCALES,
+  analyzeAiTaste,
+  defaultHumanizePresetForFormat,
   defaultTargetFormatForMarket,
   resolveEffectiveLocale,
   targetFormatsForMarket,
@@ -18,10 +20,12 @@ import {
   type GeoBatchJobRecord,
   type GeoBriefRecord,
   type GeoEvaluationResult,
+  type GeoHumanizeArticleResponse,
   type GeoOutlineHeading,
   type GeoRecipe,
   type GeoRewriteAction,
   type GeoTargetFormat,
+  type HumanizePreset,
   type MissingFactSlot,
   type PreflightItemCode,
   type PromptPreferenceRecord,
@@ -45,6 +49,7 @@ import {
   getArticle,
   getBatchJob,
   getPromptPreferences,
+  humanizeArticle,
   insertMarkdownAtCursor,
   mergeFactFeedbackContent,
   replaceMissingFactSlot,
@@ -71,6 +76,7 @@ import { StudioBatchTbdDrawer, type BatchTbdSubmitEntry } from './studio-batch-t
 import { batchReplaceMissingFactSlots, groupMissingFactSlots } from './studio-batch-tbd-helpers';
 import { StudioEditorCanvas, type PartialStreamDraft } from './studio-editor-canvas';
 import { StudioGeoEvaluator } from './studio-geo-evaluator';
+import { StudioHumanizeModal } from './studio-humanize-modal';
 import { StudioLeftPane } from './studio-left-pane';
 import { StudioMediaPopover } from './studio-media-popover';
 import { StudioPrewriteBar } from './studio-prewrite-bar';
@@ -270,6 +276,15 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
   const [supplementingTerm, setSupplementingTerm] = useState<string | null>(null);
   const [navigatingPublish, setNavigatingPublish] = useState(false);
 
+  // Bilingual Anti-AI Humanize Modal State (Free Rate-Limited)
+  const [humanizeOpen, setHumanizeOpen] = useState(false);
+  const [humanizePreset, setHumanizePreset] = useState<HumanizePreset>('EDITORIAL');
+  const [humanizeLoading, setHumanizeLoading] = useState(false);
+  const [humanizeApplying, setHumanizeApplying] = useState(false);
+  const [humanizeResult, setHumanizeResult] = useState<GeoHumanizeArticleResponse | null>(null);
+  const [humanizeError, setHumanizeError] = useState<string | null>(null);
+  const [humanizeBaselineMarkdown, setHumanizeBaselineMarkdown] = useState('');
+
   // Anti-race AbortControllers & monotonic context/article sequences
   const centerPaneRef = useRef<HTMLElement | null>(null);
   const returnFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -288,6 +303,7 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
   const mediaRefreshCtrlRef = useRef<AbortController | null>(null);
   const evalCtrlRef = useRef<AbortController | null>(null);
   const supplementCtrlRef = useRef<AbortController | null>(null);
+  const humanizeCtrlRef = useRef<AbortController | null>(null);
   const evaluatingRef = useRef(false);
   const supplementingTermRef = useRef<string | null>(null);
   const insertingMediaRef = useRef(false);
@@ -343,6 +359,8 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
     evalCtrlRef.current = null;
     supplementCtrlRef.current?.abort();
     supplementCtrlRef.current = null;
+    humanizeCtrlRef.current?.abort();
+    humanizeCtrlRef.current = null;
     evaluatingRef.current = false;
     supplementingTermRef.current = null;
   }, []);
@@ -393,6 +411,12 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
       setEvaluation(null);
       setSupplementingTerm(null);
       setBatchTbdDrawerOpen(false);
+      setHumanizeOpen(false);
+      setHumanizeLoading(false);
+      setHumanizeApplying(false);
+      setHumanizeResult(null);
+      setHumanizeError(null);
+      setHumanizeBaselineMarkdown('');
       if (nextArticleId !== null) {
         setPrewriteExpanded(false);
       }
@@ -2015,6 +2039,17 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
   );
   const missingSlotCount = missingSlotGroups.length;
 
+  const liveAiTasteReport = useMemo(
+    () =>
+      activeArticle && !streaming
+        ? analyzeAiTaste(draftMarkdown, {
+            locale: activeArticle.targetLocale ?? undefined,
+            market: activeMarket,
+          })
+        : null,
+    [activeArticle, streaming, draftMarkdown, activeMarket],
+  );
+
   useEffect(() => {
     if (batchTbdDrawerOpen && missingSlotGroups.length === 0) {
       setBatchTbdDrawerOpen(false);
@@ -2108,6 +2143,91 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
     consoleCtx?.navigateWorkspace(`/publish?articleId=${encodeURIComponent(targetArticleId)}`);
   };
 
+  const handleRunHumanize = async (
+    targetArticle: GeoArticleRecord,
+    preset: HumanizePreset,
+    baselineMarkdown: string,
+  ) => {
+    humanizeCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    humanizeCtrlRef.current = ctrl;
+    const seq = contextSeqRef.current;
+    const artSeq = articleSeqRef.current;
+    const isStale = () =>
+      ctrl.signal.aborted || seq !== contextSeqRef.current || artSeq !== articleSeqRef.current;
+
+    setHumanizeLoading(true);
+    setHumanizeError(null);
+    try {
+      const res = await humanizeArticle(targetArticle.id, { preset }, { signal: ctrl.signal });
+      if (isStale()) return;
+      setHumanizeBaselineMarkdown(baselineMarkdown);
+      setHumanizeResult(res);
+    } catch (err) {
+      if (isStale()) return;
+      setHumanizeError(formatStudioError(err, '全文去 AI 味失败'));
+    } finally {
+      if (humanizeCtrlRef.current === ctrl) {
+        humanizeCtrlRef.current = null;
+      }
+      if (seq === contextSeqRef.current && artSeq === articleSeqRef.current) {
+        setHumanizeLoading(false);
+      }
+    }
+  };
+
+  const handleOpenHumanize = async () => {
+    if (!activeArticle || streaming || readOnly) return;
+    let targetArticle = activeArticle;
+    let baselineMarkdown = draftMarkdown;
+    if (isDirty) {
+      const savedOk = await persistDraftChanges();
+      if (!savedOk) return;
+      const latest = articlesRef.current.find((a) => a.id === activeArticle.id);
+      if (latest) {
+        targetArticle = latest;
+        baselineMarkdown = latest.contentMarkdown;
+      }
+    }
+    const initialPreset = defaultHumanizePresetForFormat(targetArticle.targetFormat);
+    setHumanizePreset(initialPreset);
+    setHumanizeResult(null);
+    setHumanizeError(null);
+    setHumanizeBaselineMarkdown(baselineMarkdown);
+    setHumanizeOpen(true);
+    void handleRunHumanize(targetArticle, initialPreset, baselineMarkdown);
+  };
+
+  const handleApplyHumanize = async (nextMarkdown: string) => {
+    if (!activeArticle || streaming || readOnly || humanizeApplying) return;
+    const targetArticle = activeArticle;
+    const seq = contextSeqRef.current;
+    const artSeq = articleSeqRef.current;
+    const nextTitle = draftTitle.trim() || targetArticle.title;
+    setHumanizeApplying(true);
+    try {
+      const updated = await updateArticle(targetArticle.id, {
+        title: nextTitle,
+        contentMarkdown: nextMarkdown,
+      });
+      invalidateFreshness('articles');
+      if (seq !== contextSeqRef.current || artSeq !== articleSeqRef.current) return;
+      applyArticleToCanvas(updated);
+      setArticles((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+      setHumanizeOpen(false);
+      setHumanizeResult(null);
+      setHumanizeError(null);
+      feedback.notifySuccess('已应用去 AI 味润色');
+    } catch (err) {
+      if (seq !== contextSeqRef.current || artSeq !== articleSeqRef.current) return;
+      feedback.notifyError(formatStudioError(err, '应用去 AI 味润色失败'));
+    } finally {
+      if (seq === contextSeqRef.current && artSeq === articleSeqRef.current) {
+        setHumanizeApplying(false);
+      }
+    }
+  };
+
   const renderLeftPane = (inDrawer: boolean) => (
     <StudioLeftPane
       collapsed={inDrawer ? false : leftCollapsed}
@@ -2155,6 +2275,9 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
         setBatchTbdDrawerOpen(true);
       }}
       onNavigatePublish={() => void handleNavigatePublish()}
+      draftMarkdown={draftMarkdown}
+      aiTasteReport={liveAiTasteReport}
+      onOpenHumanize={() => void handleOpenHumanize()}
       readOnly={readOnly}
       evaluatorSlot={
         slots?.evaluatorSlot ?? (
@@ -2262,6 +2385,8 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
             onRewriteSection={handleRewriteSection}
             onApplyRewrittenText={handleApplyRewrittenText}
             onCursorChange={handleEditorCursorChange}
+            aiTasteReport={liveAiTasteReport}
+            onOpenHumanize={() => void handleOpenHumanize()}
             readOnly={readOnly}
             focusMode={focusMode}
             onToggleFocusMode={() => setFocusMode((v) => !v)}
@@ -2348,6 +2473,34 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
         readOnly={readOnly}
         onClose={() => setBatchTbdDrawerOpen(false)}
         onSubmit={handleBatchBackfillMissingFacts}
+      />
+
+      <StudioHumanizeModal
+        open={humanizeOpen}
+        preset={humanizePreset}
+        originalMarkdown={humanizeBaselineMarkdown}
+        loading={humanizeLoading}
+        applying={humanizeApplying}
+        result={humanizeResult}
+        error={humanizeError}
+        readOnly={readOnly}
+        onPresetChange={(nextPreset) => {
+          setHumanizePreset(nextPreset);
+          if (activeArticle && !humanizeLoading) {
+            void handleRunHumanize(activeArticle, nextPreset, humanizeBaselineMarkdown);
+          }
+        }}
+        onRerun={(selectedPreset) => {
+          if (activeArticle) {
+            void handleRunHumanize(activeArticle, selectedPreset, humanizeBaselineMarkdown);
+          }
+        }}
+        onApply={handleApplyHumanize}
+        onClose={() => {
+          humanizeCtrlRef.current?.abort();
+          humanizeCtrlRef.current = null;
+          setHumanizeOpen(false);
+        }}
       />
     </section>
   );

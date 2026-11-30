@@ -21,6 +21,10 @@
       "types": "./dist/adapters.d.ts",
       "default": "./dist/adapters.js"
     },
+    "./ai-taste": {
+      "types": "./dist/ai-taste.d.ts",
+      "default": "./dist/ai-taste.js"
+    },
     "./auth": {
       "types": "./dist/auth.d.ts",
       "default": "./dist/auth.js"
@@ -100,6 +104,10 @@
     "./shanghai-time": {
       "types": "./dist/shanghai-time.d.ts",
       "default": "./dist/shanghai-time.js"
+    },
+    "./spec-metrics": {
+      "types": "./dist/spec-metrics.d.ts",
+      "default": "./dist/spec-metrics.js"
     },
     "./stats": {
       "types": "./dist/stats.d.ts",
