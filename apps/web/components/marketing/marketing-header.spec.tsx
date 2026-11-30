@@ -205,4 +205,19 @@ describe('MarketingHeader', () => {
     expect(window.sessionStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
     expect(window.sessionStorage.getItem(REFRESH_TOKEN_KEY)).toBeNull();
   });
+
+  it('toggles data-scrolled attribute between y=0 transparent state and scrolled surface state', () => {
+    Object.defineProperty(window, 'scrollY', { value: 0, configurable: true, writable: true });
+    const { container } = render(<MarketingHeader />);
+    const header = container.querySelector('header');
+    expect(header?.getAttribute('data-scrolled')).toBe('false');
+
+    Object.defineProperty(window, 'scrollY', { value: 64, configurable: true, writable: true });
+    fireEvent.scroll(window);
+    expect(header?.getAttribute('data-scrolled')).toBe('true');
+
+    Object.defineProperty(window, 'scrollY', { value: 0, configurable: true, writable: true });
+    fireEvent.scroll(window);
+    expect(header?.getAttribute('data-scrolled')).toBe('false');
+  });
 });

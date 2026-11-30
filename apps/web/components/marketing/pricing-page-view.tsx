@@ -173,7 +173,7 @@ export function PricingPageView({ locale, pricing }: PricingPageViewProps) {
         {
           id: 'trial',
           featured: true,
-          badge: '推荐起步',
+          audience: '推荐起步',
           name: '试用 Demo',
           metric: `${demoPointsText} 点 · ${pricing.demoTrial.validDays} 天`,
           subtitle: '人工审核开通，零风险验证出海与国内双市场 GEO 闭环。',
@@ -190,7 +190,7 @@ export function PricingPageView({ locale, pricing }: PricingPageViewProps) {
         {
           id: 'growth',
           featured: false,
-          badge: '单品牌持续增长',
+          audience: '单品牌持续增长',
           name: '增长品牌团队',
           metric: '按需点数包 · 预约获取方案',
           subtitle: '面向 DTC、SaaS 与出海品牌团队的常态化内容生产与定期复测。',
@@ -207,7 +207,7 @@ export function PricingPageView({ locale, pricing }: PricingPageViewProps) {
         {
           id: 'enterprise',
           featured: false,
-          badge: '多品牌矩阵与专属环境',
+          audience: '多品牌矩阵与专属环境',
           name: '企业与代理版',
           metric: '多品牌定制 · 联系架构顾问',
           subtitle: '面向多品牌集团、代运营机构与合规要求严格的企业团队。',
@@ -226,7 +226,7 @@ export function PricingPageView({ locale, pricing }: PricingPageViewProps) {
         {
           id: 'trial',
           featured: true,
-          badge: 'Start Here',
+          audience: 'Recommended start',
           name: 'Trial Demo',
           metric: `${demoPointsText} pts · ${pricing.demoTrial.validDays} days`,
           subtitle: 'Manually provisioned workspace to validate the complete Global + CN GEO loop.',
@@ -243,7 +243,7 @@ export function PricingPageView({ locale, pricing }: PricingPageViewProps) {
         {
           id: 'growth',
           featured: false,
-          badge: 'Brand Growth Teams',
+          audience: 'Brand growth teams',
           name: 'Growth Brand Team',
           metric: 'Custom Points Pack · Contact Sales',
           subtitle:
@@ -261,7 +261,7 @@ export function PricingPageView({ locale, pricing }: PricingPageViewProps) {
         {
           id: 'enterprise',
           featured: false,
-          badge: 'Multi-Brand & Dedicated',
+          audience: 'Multi-brand & dedicated',
           name: 'Agency & Enterprise',
           metric: 'Multi-Brand Custom · Contact Sales',
           subtitle:
@@ -283,16 +283,13 @@ export function PricingPageView({ locale, pricing }: PricingPageViewProps) {
       <JsonLdScript id={`gm-jsonld-pricing-app-${locale}`} data={schemas.softwareApplication} />
       <JsonLdScript id={`gm-jsonld-pricing-faq-${locale}`} data={schemas.faqPage} />
 
-      <section className="gm-mkt-section gm-mkt-section-hero">
+      <section className="gm-mkt-section gm-mkt-subpage-top">
         <div className="gm-mkt-container">
           <div className="gm-mkt-section-head">
-            <span className="gm-mkt-eyebrow">
-              {isZh ? '透明点数计费 · 无隐藏加价' : 'Transparent Points Metering'}
-            </span>
-            <h1 className="gm-mkt-hero-title">
+            <h1 className="gm-mkt-page-title">
               {isZh
                 ? '按动作明码标点，核心工作流 0 点标配'
-                : 'Transparent Points Pricing — Zero Hidden Markups'}
+                : 'Transparent Points Pricing with Zero Hidden Markups'}
             </h1>
             <p className="gm-mkt-lead">
               {isZh
@@ -305,21 +302,13 @@ export function PricingPageView({ locale, pricing }: PricingPageViewProps) {
             {plans.map((plan) => (
               <article
                 key={plan.id}
-                className={`gm-mkt-plan-card${plan.featured ? ' is-featured' : ''}`}
+                className={`gm-mkt-plan-col${plan.featured ? ' is-featured' : ''}`}
               >
                 <div className="gm-mkt-plan-top">
-                  <span
-                    className={
-                      plan.featured
-                        ? 'gm-mkt-badge gm-mkt-badge-phosphor'
-                        : 'gm-mkt-badge gm-mkt-badge-info'
-                    }
-                  >
-                    {plan.badge}
-                  </span>
+                  <span className="gm-mkt-plan-audience">{plan.audience}</span>
                   <h2 className="gm-mkt-plan-name">{plan.name}</h2>
                   <p className="gm-mkt-plan-metric gm-num">{plan.metric}</p>
-                  <p className="gm-mkt-card-desc">{plan.subtitle}</p>
+                  <p className="gm-mkt-item-desc">{plan.subtitle}</p>
                 </div>
 
                 <ul className="gm-mkt-check-list">
@@ -347,9 +336,6 @@ export function PricingPageView({ locale, pricing }: PricingPageViewProps) {
       <section className="gm-mkt-section" id="action-catalog">
         <div className="gm-mkt-container">
           <div className="gm-mkt-section-head">
-            <span className="gm-mkt-eyebrow">
-              {isZh ? '公开计费动作目录' : 'Public Action Metering Catalog'}
-            </span>
             <h2 className="gm-mkt-h2">
               {isZh
                 ? `${pricing.items.length} 项按次计费动作 + ${pricing.freeActions.length} 项 0 点免费标配`
@@ -366,11 +352,11 @@ export function PricingPageView({ locale, pricing }: PricingPageViewProps) {
             <table className="gm-mkt-table">
               <thead>
                 <tr>
-                  <th scope="col">{isZh ? '计费动作' : 'Metered Action'}</th>
-                  <th scope="col">{isZh ? '动作代码' : 'Action Key'}</th>
-                  <th scope="col">{isZh ? '能力说明' : 'Scope & Refund Policy'}</th>
+                  <th scope="col">{isZh ? '计费动作' : 'Metered action'}</th>
+                  <th scope="col">{isZh ? '动作代码' : 'Action key'}</th>
+                  <th scope="col">{isZh ? '能力说明' : 'Scope & refund policy'}</th>
                   <th scope="col" className="gm-mkt-table-num">
-                    {isZh ? '单价' : 'Unit Points'}
+                    {isZh ? '单价' : 'Unit points'}
                   </th>
                 </tr>
               </thead>
@@ -406,41 +392,41 @@ export function PricingPageView({ locale, pricing }: PricingPageViewProps) {
 
           <div className="gm-mkt-free-section">
             <div className="gm-mkt-free-head">
-              <h3 className="gm-mkt-subhead">
+              <h3 className="gm-mkt-item-title">
                 {isZh
                   ? `${pricing.freeActions.length} 项 0 点标配工作流能力（受合理防刷限流保护）`
                   : `${pricing.freeActions.length} Included 0-Point Workflow Utilities (Fair Rate Limits)`}
               </h3>
-              <span className="gm-mkt-badge gm-mkt-badge-cited gm-num">
-                {isZh ? '全部 0 点' : '0 pts included'}
+              <span className="gm-mkt-free-kicker gm-num">
+                {isZh ? '全部 0 点标配' : 'All 0 pts included'}
               </span>
             </div>
 
-            <div className="gm-mkt-free-grid" data-testid="pricing-free-actions">
+            <div className="gm-mkt-free-ledger" data-testid="pricing-free-actions">
               {pricing.freeActions.map((entry) => (
-                <div key={entry.action} className="gm-mkt-free-card">
-                  <div className="gm-mkt-free-card-head">
+                <div key={entry.action} className="gm-mkt-free-item">
+                  <div className="gm-mkt-free-item-head">
                     <span className="gm-mkt-free-title">
                       {isZh ? entry.labelZh : entry.labelEn}
                     </span>
                     <code className="gm-mkt-code-inline gm-mono">{entry.action}</code>
                   </div>
-                  <p className="gm-mkt-card-desc">
+                  <p className="gm-mkt-item-desc">
                     {isZh ? entry.descriptionZh : entry.descriptionEn}
                   </p>
                 </div>
               ))}
 
-              <div className="gm-mkt-free-card is-bundled" data-testid="pricing-bundled-export">
-                <div className="gm-mkt-free-card-head">
+              <div className="gm-mkt-free-item is-bundled" data-testid="pricing-bundled-export">
+                <div className="gm-mkt-free-item-head">
                   <span className="gm-mkt-free-title">
                     {isZh ? 'JSON-LD 与 /llms.txt 结构化导出' : 'JSON-LD & /llms.txt Export'}
                   </span>
-                  <span className="gm-mkt-badge gm-mkt-badge-phosphor gm-num">
+                  <span className="gm-mkt-free-bundled-tag gm-num">
                     {isZh ? '0 点内置标配' : '0 pts bundled'}
                   </span>
                 </div>
-                <p className="gm-mkt-card-desc">
+                <p className="gm-mkt-item-desc">
                   {isZh
                     ? '所有文章与站点资产均免费内置 Schema.org JSON-LD 与 /llms.txt 标准导出能力，不额外拆分计费项。'
                     : 'Every article and site deliverable includes Schema.org JSON-LD and /llms.txt export out of the box with zero add-on fees.'}
@@ -454,9 +440,6 @@ export function PricingPageView({ locale, pricing }: PricingPageViewProps) {
       <section className="gm-mkt-section" id="calculator">
         <div className="gm-mkt-container">
           <div className="gm-mkt-section-head">
-            <span className="gm-mkt-eyebrow">
-              {isZh ? '交互式月度点数预算计算器' : 'Interactive Monthly Points Calculator'}
-            </span>
             <h2 className="gm-mkt-h2">
               {isZh ? '按您的真实发布与监测节奏实时测算点数' : 'Model Your Monthly Points Cadence'}
             </h2>
@@ -477,38 +460,34 @@ export function PricingPageView({ locale, pricing }: PricingPageViewProps) {
 
       <section className="gm-mkt-section" id="pricing-faq">
         <div className="gm-mkt-container">
-          <div className="gm-mkt-section-head">
-            <span className="gm-mkt-eyebrow">{isZh ? '计费常见问题' : 'Billing & Quota FAQ'}</span>
-            <h2 className="gm-mkt-h2">
-              {isZh
-                ? '关于点数额度、退费与试用流程的常见疑问'
-                : 'Common Questions on Points, Refunds & Trials'}
-            </h2>
-          </div>
+          <div className="gm-mkt-editorial-split">
+            <div className="gm-mkt-sticky-head">
+              <h2 className="gm-mkt-h2">
+                {isZh
+                  ? '关于点数额度、退费与试用流程的常见疑问'
+                  : 'Common Questions on Points, Refunds & Trials'}
+              </h2>
+            </div>
 
-          <FaqAccordion items={faqItems} defaultOpenIndex={0} />
+            <FaqAccordion items={faqItems} defaultOpenIndex={0} />
+          </div>
         </div>
       </section>
 
-      <section className="gm-mkt-section">
+      <section className="gm-mkt-horizon-cta">
         <div className="gm-mkt-container">
-          <div className="gm-mkt-cta-banner">
-            <div className="gm-mkt-cta-copy">
-              <span className="gm-mkt-eyebrow">
-                {isZh ? '零风险启动 GEO 验证' : 'Start Without Guesswork'}
-              </span>
-              <h2 className="gm-mkt-cta-title">
-                {isZh
-                  ? `申请 ${demoPointsText} 点试用 Demo，用真实品牌问句跑通首轮诊断`
-                  : `Request Your ${demoPointsText}-Point Trial Demo and Benchmark Your Brand Today`}
-              </h2>
-            </div>
-            <div className="gm-mkt-cta-actions">
-              <Link href={demoPath} className="gm-mkt-btn gm-mkt-btn-primary">
+          <div className="gm-mkt-horizon-inner">
+            <h2 className="gm-mkt-h2">
+              {isZh
+                ? `申请 ${demoPointsText} 点试用 Demo，用真实品牌问句跑通首轮诊断`
+                : `Request Your ${demoPointsText}-Point Trial Demo and Benchmark Your Brand Today`}
+            </h2>
+            <div className="gm-mkt-horizon-actions">
+              <Link href={demoPath} className="gm-mkt-btn gm-mkt-btn-primary gm-mkt-btn-lg">
                 {isZh ? '预约演示并申请试用' : 'Request Trial Demo'}
               </Link>
-              <Link href={guidesPath} className="gm-mkt-btn gm-mkt-btn-secondary">
-                {isZh ? '阅读 GEO 实操指南' : 'Read GEO Playbooks'}
+              <Link href={guidesPath} className="gm-mkt-text-link">
+                {isZh ? '阅读 GEO 实操指南 →' : 'Read GEO playbooks →'}
               </Link>
             </div>
           </div>

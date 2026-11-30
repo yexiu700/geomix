@@ -210,7 +210,7 @@ export function DemoRequestForm({ locale, initialPrefill }: DemoRequestFormProps
             tone: 'danger',
             message: isZh
               ? '网络连接异常，暂时无法送达申请。您的表单内容已保留，请稍后重试。'
-              : 'Network error — we could not reach the server. Your entries are preserved; please try again.',
+              : 'Network error: we could not reach the server. Your entries are preserved; please try again.',
           });
         } else {
           setBanner({
@@ -244,9 +244,7 @@ export function DemoRequestForm({ locale, initialPrefill }: DemoRequestFormProps
         role="status"
         aria-live="polite"
       >
-        <span className="gm-mkt-badge gm-mkt-badge-cited">
-          {isZh ? '申请已收到' : 'Request Received'}
-        </span>
+        <span className="gm-mkt-success-kicker">{isZh ? '申请已收到' : 'Request received'}</span>
         <h2 className="gm-mkt-h2">
           {isZh ? '我们已收到您的 GeoMix 试用 Demo 申请' : 'Your GeoMix Trial Demo Request Is In'}
         </h2>
@@ -260,11 +258,8 @@ export function DemoRequestForm({ locale, initialPrefill }: DemoRequestFormProps
           <Link href={isZh ? '/zh/guides' : '/guides'} className="gm-mkt-btn gm-mkt-btn-primary">
             {isZh ? '阅读 GEO 实操指南' : 'Read GEO Playbooks'}
           </Link>
-          <Link
-            href={isZh ? '/zh/pricing' : '/pricing'}
-            className="gm-mkt-btn gm-mkt-btn-secondary"
-          >
-            {isZh ? '返回点数定价' : 'Back to Pricing'}
+          <Link href={isZh ? '/zh/pricing' : '/pricing'} className="gm-mkt-text-link">
+            {isZh ? '返回点数定价 →' : 'Back to pricing →'}
           </Link>
         </div>
       </div>
@@ -285,8 +280,8 @@ export function DemoRequestForm({ locale, initialPrefill }: DemoRequestFormProps
       {estimatedPts !== undefined ? (
         <div className="gm-mkt-prefill-banner" data-testid="demo-estimated-pts-banner">
           <div>
-            <span className="gm-mkt-eyebrow">
-              {isZh ? '已带入预算计算器估算' : 'Calculator Estimate Attached'}
+            <span className="gm-mkt-prefill-label">
+              {isZh ? '已带入预算计算器估算' : 'Calculator estimate attached'}
             </span>
             <p className="gm-mkt-prefill-value gm-num">
               {estimatedPts.toLocaleString('en-US')} {isZh ? '点 / 月' : 'pts / month'}

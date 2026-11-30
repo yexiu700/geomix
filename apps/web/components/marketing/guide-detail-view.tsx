@@ -65,7 +65,7 @@ export function GuideDetailView({ guide, locale }: GuideDetailViewProps) {
     <div className="gm-mkt-page">
       <JsonLdScript id={`gm-jsonld-guide-${guide.slug}-${locale}`} data={techArticleSchema} />
 
-      <section className="gm-mkt-section gm-mkt-section-hero">
+      <section className="gm-mkt-section gm-mkt-subpage-top">
         <div className="gm-mkt-container">
           <nav className="gm-mkt-breadcrumb" aria-label={isZh ? '返回导航' : 'Breadcrumb'}>
             <Link href={guidesIndexPath} className="gm-mkt-text-link">
@@ -75,34 +75,27 @@ export function GuideDetailView({ guide, locale }: GuideDetailViewProps) {
 
           <header className="gm-mkt-article-header">
             <div className="gm-mkt-guide-meta">
-              <span className="gm-mkt-badge gm-mkt-badge-cited">{content.category}</span>
-              <span className="gm-mkt-muted gm-num">
+              <span className="gm-mkt-guide-cat">{content.category}</span>
+              <span className="gm-num">
                 {isZh ? `约 ${guide.readingMinutes} 分钟阅读` : `${guide.readingMinutes} min read`}
               </span>
-              <span className="gm-mkt-muted">
+              <span>
                 {isZh ? '发布于 ' : 'Published '}
-                <time className="gm-mono" dateTime={guide.publishedAt}>
+                <time className="gm-num" dateTime={guide.publishedAt}>
                   {guide.publishedAt}
                 </time>
               </span>
             </div>
 
-            <h1 className="gm-mkt-hero-title">{content.title}</h1>
+            <h1 className="gm-mkt-page-title">{content.title}</h1>
             <p className="gm-mkt-lead">{content.subtitle}</p>
-
-            <ul className="gm-mkt-guide-tags" aria-label={isZh ? '文章标签' : 'Article tags'}>
-              {content.tags.map((tag) => (
-                <li key={tag} className="gm-mkt-chip-item">
-                  {tag}
-                </li>
-              ))}
-            </ul>
+            <p className="gm-mkt-guide-topics">{content.tags.join(' · ')}</p>
           </header>
 
           <div className="gm-mkt-article-layout">
             <article className="gm-mkt-article-body" data-testid="guide-article-body">
               <div className="gm-mkt-article-takeaways">
-                <h2 className="gm-mkt-subhead">
+                <h2 className="gm-mkt-item-title">
                   {isZh ? '核心工程要点' : 'Key Engineering Takeaways'}
                 </h2>
                 <ul className="gm-mkt-check-list">
@@ -138,9 +131,7 @@ export function GuideDetailView({ guide, locale }: GuideDetailViewProps) {
                     <figure className="gm-mkt-draft-box gm-mkt-article-code">
                       <figcaption className="gm-mkt-draft-head">
                         <span>{section.codeSnippet.label}</span>
-                        <span className="gm-mkt-badge gm-mkt-badge-info gm-mono">
-                          {section.codeSnippet.language}
-                        </span>
+                        <span className="gm-mono">{section.codeSnippet.language}</span>
                       </figcaption>
                       <pre className="gm-mkt-code-pre gm-mono">
                         <code>{section.codeSnippet.code}</code>
@@ -153,7 +144,7 @@ export function GuideDetailView({ guide, locale }: GuideDetailViewProps) {
 
             <aside className="gm-mkt-article-toc">
               <nav aria-label={isZh ? '本文目录' : 'Table of contents'}>
-                <span className="gm-mkt-eyebrow">{isZh ? '本文目录' : 'On This Page'}</span>
+                <p className="gm-mkt-toc-title">{isZh ? '本文目录' : 'On this page'}</p>
                 <ol className="gm-mkt-toc-list">
                   {content.sections.map((section) => (
                     <li key={section.id}>
@@ -166,7 +157,7 @@ export function GuideDetailView({ guide, locale }: GuideDetailViewProps) {
               </nav>
 
               <div className="gm-mkt-toc-cta">
-                <p className="gm-mkt-card-desc">
+                <p className="gm-mkt-meta-line">
                   {isZh
                     ? '想在您的真实品牌上验证这套 GEO 工程闭环？'
                     : 'Ready to test this GEO workflow on your own brand prompts?'}
@@ -186,7 +177,6 @@ export function GuideDetailView({ guide, locale }: GuideDetailViewProps) {
       <section className="gm-mkt-section">
         <div className="gm-mkt-container">
           <div className="gm-mkt-section-head">
-            <span className="gm-mkt-eyebrow">{isZh ? '延伸阅读' : 'Continue Reading'}</span>
             <h2 className="gm-mkt-h2">
               {isZh ? '更多 GEO 工程实操指南' : 'More GEO Engineering Playbooks'}
             </h2>
@@ -197,24 +187,22 @@ export function GuideDetailView({ guide, locale }: GuideDetailViewProps) {
               const otherContent = isZh ? other.zh : other.en;
               const otherHref = isZh ? `/zh/guides/${other.slug}` : `/guides/${other.slug}`;
               return (
-                <article key={other.slug} className="gm-mkt-guide-card">
+                <article key={other.slug} className="gm-mkt-related-item">
                   <div className="gm-mkt-guide-meta">
-                    <span className="gm-mkt-badge gm-mkt-badge-cited">{otherContent.category}</span>
-                    <span className="gm-mkt-muted gm-num">
+                    <span className="gm-mkt-guide-cat">{otherContent.category}</span>
+                    <span className="gm-num">
                       {isZh ? `约 ${other.readingMinutes} 分钟` : `${other.readingMinutes} min`}
                     </span>
                   </div>
-                  <h3 className="gm-mkt-card-title">
+                  <h3 className="gm-mkt-item-title">
                     <Link href={otherHref} className="gm-mkt-guide-title-link">
                       {otherContent.title}
                     </Link>
                   </h3>
-                  <p className="gm-mkt-card-desc">{otherContent.subtitle}</p>
-                  <div className="gm-mkt-guide-footer">
-                    <Link href={otherHref} className="gm-mkt-text-link">
-                      {isZh ? '阅读全文 →' : 'Read Guide →'}
-                    </Link>
-                  </div>
+                  <p className="gm-mkt-item-desc">{otherContent.subtitle}</p>
+                  <Link href={otherHref} className="gm-mkt-text-link">
+                    {isZh ? '阅读全文 →' : 'Read guide →'}
+                  </Link>
                 </article>
               );
             })}
@@ -222,25 +210,20 @@ export function GuideDetailView({ guide, locale }: GuideDetailViewProps) {
         </div>
       </section>
 
-      <section className="gm-mkt-section">
+      <section className="gm-mkt-horizon-cta">
         <div className="gm-mkt-container">
-          <div className="gm-mkt-cta-banner">
-            <div className="gm-mkt-cta-copy">
-              <span className="gm-mkt-eyebrow">
-                {isZh ? '从指南到可验证增长' : 'Turn Engineering Playbooks Into Citations'}
-              </span>
-              <h2 className="gm-mkt-cta-title">
-                {isZh
-                  ? '预约演示并申请 1,000 点试用 Demo，落地双市场 GEO 闭环'
-                  : 'Request a 1,000-Point Trial Demo to Operationalize Your GEO Stack'}
-              </h2>
-            </div>
-            <div className="gm-mkt-cta-actions">
-              <Link href={demoPath} className="gm-mkt-btn gm-mkt-btn-primary">
+          <div className="gm-mkt-horizon-inner">
+            <h2 className="gm-mkt-h2">
+              {isZh
+                ? '预约演示并申请 1,000 点试用 Demo，落地双市场 GEO 闭环'
+                : 'Request a 1,000-Point Trial Demo to Operationalize Your GEO Stack'}
+            </h2>
+            <div className="gm-mkt-horizon-actions">
+              <Link href={demoPath} className="gm-mkt-btn gm-mkt-btn-primary gm-mkt-btn-lg">
                 {isZh ? '申请 1,000 点 Demo' : 'Request Trial Demo'}
               </Link>
-              <Link href={pricingPath} className="gm-mkt-btn gm-mkt-btn-secondary">
-                {isZh ? '估算月度点数预算' : 'Estimate Monthly Points'}
+              <Link href={pricingPath} className="gm-mkt-text-link">
+                {isZh ? '估算月度点数预算 →' : 'Estimate monthly points →'}
               </Link>
             </div>
           </div>

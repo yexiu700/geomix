@@ -45,7 +45,6 @@ function getTierMeta(locale: MarketingLocale, tier: PointsEstimateTier) {
   if (tier === 'TRIAL') {
     return {
       label: isZh ? '试用 Demo' : 'Trial Demo',
-      badgeClass: 'gm-mkt-badge gm-mkt-badge-cited',
       note: isZh
         ? '预算落在试用 Demo 覆盖范围内，建议先申请 1,000 点账号跑通全链路闭环。'
         : 'Fits comfortably within the Trial Demo allowance to validate the full workflow end-to-end.',
@@ -54,7 +53,6 @@ function getTierMeta(locale: MarketingLocale, tier: PointsEstimateTier) {
   if (tier === 'GROWTH') {
     return {
       label: isZh ? '增长品牌团队' : 'Growth Brand Team',
-      badgeClass: 'gm-mkt-badge gm-mkt-badge-phosphor',
       note: isZh
         ? '适合持续月更与双市场定期监测的单品牌增长团队，可先试用后按需开通点数包。'
         : 'Ideal for active brand teams running monthly publishing and scheduled dual-market attribution.',
@@ -62,7 +60,6 @@ function getTierMeta(locale: MarketingLocale, tier: PointsEstimateTier) {
   }
   return {
     label: isZh ? '企业与代理版' : 'Agency & Enterprise',
-    badgeClass: 'gm-mkt-badge gm-mkt-badge-info',
     note: isZh
       ? '高频监测与多渠道矩阵体量，推荐定制多品牌配额、高并发监测与专属部署方案。'
       : 'High-volume monitoring and multi-channel output; recommended for multi-brand quotas and dedicated deployment.',
@@ -142,7 +139,7 @@ export function PointsBudgetCalculator({
             <label htmlFor={articlesId} className="gm-mkt-label">
               {isZh ? '月度母稿写作篇数' : 'Master GEO Articles / Month'}
             </label>
-            <span className="gm-mkt-badge gm-mkt-badge-phosphor gm-num">
+            <span className="gm-mkt-calc-readout gm-num">
               {estimate.normalizedInput.monthlyArticles} {isZh ? '篇' : 'articles'}
             </span>
           </div>
@@ -157,7 +154,7 @@ export function PointsBudgetCalculator({
             value={monthlyArticles}
             onChange={(e) => setMonthlyArticles(Number(e.target.value))}
           />
-          <div className="gm-mkt-calc-range-scale gm-mono">
+          <div className="gm-mkt-calc-range-scale gm-num">
             <span>{POINTS_ESTIMATE_LIMITS.monthlyArticles.min}</span>
             <span>{POINTS_ESTIMATE_LIMITS.monthlyArticles.max}</span>
           </div>
@@ -168,7 +165,7 @@ export function PointsBudgetCalculator({
             <label htmlFor={channelsId} className="gm-mkt-label">
               {isZh ? '每篇派生渠道变体数' : 'Channel Variants per Article'}
             </label>
-            <span className="gm-mkt-badge gm-mkt-badge-phosphor gm-num">
+            <span className="gm-mkt-calc-readout gm-num">
               {estimate.normalizedInput.variantChannelsPerArticle} {isZh ? '个渠道' : 'channels'}
             </span>
           </div>
@@ -183,7 +180,7 @@ export function PointsBudgetCalculator({
             value={variantChannelsPerArticle}
             onChange={(e) => setVariantChannelsPerArticle(Number(e.target.value))}
           />
-          <div className="gm-mkt-calc-range-scale gm-mono">
+          <div className="gm-mkt-calc-range-scale gm-num">
             <span>{POINTS_ESTIMATE_LIMITS.variantChannelsPerArticle.min}</span>
             <span>{POINTS_ESTIMATE_LIMITS.variantChannelsPerArticle.max}</span>
           </div>
@@ -194,7 +191,7 @@ export function PointsBudgetCalculator({
             <label htmlFor={promptsId} className="gm-mkt-label">
               {isZh ? '核心监测问句数' : 'Tracked Core Prompts'}
             </label>
-            <span className="gm-mkt-badge gm-mkt-badge-phosphor gm-num">
+            <span className="gm-mkt-calc-readout gm-num">
               {estimate.normalizedInput.trackedPrompts} {isZh ? '个问句' : 'prompts'}
             </span>
           </div>
@@ -209,7 +206,7 @@ export function PointsBudgetCalculator({
             value={trackedPrompts}
             onChange={(e) => setTrackedPrompts(Number(e.target.value))}
           />
-          <div className="gm-mkt-calc-range-scale gm-mono">
+          <div className="gm-mkt-calc-range-scale gm-num">
             <span>{POINTS_ESTIMATE_LIMITS.trackedPrompts.min}</span>
             <span>{POINTS_ESTIMATE_LIMITS.trackedPrompts.max}</span>
           </div>
@@ -220,7 +217,7 @@ export function PointsBudgetCalculator({
             <label htmlFor={enginesId} className="gm-mkt-label">
               {isZh ? '监测 AI 引擎数量' : 'Monitored AI Engines'}
             </label>
-            <span className="gm-mkt-badge gm-mkt-badge-phosphor gm-num">
+            <span className="gm-mkt-calc-readout gm-num">
               {estimate.normalizedInput.monitoredEngines} {isZh ? '个引擎' : 'engines'}
             </span>
           </div>
@@ -235,7 +232,7 @@ export function PointsBudgetCalculator({
             value={monitoredEngines}
             onChange={(e) => setMonitoredEngines(Number(e.target.value))}
           />
-          <div className="gm-mkt-calc-range-scale gm-mono">
+          <div className="gm-mkt-calc-range-scale gm-num">
             <span>{POINTS_ESTIMATE_LIMITS.monitoredEngines.min}</span>
             <span>{POINTS_ESTIMATE_LIMITS.monitoredEngines.max}</span>
           </div>
@@ -243,7 +240,7 @@ export function PointsBudgetCalculator({
 
         <fieldset className="gm-mkt-calc-fieldset">
           <legend className="gm-mkt-label">{isZh ? '单问句采样次数' : 'Samples per Prompt'}</legend>
-          <div className="gm-mkt-calc-radio-group">
+          <div className="gm-mkt-calc-radio-rail">
             <label
               htmlFor={sample1Id}
               className={`gm-mkt-calc-radio-option${samplesPerPrompt === 1 ? ' is-selected' : ''}`}
@@ -300,10 +297,14 @@ export function PointsBudgetCalculator({
 
       <div className="gm-mkt-calc-summary" aria-live="polite">
         <div className="gm-mkt-calc-summary-head">
-          <span className="gm-mkt-eyebrow">
-            {isZh ? '月度点数估算结果' : 'Estimated Monthly Points'}
+          <span className="gm-mkt-calc-summary-label">
+            {isZh ? '月度点数估算结果' : 'Estimated monthly points'}
           </span>
-          <span className={tierMeta.badgeClass} data-testid="calculator-recommended-tier">
+          <span
+            className="gm-mkt-calc-tier"
+            data-tier={estimate.recommendedTier}
+            data-testid="calculator-recommended-tier"
+          >
             {tierMeta.label}
           </span>
         </div>
@@ -320,13 +321,13 @@ export function PointsBudgetCalculator({
           <span className="gm-mkt-calc-total-unit">{isZh ? '点 / 月' : 'pts / month'}</span>
         </div>
 
-        <p className="gm-mkt-muted gm-mkt-calc-note">{tierMeta.note}</p>
+        <p className="gm-mkt-calc-note">{tierMeta.note}</p>
 
         <dl className="gm-mkt-calc-breakdown">
           <div className="gm-mkt-calc-row">
             <dt>
               <span>{isZh ? 'GEO 母稿写作' : 'Master GEO Writing'}</span>
-              <small className="gm-mono">
+              <small className="gm-num">
                 {estimate.normalizedInput.monthlyArticles} × {estimate.unitPoints.geo_write}{' '}
                 {isZh ? '点' : 'pts'}
               </small>
@@ -339,7 +340,7 @@ export function PointsBudgetCalculator({
           <div className="gm-mkt-calc-row">
             <dt>
               <span>{isZh ? '渠道变体改写' : 'Channel Variants'}</span>
-              <small className="gm-mono">
+              <small className="gm-num">
                 {estimate.normalizedInput.monthlyArticles} ×{' '}
                 {estimate.normalizedInput.variantChannelsPerArticle} ×{' '}
                 {estimate.unitPoints.geo_variant} {isZh ? '点' : 'pts'}
@@ -353,7 +354,7 @@ export function PointsBudgetCalculator({
           <div className="gm-mkt-calc-row">
             <dt>
               <span>{isZh ? '基线可见度诊断' : 'Baseline Visibility Checks'}</span>
-              <small className="gm-mono">
+              <small className="gm-num">
                 {estimate.normalizedInput.trackedPrompts} ×{' '}
                 {estimate.normalizedInput.monitoredEngines} ×{' '}
                 {estimate.normalizedInput.samplesPerPrompt} × {estimate.unitPoints.visibility_check}{' '}
@@ -368,7 +369,7 @@ export function PointsBudgetCalculator({
           <div className="gm-mkt-calc-row">
             <dt>
               <span>{isZh ? 'T+7/14/30 自动复测' : 'T+7/14/30 Auto-Retest'}</span>
-              <small className="gm-mono">
+              <small className="gm-num">
                 {estimate.normalizedInput.enableAutoRetest
                   ? `${estimate.normalizedInput.monthlyArticles} × 3 × ${estimate.normalizedInput.monitoredEngines} × ${estimate.normalizedInput.samplesPerPrompt} × ${estimate.unitPoints.visibility_check} ${isZh ? '点' : 'pts'}`
                   : isZh

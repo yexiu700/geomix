@@ -56,93 +56,122 @@ export function GuidesIndexView({ locale }: GuidesIndexViewProps) {
   const pricingPath = isZh ? '/zh/pricing' : '/pricing';
   const collectionSchema = buildGuidesCollectionJsonLd(locale, siteUrl);
 
+  const [leadGuide, ...restGuides] = MARKETING_GUIDES;
+
   return (
     <div className="gm-mkt-page">
       <JsonLdScript id={`gm-jsonld-guides-collection-${locale}`} data={collectionSchema} />
 
-      <section className="gm-mkt-section gm-mkt-section-hero">
+      <section className="gm-mkt-section gm-mkt-subpage-top">
         <div className="gm-mkt-container">
           <div className="gm-mkt-section-head">
-            <span className="gm-mkt-eyebrow">
-              {isZh ? 'GEO 方法论与工程实操专栏' : 'GEO Engineering Playbooks'}
-            </span>
-            <h1 className="gm-mkt-hero-title">
+            <h1 className="gm-mkt-page-title">
               {isZh ? 'GEO 实操指南与技术架构专栏' : 'GEO Engineering Guides & Playbooks'}
             </h1>
             <p className="gm-mkt-lead">
               {isZh
-                ? '拒绝空泛概念——围绕双市场 AI 引用拓扑诊断、可抓取结构化信号、合规社区分发与 T+7/14/30 归因复测，提供可直接落地的工程手册。'
+                ? '拒绝空泛概念，围绕双市场 AI 引用拓扑诊断、可抓取结构化信号、合规社区分发与 T+7/14/30 归因复测，提供可直接落地的工程手册。'
                 : 'Field-tested engineering guides for dual-market AI citation diagnosis, crawlable structured signals, compliant community distribution, and T+7/14/30 attribution.'}
             </p>
           </div>
 
-          <div className="gm-mkt-guides-grid" data-testid="guides-list">
-            {MARKETING_GUIDES.map((guide) => {
-              const content = isZh ? guide.zh : guide.en;
-              const href = isZh ? `/zh/guides/${guide.slug}` : `/guides/${guide.slug}`;
+          <div data-testid="guides-list">
+            {leadGuide
+              ? (() => {
+                  const content = isZh ? leadGuide.zh : leadGuide.en;
+                  const href = isZh ? `/zh/guides/${leadGuide.slug}` : `/guides/${leadGuide.slug}`;
+                  return (
+                    <article className="gm-mkt-guides-lead">
+                      <div className="gm-mkt-guides-lead-main">
+                        <div className="gm-mkt-guide-meta">
+                          <span className="gm-mkt-guide-cat">{content.category}</span>
+                          <span className="gm-num">
+                            {isZh
+                              ? `约 ${leadGuide.readingMinutes} 分钟`
+                              : `${leadGuide.readingMinutes} min read`}
+                          </span>
+                          <time className="gm-num" dateTime={leadGuide.publishedAt}>
+                            {leadGuide.publishedAt}
+                          </time>
+                        </div>
 
-              return (
-                <article key={guide.slug} className="gm-mkt-guide-card">
-                  <div className="gm-mkt-guide-meta">
-                    <span className="gm-mkt-badge gm-mkt-badge-cited">{content.category}</span>
-                    <span className="gm-mkt-muted gm-num">
-                      {isZh
-                        ? `约 ${guide.readingMinutes} 分钟`
-                        : `${guide.readingMinutes} min read`}
-                    </span>
-                    <time className="gm-mkt-muted gm-mono" dateTime={guide.publishedAt}>
-                      {guide.publishedAt}
-                    </time>
-                  </div>
+                        <h2 className="gm-mkt-guide-title">
+                          <Link href={href} className="gm-mkt-guide-title-link">
+                            {content.title}
+                          </Link>
+                        </h2>
+                        <p className="gm-mkt-item-desc">{content.subtitle}</p>
+                      </div>
 
-                  <h2 className="gm-mkt-guide-title">
-                    <Link href={href} className="gm-mkt-guide-title-link">
-                      {content.title}
-                    </Link>
-                  </h2>
+                      <div className="gm-mkt-guides-lead-side">
+                        <p className="gm-mkt-item-desc">{content.description}</p>
+                        <p className="gm-mkt-guide-topics">{content.tags.join(' · ')}</p>
+                        <Link href={href} className="gm-mkt-text-link">
+                          {isZh ? '阅读全文 →' : 'Read guide →'}
+                        </Link>
+                      </div>
+                    </article>
+                  );
+                })()
+              : null}
 
-                  <p className="gm-mkt-guide-subtitle">{content.subtitle}</p>
-                  <p className="gm-mkt-card-desc">{content.description}</p>
+            <div className="gm-mkt-guides-index">
+              {restGuides.map((guide) => {
+                const content = isZh ? guide.zh : guide.en;
+                const href = isZh ? `/zh/guides/${guide.slug}` : `/guides/${guide.slug}`;
 
-                  <ul className="gm-mkt-guide-tags" aria-label={isZh ? '主题标签' : 'Topics'}>
-                    {content.tags.map((tag) => (
-                      <li key={tag} className="gm-mkt-chip-item">
-                        {tag}
-                      </li>
-                    ))}
-                  </ul>
+                return (
+                  <article key={guide.slug} className="gm-mkt-guide-row">
+                    <div className="gm-mkt-guide-row-main">
+                      <div className="gm-mkt-guide-meta">
+                        <span className="gm-mkt-guide-cat">{content.category}</span>
+                        <span className="gm-num">
+                          {isZh
+                            ? `约 ${guide.readingMinutes} 分钟`
+                            : `${guide.readingMinutes} min read`}
+                        </span>
+                        <time className="gm-num" dateTime={guide.publishedAt}>
+                          {guide.publishedAt}
+                        </time>
+                      </div>
 
-                  <div className="gm-mkt-guide-footer">
-                    <Link href={href} className="gm-mkt-text-link">
-                      {isZh ? '阅读全文 →' : 'Read Guide →'}
-                    </Link>
-                  </div>
-                </article>
-              );
-            })}
+                      <h2 className="gm-mkt-guide-title">
+                        <Link href={href} className="gm-mkt-guide-title-link">
+                          {content.title}
+                        </Link>
+                      </h2>
+                      <p className="gm-mkt-item-desc">{content.subtitle}</p>
+                    </div>
+
+                    <div className="gm-mkt-guide-row-side">
+                      <p className="gm-mkt-item-desc">{content.description}</p>
+                      <p className="gm-mkt-guide-topics">{content.tags.join(' · ')}</p>
+                      <Link href={href} className="gm-mkt-text-link">
+                        {isZh ? '阅读全文 →' : 'Read guide →'}
+                      </Link>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
           </div>
         </div>
       </section>
 
-      <section className="gm-mkt-section">
+      <section className="gm-mkt-horizon-cta">
         <div className="gm-mkt-container">
-          <div className="gm-mkt-cta-banner">
-            <div className="gm-mkt-cta-copy">
-              <span className="gm-mkt-eyebrow">
-                {isZh ? '把方法论变成自动化工作流' : 'Put the Playbooks Into Production'}
-              </span>
-              <h2 className="gm-mkt-cta-title">
-                {isZh
-                  ? '申请 1,000 点试用 Demo，用真实品牌问句跑通首轮引用诊断'
-                  : 'Request Your 1,000-Point Trial Demo to Run Live Citation Diagnostics'}
-              </h2>
-            </div>
-            <div className="gm-mkt-cta-actions">
-              <Link href={demoPath} className="gm-mkt-btn gm-mkt-btn-primary">
+          <div className="gm-mkt-horizon-inner">
+            <h2 className="gm-mkt-h2">
+              {isZh
+                ? '申请 1,000 点试用 Demo，用真实品牌问句跑通首轮引用诊断'
+                : 'Request Your 1,000-Point Trial Demo to Run Live Citation Diagnostics'}
+            </h2>
+            <div className="gm-mkt-horizon-actions">
+              <Link href={demoPath} className="gm-mkt-btn gm-mkt-btn-primary gm-mkt-btn-lg">
                 {isZh ? '预约演示并申请试用' : 'Request Trial Demo'}
               </Link>
-              <Link href={pricingPath} className="gm-mkt-btn gm-mkt-btn-secondary">
-                {isZh ? '查看点数定价与计算器' : 'Explore Points Pricing'}
+              <Link href={pricingPath} className="gm-mkt-text-link">
+                {isZh ? '查看点数定价与计算器 →' : 'Explore points pricing →'}
               </Link>
             </div>
           </div>
