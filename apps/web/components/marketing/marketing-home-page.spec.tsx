@@ -26,7 +26,7 @@ describe('MarketingHomePage (EN & ZH)', () => {
     expect(
       screen.getByRole('heading', {
         level: 1,
-        name: 'Make Your Brand the Source AI Cites — Not Just Mentions.',
+        name: 'Make Your Brand the Source AI Cites, Not Just Mentions.',
       }),
     ).toBeTruthy();
 
@@ -36,12 +36,12 @@ describe('MarketingHomePage (EN & ZH)', () => {
     expect(roadmap.textContent).toContain('Near-Miss Citation Mining');
     expect(roadmap.textContent).toContain('Wilson 95% Confidence Intervals');
 
-    // 4 Security & Engineering Trust Commitments
+    // 4 Security & Engineering Trust Commitments (benefit-led headings + hard technical proofs)
     expect(
-      screen.getByRole('heading', { level: 3, name: /AES-256-GCM Credentials at Rest/i }),
+      screen.getByRole('heading', { level: 3, name: /Encrypted Credentials at Rest/i }),
     ).toBeTruthy();
     expect(
-      screen.getByRole('heading', { level: 3, name: /100% SSRF Outbound Protection/i }),
+      screen.getByRole('heading', { level: 3, name: /Verified Outbound Network Protection/i }),
     ).toBeTruthy();
     expect(
       screen.getByRole('heading', {
@@ -50,8 +50,11 @@ describe('MarketingHomePage (EN & ZH)', () => {
       }),
     ).toBeTruthy();
     expect(
-      screen.getByRole('heading', { level: 3, name: /Zero Automated Community Astroturfing/i }),
+      screen.getByRole('heading', { level: 3, name: /Zero Automated Community Posting/i }),
     ).toBeTruthy();
+    expect(container.textContent).toMatch(/AES-256-GCM/i);
+    expect(container.textContent).toMatch(/100% SSRF/i);
+    expect(container.textContent).toMatch(/zero automated astroturfing/i);
 
     // JSON-LD: Organization, SoftwareApplication (free Demo offer only), FAQPage verbatim sync
     const schemas = parseJsonLdScripts(container);

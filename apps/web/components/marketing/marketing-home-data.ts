@@ -69,7 +69,7 @@ export type DistributionChannelKey = 'L1_STOREFRONT' | 'L3_REDDIT' | 'L3_PR_KIT'
 export interface DistributionChannelPreview {
   key: DistributionChannelKey;
   label: string;
-  badge: string;
+  meta: string;
   summary: string;
   snippetLabel: string;
   snippet: string;
@@ -98,18 +98,18 @@ export interface ConnectorGroupItem {
 }
 
 export interface TrustCommitmentItem {
-  code: string;
+  id: string;
   title: string;
   description: string;
 }
 
 export const HERO_ENGINES: Record<EngineMarketKey, readonly EngineBadgeItem[]> = {
   GLOBAL: [
-    { id: 'chatgpt', label: 'ChatGPT', detail: 'Web Search Citations' },
+    { id: 'chatgpt', label: 'ChatGPT', detail: 'Web Citations' },
     { id: 'perplexity', label: 'Perplexity', detail: 'Inline Footnotes' },
     { id: 'claude', label: 'Claude', detail: 'Answer Grounding' },
     { id: 'gemini', label: 'Gemini', detail: 'Entity Synthesis' },
-    { id: 'google_aio', label: 'Google AI Overviews', detail: 'SERP Top Summary' },
+    { id: 'google_aio', label: 'Google AI Overviews', detail: 'Top Summary' },
   ],
   CN: [
     { id: 'deepseek', label: 'DeepSeek', detail: '深度推理参考' },
@@ -166,7 +166,7 @@ export const DIAGNOSIS_FIXTURES: Record<EngineMarketKey, DiagnosisFixture> = {
         engine: 'Claude',
         prompt: 'Repairable modular earpad studio headphones warranty',
         status: 'ABSENT',
-        domain: '—',
+        domain: '-',
       },
     ],
   },
@@ -216,7 +216,7 @@ export const DIAGNOSIS_FIXTURES: Record<EngineMarketKey, DiagnosisFixture> = {
         engine: '通义',
         prompt: '可替换耳罩且提供两年质保的便携监听耳机',
         status: 'ABSENT',
-        domain: '—',
+        domain: '-',
       },
     ],
   },
@@ -310,14 +310,14 @@ export const PREFLIGHT_CODE_LABELS: Record<
     MISSING_FACT_SLOTS: {
       title: 'Unresolved Fact Placeholder Slot',
       summary:
-        'Publishing is blocked until every [TBD] / unverified slot is backed by a fact card.',
+        'Publishing is blocked until every [TBD] or unverified slot is backed by a verified fact card.',
     },
     GLOBAL_CJK_LEAK: {
       title: 'CJK Character Leak on GLOBAL Track',
       summary: 'Non-brand CJK characters detected in an English storefront variant.',
     },
     COMPLIANCE_BLOCKED: {
-      title: 'Prohibited / High-Risk Claim Blocker',
+      title: 'Prohibited or High-Risk Claim Blocker',
       summary:
         'High-risk medical, financial, or prohibited claim triggered a hard compliance block.',
     },
@@ -394,7 +394,7 @@ export const DISTRIBUTION_CHANNELS: Record<MarketingLocale, readonly Distributio
       {
         key: 'L1_STOREFRONT',
         label: 'Shopify / WordPress L1',
-        badge: 'JSON-LD + IndexNow',
+        meta: 'JSON-LD + IndexNow',
         summary:
           'Publishes structured HTML, embedded Article + FAQPage JSON-LD, and triggers an immediate IndexNow ping to accelerate crawler discovery.',
         snippetLabel: 'L1 Publish Payload · nordicaudio.example',
@@ -414,9 +414,9 @@ export const DISTRIBUTION_CHANNELS: Record<MarketingLocale, readonly Distributio
       {
         key: 'L3_REDDIT',
         label: 'Reddit Zero-Ban Checklist',
-        badge: 'Human-Reviewed L3',
+        meta: 'Human-Reviewed L3',
         summary:
-          'Generates a neutral, lab-data-first community discussion draft plus an anti-ban self-check list for human review — zero automated posting.',
+          'Generates a neutral, lab-data-first community discussion draft plus an anti-ban self-check list for human review, with zero automated posting.',
         snippetLabel: 'Community Draft Guard · r/headphones',
         snippet: `Title: Measured 18ms aptX LL vs 45ms AAC on 4 wireless studio cans (raw CSV)
 Tone: Neutral lab log · Disclosure included
@@ -431,7 +431,7 @@ Outbound link policy: Plain-text methodology first, zero affiliate UTM`,
       {
         key: 'L3_PR_KIT',
         label: 'Login-Free PR/KOL Media Kit',
-        badge: '30-Day Share Link',
+        meta: '30-Day Share Link',
         summary:
           'Packages verified Brand Fact Cards, citation-ready comparison tables, and clean spec quotes into a read-only external share link.',
         snippetLabel: 'Read-Only Share Packet · Expires in 30d',
@@ -451,7 +451,7 @@ Included Assets:
       {
         key: 'L1_STOREFRONT',
         label: 'Shopify / WordPress L1 直发',
-        badge: 'JSON-LD + IndexNow',
+        meta: 'JSON-LD + IndexNow',
         summary:
           '一键推送结构化正文与 Article + FAQPage JSON-LD，并在发布后自动触发 IndexNow 通知以加快抓取收录。',
         snippetLabel: 'L1 官网推送载荷 · nordicaudio.example',
@@ -471,9 +471,9 @@ Included Assets:
       {
         key: 'L3_REDDIT',
         label: 'Reddit / 社区防封自检清单',
-        badge: 'L3 人工复核',
+        meta: 'L3 人工复核',
         summary:
-          '生成以实测数据为核心的去营销社区草稿，并附带逐项防封自检清单，交由运营人工发布——严禁自动化发帖或刷屏。',
+          '生成以实测数据为核心的去营销社区草稿，并附带逐项防封自检清单，交由运营人工发布，严禁自动化发帖或刷屏。',
         snippetLabel: '社区防封校验 · 音频评测板块',
         snippet: `标题：四款监听无线耳机 18ms vs 45ms 端到端延迟实验室实测记录
 语气校验：客观实测日志 · 已附品牌身份披露
@@ -488,7 +488,7 @@ Included Assets:
       {
         key: 'L3_PR_KIT',
         label: '免登录 PR / KOL 供稿包',
-        badge: '30 天只读外链',
+        meta: '30 天只读外链',
         summary:
           '将已核验品牌事实卡、可引用参数对比表与规范引用口径打包为免登录只读链接，便于媒体与 KOL 准确引用。',
         snippetLabel: '只读供稿单 · 30 天有效',
@@ -542,7 +542,7 @@ export const HOME_FAQ_ITEMS: Record<MarketingLocale, readonly FaqAccordionItem[]
       id: 'geo-vs-seo',
       question: 'How is GEO different from traditional SEO?',
       answer:
-        'Traditional SEO optimizes web pages to rank in blue-link search results. GEO (Generative Engine Optimization) optimizes verified brand facts, structured comparisons, and crawlable schemas so AI engines like ChatGPT, Perplexity, Google AI Overviews, DeepSeek, and Doubao cite your owned domain as a trusted source inside synthesized answers — not just mention your name in passing.',
+        'Traditional SEO optimizes web pages to rank in blue-link search results. GEO (Generative Engine Optimization) optimizes verified brand facts, structured comparisons, and crawlable schemas so AI engines like ChatGPT, Perplexity, Google AI Overviews, DeepSeek, and Doubao cite your owned domain as a trusted source inside synthesized answers, rather than only mentioning your name in passing.',
     },
     {
       id: 'points-billing',
@@ -559,13 +559,13 @@ export const HOME_FAQ_ITEMS: Record<MarketingLocale, readonly FaqAccordionItem[]
       id: 'connectors-roadmap',
       question: 'Which storefronts, community channels, and v2.2 integrations are supported?',
       answer:
-        'GeoMix supports GA v2.1 L1 direct publishing (Shopify, WordPress, Webflow, signed HMAC Webhook + IndexNow), L3 human-reviewed checklists (Reddit, Quora, Zhihu), and 30-day login-free PR/KOL media kits — alongside live GA v2.2 capabilities including Near-Miss citation mining, Wilson 95% confidence intervals, Ghost, Dev.to, Hashnode, GitHub MDX, WeChat Draft Box, and Chrome Extension L2 bridges.',
+        'GeoMix supports GA v2.1 L1 direct publishing (Shopify, WordPress, Webflow, signed HMAC Webhook + IndexNow), L3 human-reviewed checklists (Reddit, Quora, Zhihu), and 30-day login-free PR/KOL media kits, alongside live GA v2.2 capabilities including Near-Miss citation mining, Wilson 95% confidence intervals, Ghost, Dev.to, Hashnode, GitHub MDX, WeChat Draft Box, and Chrome Extension L2 bridges.',
     },
     {
       id: 'demo-trial',
       question: 'How do I request the 1,000-point Demo trial?',
       answer:
-        'Submit your brand name, target market (Global, CN, or Both), and work email on the Request Demo page (/demo). Our team reviews every request and provisions a dedicated 1,000-point Demo workspace valid for 365 days — no credit card required to evaluate the full diagnosis, studio, and preflight workflow.',
+        'Submit your brand name, target market (Global, CN, or Both), and work email on the Request Demo page (/demo). Our team reviews every request and provisions a dedicated 1,000-point Demo workspace valid for 365 days, with no credit card required to evaluate the full diagnosis, studio, and preflight workflow.',
     },
   ],
   'zh-CN': [
@@ -602,99 +602,85 @@ export const HOME_FAQ_ITEMS: Record<MarketingLocale, readonly FaqAccordionItem[]
 };
 
 export interface HomePageCopy {
-  eyebrow: string;
   heroTitle: string;
   heroSubtitle: string;
   primaryCta: { label: string; href: string };
-  secondaryCta: { label: string; href: string };
-  engineStripLabel: string;
-  sandboxEyebrow: string;
-  sandboxTitle: string;
-  sandboxSubtitle: string;
-  workflowEyebrow: string;
   workflowTitle: string;
   workflowSubtitle: string;
   workflowSteps: readonly WorkflowStepItem[];
   connectorsTitle: string;
+  connectorsSubtitle: string;
   connectors: readonly ConnectorGroupItem[];
   roadmapBadge: string;
   roadmapTitle: string;
   roadmapDescription: string;
   roadmapItems: readonly string[];
-  trustEyebrow: string;
   trustTitle: string;
   trustSubtitle: string;
   trustCommitments: readonly TrustCommitmentItem[];
-  faqEyebrow: string;
   faqTitle: string;
   faqSubtitle: string;
   bottomCtaTitle: string;
   bottomCtaSubtitle: string;
   bottomPrimaryCta: { label: string; href: string };
-  bottomSecondaryCta: { label: string; href: string };
+  bottomPricingLink: { label: string; href: string };
 }
 
 export const HOME_PAGE_COPY: Record<MarketingLocale, HomePageCopy> = {
   en: {
-    eyebrow: 'DUAL-MARKET GEO PLATFORM · GLOBAL + CN',
-    heroTitle: 'Make Your Brand the Source AI Cites — Not Just Mentions.',
+    heroTitle: 'Make Your Brand the Source AI Cites, Not Just Mentions.',
     heroSubtitle:
-      'Turn verified Brand Fact Cards into AI-citable content across Global and China engines. Diagnose citation gaps, enforce dual-track compliance before publishing, distribute 1→N cleanly, and prove lift with T+1/7/14/30 retests.',
+      'Turn verified brand facts into AI-cited answers across Global and China engines, with compliance gating and T+30 proof.',
     primaryCta: { label: 'Request 1,000-Pt Trial', href: '/demo' },
-    secondaryCta: { label: 'Explore Live Sandbox', href: '#sandbox' },
-    engineStripLabel: 'Active AI Engine Coverage',
-    sandboxEyebrow: 'INTERACTIVE PRODUCT SANDBOX · ZERO LOGIN',
-    sandboxTitle: 'Inspect the Real Diagnosis, Preflight Gate & Attribution Loop',
-    sandboxSubtitle:
-      'Switch markets, inject compliance edge cases into the live @geomix/shared preflight engine, and inspect structured delivery outputs using our sanitized fictional brand NordicAudio.',
-    workflowEyebrow: '4-STEP CLOSED LOOP',
     workflowTitle: 'From Verified Facts to Auditable Citation Lift',
     workflowSubtitle:
-      'Every stage is deterministic, grounded in your source-of-truth specs, and built across our GA v2.1 core loop and live v2.2 growth & connector capabilities.',
+      'Four deterministic stages built on your approved specs, transparent points metering, and verifiable post-publish retests.',
     workflowSteps: [
       {
-        step: '01',
-        title: 'Brand Fact Base',
+        step: '1',
+        title: 'Lock Verified Brand Facts',
         description:
-          'Extract and lock verified specs, pricing boundaries, and lab benchmarks into structured Brand Fact Cards inside tenant-isolated storage.',
+          'Extract product specs, pricing boundaries, and lab benchmarks into structured Brand Fact Cards inside isolated tenant storage.',
         highlights: ['0-pt Brand Fact Card extraction', 'Strict tenant isolation (pgvector)'],
       },
       {
-        step: '02',
-        title: 'Multi-Engine Citation Diagnosis',
+        step: '2',
+        title: 'Diagnose Multi-Engine Citations',
         description:
-          'Probe buyer prompts across GLOBAL and CN AI engines to separate real owned-domain citations from passive mentions and competitor wins.',
-        highlights: ['CITED / MENTIONED / COMPETITOR / ABSENT', 'Owned-domain citation share'],
+          'Probe buyer prompts across GLOBAL and CN engines to separate real owned-domain citations from passive mentions and competitor wins.',
+        highlights: ['Four-state citation taxonomy', 'Owned-domain citation share'],
       },
       {
-        step: '03',
-        title: 'Studio & Dual-Track Preflight Gate',
+        step: '3',
+        title: 'Draft & Enforce Preflight Gates',
         description:
-          'Draft answer-first structured content, audit live 0–100 GEO extractability, and hard-block [TBD] slots, CJK leaks, or high-risk claims.',
-        highlights: ['0-pt real-time GEO audit', 'Hard-blocked compliance gate'],
+          'Write answer-first structured guides, score live GEO extractability, and hard-block [TBD] slots, CJK leaks, or high-risk claims.',
+        highlights: ['0-pt real-time GEO audit', 'Dual-track compliance hard gate'],
       },
       {
-        step: '04',
-        title: '1→N Distribution & Attribution',
+        step: '4',
+        title: 'Distribute 1→N & Prove Lift',
         description:
-          'Push clean HTML + JSON-LD + IndexNow to official storefronts, prepare human-reviewed L3 packs, and verify T+1 crawl health plus T+7/14/30 lift.',
-        highlights: ['T+1 CrawlProbe (HTTP 200 / Schema)', 'T+7 → T+14 → T+30 retest curve'],
+          'Publish structured HTML, JSON-LD, and IndexNow pings to official storefronts, then verify T+1 crawl health and T+7/14/30 lift.',
+        highlights: ['T+1 CrawlProbe (HTTP 200 / Schema)', 'T+7 to T+30 attribution curve'],
       },
     ],
-    connectorsTitle: 'Connector Ecosystem (GA v2.1 + GA v2.2)',
+    connectorsTitle: 'Built for Owned Storefronts and Compliant Channels',
+    connectorsSubtitle:
+      'Connect direct publishing pipelines, human-reviewed community kits, and live GA v2.2 growth attribution in one workspace.',
     connectors: [
       {
-        tier: 'GA v2.1 · L1 Official',
-        title: 'Owned-Site Direct Connectors',
+        tier: 'GA v2.1 · L1 Official Direct',
+        title: 'Owned-Site Storefront Connectors',
         description:
           'Push structured posts, embedded JSON-LD, and IndexNow pings directly to owned domains with full SSRF and credential protection.',
         items: ['Shopify Blog', 'WordPress', 'Webflow CMS', 'Signed HMAC Webhook + IndexNow'],
       },
       {
         tier: 'GA v2.1 · L3 Compliant Assist',
-        title: 'Community Self-Check & PR/KOL Media Kits',
+        title: 'Community Checklists & Login-Free Media Kits',
         description:
-          'Human-in-the-loop community drafts with anti-ban checklists plus 30-day login-free media kits — strictly zero automated astroturfing.',
+          'Human-in-the-loop community drafts with anti-ban checklists plus 30-day read-only media kits, with strictly zero automated astroturfing.',
         items: [
           'Reddit Zero-Ban Checklist',
           'Quora Human Review Guide',
@@ -704,102 +690,94 @@ export const HOME_PAGE_COPY: Record<MarketingLocale, HomePageCopy> = {
       },
     ],
     roadmapBadge: 'GA v2.2 · Live',
-    roadmapTitle: 'v2.2 Growth & Connector Capabilities (Now Live)',
+    roadmapTitle: 'Growth Attribution & Extended Connectors',
     roadmapDescription:
-      'All v2.2 attribution, Near-Miss mining, and L1/L2 connector bridges below are now live in the console.',
+      'Now live in the console: Near-Miss citation mining, Wilson statistical intervals, and expanded L1/L2 publishing bridges.',
     roadmapItems: [
       'Near-Miss Citation Mining',
       'Wilson 95% Confidence Intervals',
       'Ghost / Dev.to / Hashnode / GitHub MDX',
       'WeChat Draft Box & Chrome Extension L2',
     ],
-    trustEyebrow: 'SECURITY & ENGINEERING COMMITMENTS',
-    trustTitle: 'Built for Real Production Governance, Not Black-Box Scripts',
+    trustTitle: 'Built for Production Governance, Not Black-Box Scripts',
     trustSubtitle:
-      'Hard architectural guardrails protect your credentials, outbound infrastructure, tenant data, and community reputation.',
+      'Architectural guardrails protect your credentials, outbound network, tenant data, and community reputation.',
     trustCommitments: [
       {
-        code: 'ENC-01',
-        title: 'AES-256-GCM Credentials at Rest',
+        id: 'enc',
+        title: 'Encrypted Credentials at Rest',
         description:
           'Connector tokens and signing secrets are encrypted at rest with AES-256-GCM; API responses never echo plaintext credentials back to browsers.',
       },
       {
-        code: 'NET-02',
-        title: '100% SSRF Outbound Protection',
+        id: 'net',
+        title: 'Verified Outbound Network Protection',
         description:
-          'Every outbound connector push, webhook delivery, and T+1 CrawlProbe validates public DNS and blocks private/loopback/metadata IP ranges.',
+          'Every outbound connector push, webhook delivery, and T+1 CrawlProbe enforces 100% SSRF protection, validates public DNS, and blocks private or metadata IPs.',
       },
       {
-        code: 'ISO-03',
+        id: 'iso',
         title: 'Strict Tenant Isolation & Auditable Ledger',
         description:
           'PostgreSQL + pgvector tenant scoping isolates brand facts and tasks, paired with an auditable points ledger that auto-refunds on task failure.',
       },
       {
-        code: 'CMP-04',
-        title: 'Zero Automated Community Astroturfing',
+        id: 'cmp',
+        title: 'Zero Automated Community Posting',
         description:
-          'GeoMix never automates Reddit, Quora, or Zhihu posting or bot engagement. L3 community workflows are strictly human-reviewed checklists.',
+          'GeoMix never automates Reddit, Quora, or Zhihu posting or bot engagement. L3 community workflows are strictly human-reviewed checklists with zero automated astroturfing.',
       },
     ],
-    faqEyebrow: 'FREQUENTLY ASKED QUESTIONS',
-    faqTitle: 'Direct Answers for Growth, Content & Engineering Teams',
+    faqTitle: 'Direct Answers for Growth and Engineering Teams',
     faqSubtitle:
-      'Every answer below is emitted verbatim in our FAQPage JSON-LD so both buyers and AI engines read identical facts.',
-    bottomCtaTitle: 'Start Measuring & Lifting Your AI Citation Share',
+      'Every answer here matches our embedded FAQPage JSON-LD verbatim so buyers and AI engines read identical facts.',
+    bottomCtaTitle: 'Start Measuring and Lifting Your AI Citation Share',
     bottomCtaSubtitle:
-      'Estimate your monthly points budget or request a 1,000-point Demo workspace valid for 365 days.',
+      'Request a 1,000-point Demo workspace valid for 365 days and benchmark your real buyer prompts.',
     bottomPrimaryCta: { label: 'Request 1,000-Pt Trial', href: '/demo' },
-    bottomSecondaryCta: { label: 'View Pricing & Calculator', href: '/pricing' },
+    bottomPricingLink: { label: 'Explore pricing & points calculator →', href: '/pricing' },
   },
   'zh-CN': {
-    eyebrow: 'DUAL-MARKET GEO PLATFORM · GLOBAL + CN',
     heroTitle: '让品牌成为 AI 回答的「首选信源」，而不只是被顺带提及',
     heroSubtitle:
-      '打通出海与国内双市场 AI 引擎。基于已核验品牌事实库开展引用拓扑诊断、双轨合规门禁校验、1→N 合规分发与 T+1/7/14/30 归因复测，让每一次内容投入都能看见可验证的引用增长。',
+      '将品牌事实沉淀为 AI 回答的首选信源，覆盖出海与国内主流引擎，从合规门禁到 T+30 归因全程可验。',
     primaryCta: { label: '申请 1,000 点试用', href: '/zh/demo' },
-    secondaryCta: { label: '体验交互沙盒', href: '#sandbox' },
-    engineStripLabel: '双市场 AI 引擎监测覆盖',
-    sandboxEyebrow: '零登录交互产品沙盒 · 真实共享校验引擎',
-    sandboxTitle: '亲手体验引用诊断、合规门禁拦截与多渠道归因闭环',
-    sandboxSubtitle:
-      '无需登录，直接切换出海 / 国内视角，实时触发 @geomix/shared 合规门禁与 0–100 GEO 体检引擎（所有示例数据均使用虚构品牌「北境声学 / NordicAudio」）。',
-    workflowEyebrow: '四步闭环工作流',
     workflowTitle: '从品牌事实库到可审计的 AI 引用归因',
     workflowSubtitle:
-      '每个环节均有明确工程门禁与透明点数核算，全面覆盖已上线的 v2.1 核心闭环与 v2.2 归因/连接器能力。',
+      '四个确定性工程环节，围绕真实品牌参数、透明点数核算与发布后阶梯复测跑通增长闭环。',
     workflowSteps: [
       {
-        step: '01',
+        step: '1',
         title: '沉淀品牌事实库',
         description:
           '将官方参数、实测数据与资质边界提炼为结构化品牌事实卡，在严格租户隔离的向量库中统一管理。',
         highlights: ['品牌事实卡提取 0 点数', 'PostgreSQL + pgvector 租户隔离'],
       },
       {
-        step: '02',
+        step: '2',
         title: '多引擎引用拓扑诊断',
         description:
           '围绕真实买家提问监测海外与国内主流 AI 引擎，精准拆分「官方引用 / 仅提及 / 竞品占位 / 缺席」。',
         highlights: ['四态引用拓扑拆解', '自有域信源占比追踪'],
       },
       {
-        step: '03',
+        step: '3',
         title: '结构化写作与双轨门禁',
         description:
-          '生成结论前置的高可抽取文章，实时计算 0–100 GEO 体检分，并硬拦截 [待补充] 槽位、中英串码与违规极限词。',
+          '生成结论前置的高可抽取文章，实时计算 GEO 体检分，并硬拦截 [待补充] 槽位、中英串码与违规极限词。',
         highlights: ['GEO 0–100 实时体检 0 点数', '发布前双轨合规硬门禁'],
       },
       {
-        step: '04',
+        step: '4',
         title: '1→N 合规分发与归因复测',
         description:
           '通过 L1 官方连接器推送正文与 JSON-LD / IndexNow，输出 L3 人工复核包，并自动完成 T+1 抓取体检与 T+7/14/30 复测。',
-        highlights: ['T+1 CrawlProbe 抓取验收', 'T+7 → T+14 → T+30 归因曲线'],
+        highlights: ['T+1 CrawlProbe 抓取验收', 'T+7 至 T+30 归因曲线'],
       },
     ],
-    connectorsTitle: '已上线连接器生态（GA v2.1 + GA v2.2）',
+    connectorsTitle: '打通自有官网与合规分发渠道',
+    connectorsSubtitle:
+      '在一个工作台内统一管理 L1 官网直发、L3 人工复核外协包，以及已正式上线的 v2.2 归因与扩展连接器。',
     connectors: [
       {
         tier: 'GA v2.1 · L1 官方连接器',
@@ -816,7 +794,7 @@ export const HOME_PAGE_COPY: Record<MarketingLocale, HomePageCopy> = {
         tier: 'GA v2.1 · L3 合规社区与外链协作',
         title: '社区防封自检与免登录 PR/KOL 供稿包',
         description:
-          '提供去营销防封自检清单与 30 天免登录只读供稿单，由真实运营人工复核发布——严禁自动化刷屏。',
+          '提供去营销防封自检清单与 30 天免登录只读供稿单，由真实运营人工复核发布，严禁自动化刷屏。',
         items: [
           'Reddit 防封自检清单',
           'Quora 人工复核指南',
@@ -826,7 +804,7 @@ export const HOME_PAGE_COPY: Record<MarketingLocale, HomePageCopy> = {
       },
     ],
     roadmapBadge: '已上线 v2.2',
-    roadmapTitle: 'v2.2 归因与多渠道连接器能力（已正式上线）',
+    roadmapTitle: 'v2.2 归因与多渠道连接器能力',
     roadmapDescription:
       '以下 Near-Miss 差一步机会挖掘、Wilson 95% 置信区间统计归因与扩展连接器均已在控制台正式上线可用。',
     roadmapItems: [
@@ -835,44 +813,42 @@ export const HOME_PAGE_COPY: Record<MarketingLocale, HomePageCopy> = {
       'Ghost / Dev.to / Hashnode / GitHub MDX',
       '微信公众号草稿箱与 Chrome 扩展 L2 桥接',
     ],
-    trustEyebrow: '安全与工程治理承诺',
     trustTitle: '面向生产级团队的确定性工程保障',
     trustSubtitle: '用可验证的安全边界守住凭据资产、出站网络、租户数据与品牌社区声誉。',
     trustCommitments: [
       {
-        code: 'ENC-01',
-        title: 'AES-256-GCM 凭据落盘加密',
+        id: 'enc',
+        title: '凭据静态加密，绝不回传明文',
         description:
           '所有连接器 Token 与 Webhook 密钥均采用 AES-256-GCM 静态加密存储，接口绝不向前端明文回显敏感凭据。',
       },
       {
-        code: 'NET-02',
-        title: '100% 出站 SSRF 防护',
+        id: 'net',
+        title: '全量出站 SSRF 防护',
         description:
           '所有官网连接器推送、Webhook 投递与 T+1 CrawlProbe 探测均强制校验公网解析结果，阻断内网与元数据地址访问。',
       },
       {
-        code: 'ISO-03',
-        title: '严格多租户隔离与可审计点数账本',
+        id: 'iso',
+        title: '租户数据严格隔离与可审计账本',
         description:
           '基于 PostgreSQL + pgvector 强制租户隔离品牌事实与任务资产；点数流水全程可审计，任务失败或超时自动退点。',
       },
       {
-        code: 'CMP-04',
-        title: '严格零自动化社区刷屏 / 水军发帖',
+        id: 'cmp',
+        title: '零自动化社区刷屏与水军发帖',
         description:
           'GeoMix 绝不提供 Reddit、Quora、知乎等社区的自动化脚本发帖或机器人互动，仅提供人工复核的合规草稿与防封清单。',
       },
     ],
-    faqEyebrow: '常见问题',
     faqTitle: '关于 GEO 效果、透明计费与合规边界的直答',
     faqSubtitle:
       '以下每一条问答均与页面内嵌的 FAQPage JSON-LD 逐字一致，确保团队成员与 AI 引擎读取完全一致的事实。',
     bottomCtaTitle: '让 AI 回答开始优先引用你的品牌官网',
     bottomCtaSubtitle:
-      '立即测算月度点数预算，或预约申请含 1,000 点 / 365 天有效期的专属 Demo 试用。',
+      '预约申请含 1,000 点 / 365 天有效期的专属 Demo 试用，用真实品牌问句跑通首轮诊断。',
     bottomPrimaryCta: { label: '申请 1,000 点试用', href: '/zh/demo' },
-    bottomSecondaryCta: { label: '查看定价与计算器', href: '/zh/pricing' },
+    bottomPricingLink: { label: '查看点数定价与计算器 →', href: '/zh/pricing' },
   },
 };
 

@@ -91,10 +91,20 @@ export function MarketingHeader() {
 
   const [hasSession, setHasSession] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
+
+  useEffect(() => {
+    const syncScroll = () => {
+      setScrolled(window.scrollY > 12);
+    };
+    syncScroll();
+    window.addEventListener('scroll', syncScroll, { passive: true });
+    return () => window.removeEventListener('scroll', syncScroll);
+  }, []);
 
   useEffect(() => {
     const syncAuth = () => {
@@ -141,7 +151,11 @@ export function MarketingHeader() {
 
   return (
     <>
-      <header className="gm-mkt-header">
+      <header
+        className="gm-mkt-header"
+        data-scrolled={scrolled ? 'true' : 'false'}
+        data-menu-open={mobileOpen ? 'true' : 'false'}
+      >
         <div className="gm-mkt-container gm-mkt-header-inner">
           <Link
             href={copy.homeHref}
@@ -149,7 +163,7 @@ export function MarketingHeader() {
             aria-label={copy.homeAriaLabel}
             onClick={() => setMobileOpen(false)}
           >
-            <GeoMixLockup height={24} className="gm-mkt-brand-lockup" />
+            <GeoMixLockup height={28} className="gm-mkt-brand-lockup" />
             <span className="gm-sr-only">{SITE_NAME}</span>
           </Link>
 

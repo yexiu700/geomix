@@ -116,7 +116,6 @@ export function getDemoPageCopy(locale: MarketingLocale) {
 
   if (isZh) {
     return {
-      eyebrow: '预约演示与试用申请',
       title: `申请 ${pointsFormatted} 点 / ${days} 天试用 Demo`,
       lead: '填写您的品牌、目标市场与月度目标，我们的顾问将在人工核验后为您开通隔离的 Demo 租户并安排一对一工作流演示。',
       provisioningTitle: `试用 Demo 开通说明（${pointsFormatted} 点 / ${days} 天）`,
@@ -139,7 +138,6 @@ export function getDemoPageCopy(locale: MarketingLocale) {
   }
 
   return {
-    eyebrow: 'Book a Demo & Trial Access',
     title: `Request Your ${pointsFormatted}-Point / ${days}-Day Trial Demo`,
     lead: 'Share your brand, target market, and monthly GEO goals. Our team manually reviews each request to provision an isolated Trial Demo workspace and walk you through your citation baseline.',
     provisioningTitle: `How Trial Demo Provisioning Works (${pointsFormatted} pts / ${days} days)`,
@@ -152,7 +150,7 @@ export function getDemoPageCopy(locale: MarketingLocale) {
     ],
     privacyTitle: 'Privacy & Engineering Commitments',
     privacyItems: [
-      'Rate-limiting stores only a one-way SHA-256 IP hash — never plaintext IP addresses',
+      'Rate-limiting stores only a one-way SHA-256 IP hash, never plaintext IP addresses',
       'Submitted website URLs are never auto-fetched by the backend (100% SSRF-safe intake)',
       'Production workspace credentials use AES-256-GCM encryption at rest with strict PostgreSQL + pgvector tenant isolation',
     ],
