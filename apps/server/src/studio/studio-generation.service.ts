@@ -7,11 +7,15 @@ import {
   GEO_TARGET_FORMAT_LABELS,
   LLM_STREAM_IDLE_TIMEOUT_MS,
   LLM_STREAM_TIMEOUT_MS,
+  analyzeAiTaste,
+  buildAntiAiDirective,
   cleanTitleText,
   containsCjk,
+  defaultHumanizePresetForFormat,
   detectLocaleLeakage,
   evaluateGeoArticle,
   formatComplianceBlockMessage,
+  lockMarkdownForRewrite,
   markdownToSanitizedHtml,
   normalizeMissingFactPlaceholdersForMarket,
   postProcessArticleMarkdown,
@@ -19,14 +23,19 @@ import {
   resolveEffectiveLocale,
   resolveLocaleWritingDirective,
   resolveProductLineLocalName,
+  restoreLockedMarkdown,
   stripInlineJsonLdBlocks,
+  stripModelResidue,
+  verifyFactPreservation,
   type GeoComplianceFlag,
   type GeoEvaluationResult,
+  type GeoHumanizeArticleResponse,
   type GeoMarket,
   type GeoOutlineHeading,
   type GeoRecipe,
   type GeoRewriteAction,
   type GeoTargetFormat,
+  type HumanizePreset,
   type SupportedLocale,
 } from '@geomix/shared';
 import {
@@ -41,7 +50,11 @@ import {
   type LlmMessage,
 } from '../infra/llm';
 import { ProviderError, PROVIDER_KIND } from '../infra/provider-error';
-import { buildFakeRewriteSection, streamFakeGeoArticle } from './studio-fake-draft';
+import {
+  buildFakeHumanizeBlock,
+  buildFakeRewriteSection,
+  streamFakeGeoArticle,
+} from './studio-fake-draft';
 
 function readPositiveEnvMs(raw: string | undefined, fallback: number): number {
   if (!raw || raw.trim() === '') return fallback;
@@ -137,6 +150,27 @@ export type StudioRewriteSectionResult = {
   tokensIn: number;
   tokensOut: number;
 };
+
+export type StudioHumanizeArticleParams = {
+  tenantId: string;
+  articleId: string;
+  market: StudioMarketContext;
+  brand: StudioBrandContext;
+  productLine?: StudioProductLineContext | null;
+  targetFormat: GeoTargetFormat;
+  targetLocale?: SupportedLocale;
+  targetPrompt: string;
+  title: string;
+  targetFanOuts: readonly string[];
+  matchedFactIds: readonly string[];
+  factSnippets: readonly RetrievedBrandFactSnippet[];
+  contentMarkdown: string;
+  preset?: HumanizePreset;
+  customToneNote?: string | null;
+  customForbiddenWords?: readonly string[];
+};
+
+export type StudioHumanizeArticleResult = GeoHumanizeArticleResponse;
 
 /**
  * GEO 写作与局部改写核心引擎（零依赖 BrandsModule/AuthModule），
@@ -476,9 +510,227 @@ export class StudioGenerationService {
       tokensOut,
     };
   }
+
+  async humanizeArticle(params: StudioHumanizeArticleParams): Promise<StudioHumanizeArticleResult> {
+    const effectiveLocale = resolveEffectiveLocale(
+      params.targetLocale ?? params.market.locale,
+      params.market.market,
+    );
+    const effectiveCategory = resolveEffectiveCategory(
+      params.brand,
+      params.market,
+      params.productLine,
+    );
+    const preset = params.preset ?? defaultHumanizePresetForFormat(params.targetFormat);
+    const allowedTerms = collectAllowedTerms(params.brand, params.market, params.productLine);
+    const brandNames = collectBrandTerms(params.brand, params.market, params.productLine);
+    const factTexts = params.factSnippets.map((f) => f.content);
+
+    const before = analyzeAiTaste(params.contentMarkdown, {
+      locale: effectiveLocale,
+      market: params.market.market,
+    });
+    const evalBaseInput = {
+      market: params.market.market,
+      locale: effectiveLocale,
+      localBrandName: params.market.localBrandName,
+      category: effectiveCategory,
+      localCategory: effectiveCategory,
+      ownedDomains: params.market.ownedDomains,
+      title: params.title,
+      targetPrompt: params.targetPrompt,
+      targetFanOuts: params.targetFanOuts,
+      matchedFactIds: params.matchedFactIds,
+      brandFactTexts: factTexts,
+    };
+    const beforeEval = evaluateGeoArticle({
+      ...evalBaseInput,
+      contentMarkdown: params.contentMarkdown,
+    });
+
+    const lockSession = lockMarkdownForRewrite(params.contentMarkdown, {
+      brandNames,
+      competitorNames: params.market.competitors,
+    });
+    const proseBlocks = lockSession.blocks.filter((b) => b.kind === 'prose');
+    const rewrittenMap = new Map<number, string>();
+    const usesFakePrimary = this.llm.usesFakePrimary('geo_rewrite');
+
+    let model = 'fake-quality';
+    let tokensIn = 0;
+    let tokensOut = 0;
+
+    if (proseBlocks.length > 0) {
+      if (usesFakePrimary) {
+        if (
+          !isFakeOutputAllowed({
+            llm: this.llm,
+            scene: 'geo_rewrite',
+            reservationShadow: true,
+          })
+        ) {
+          throw new ProviderError(
+            PROVIDER_KIND.UPSTREAM,
+            '真实大模型未配置，正式计费环境下禁止使用占位模板润色',
+            'fake_fallback_rejected',
+          );
+        }
+        for (const block of proseBlocks) {
+          const rewritten = buildFakeHumanizeBlock(block.masked, effectiveLocale, preset);
+          rewrittenMap.set(block.index, rewritten);
+          tokensIn += Math.max(8, Math.ceil(block.masked.length / 2));
+          tokensOut += Math.max(8, Math.ceil(rewritten.length / 2));
+        }
+      } else {
+        const directive = buildAntiAiDirective({
+          locale: effectiveLocale,
+          market: params.market.market,
+          preset,
+        });
+        const hitLabels = before.summaryTags.slice(0, 5);
+        const batches = chunkProseBlocks(proseBlocks, 8, 5500);
+        for (let bIdx = 0; bIdx < batches.length; bIdx += 1) {
+          const batch = batches[bIdx]!;
+          const messages = buildFullHumanizeMessages({
+            locale: effectiveLocale,
+            market: params.market.market,
+            localBrandName: params.market.localBrandName,
+            directive,
+            hitLabels,
+            customToneNote: params.customToneNote,
+            customForbiddenWords: params.customForbiddenWords,
+            blocks: batch,
+          });
+          const idemKey = `geo_hum_${params.articleId.slice(0, 16)}_${bIdx}_${randomUUID().replace(/-/g, '').slice(0, 10)}`;
+          const completion = await this.llm.complete({
+            tenantId: params.tenantId,
+            scene: 'geo_rewrite',
+            messages,
+            idempotencyKey: idemKey,
+          });
+          assertCompletionAllowed({
+            completion,
+            llm: this.llm,
+            scene: 'geo_rewrite',
+            reservationShadow: true,
+          });
+          model = completion.model;
+          tokensIn += completion.tokensIn;
+          tokensOut += completion.tokensOut;
+          const parsedBlocks = parseHumanizeBlockResponse(completion.text, batch);
+          for (const [idx, text] of parsedBlocks.entries()) {
+            rewrittenMap.set(idx, text);
+          }
+        }
+      }
+    }
+
+    const restored = restoreLockedMarkdown(lockSession, rewrittenMap);
+    const revertedSet = new Set(restored.revertedBlocks);
+    const candidateMarkdown = stripModelResidue(restored.markdown);
+
+    const runChecksAndValidate = (candidate: string) => {
+      const scanned = this.compliance.scan(candidate, {
+        market: params.market.market,
+        customForbiddenWords: params.customForbiddenWords,
+      });
+      if (scanned.blocked) {
+        throw new ProviderError(
+          PROVIDER_KIND.CONTRACT,
+          formatComplianceBlockMessage(
+            scanned.hits.map((hit) => hit.label),
+            { market: params.market.market, context: 'rewrite' },
+          ),
+          'compliance_blocked',
+        );
+      }
+      const checkedText = scanned.text.trim();
+      const leakage = detectLocaleLeakage(checkedText, effectiveLocale, allowedTerms);
+      if (leakage.leaked) {
+        throw new ProviderError(
+          PROVIDER_KIND.CONTRACT,
+          formatLocaleLeakageError(effectiveLocale),
+          'locale_leakage_blocked',
+        );
+      }
+      return { text: checkedText, flags: scanned.geoFlags };
+    };
+
+    let checked = runChecksAndValidate(candidateMarkdown);
+    let afterEval = evaluateGeoArticle({
+      ...evalBaseInput,
+      contentMarkdown: checked.text,
+      complianceFlags: checked.flags,
+    });
+
+    let geoScoreProtected = false;
+    const beforeDirect = beforeEval.geoScoreDetail.dimensions.directAnswer.score;
+    const beforeStruct = beforeEval.geoScoreDetail.dimensions.structuredExtractable.score;
+    if (
+      afterEval.geoScoreDetail.dimensions.directAnswer.score < beforeDirect ||
+      afterEval.geoScoreDetail.dimensions.structuredExtractable.score < beforeStruct
+    ) {
+      // First try reverting only the opening prose block to preserve directAnswer score
+      const firstProse = proseBlocks[0];
+      let recovered = false;
+      if (firstProse && rewrittenMap.has(firstProse.index)) {
+        const patchedMap = new Map(rewrittenMap);
+        patchedMap.delete(firstProse.index);
+        const retryRestore = restoreLockedMarkdown(lockSession, patchedMap);
+        const retryChecked = runChecksAndValidate(stripModelResidue(retryRestore.markdown));
+        const retryEval = evaluateGeoArticle({
+          ...evalBaseInput,
+          contentMarkdown: retryChecked.text,
+          complianceFlags: retryChecked.flags,
+        });
+        if (
+          retryEval.geoScoreDetail.dimensions.directAnswer.score >= beforeDirect &&
+          retryEval.geoScoreDetail.dimensions.structuredExtractable.score >= beforeStruct
+        ) {
+          checked = retryChecked;
+          afterEval = retryEval;
+          revertedSet.add(firstProse.index);
+          geoScoreProtected = true;
+          recovered = true;
+        }
+      }
+      if (!recovered) {
+        checked = runChecksAndValidate(stripModelResidue(params.contentMarkdown));
+        for (const block of proseBlocks) {
+          if (rewrittenMap.has(block.index)) revertedSet.add(block.index);
+        }
+        geoScoreProtected = true;
+      }
+    }
+
+    const finalMarkdown = checked.text;
+    const factCheck = verifyFactPreservation(params.contentMarkdown, finalMarkdown, {
+      brandNames,
+      competitorNames: params.market.competitors,
+      brandFactTexts: factTexts,
+    });
+    const after = analyzeAiTaste(finalMarkdown, {
+      locale: effectiveLocale,
+      market: params.market.market,
+    });
+
+    return {
+      markdown: finalMarkdown,
+      preset,
+      before,
+      after,
+      factCheck,
+      revertedBlocks: Array.from(revertedSet).sort((a, b) => a - b),
+      geoScoreProtected,
+      complianceFlags: checked.flags,
+      model,
+      tokensIn,
+      tokensOut,
+    };
+  }
 }
 
-function collectAllowedTerms(
+function collectBrandTerms(
   brand: StudioBrandContext,
   market: StudioMarketContext,
   productLine?: StudioProductLineContext | null,
@@ -491,10 +743,19 @@ function collectAllowedTerms(
     brand.name,
     market.localBrandName,
     ...market.aliases,
-    ...market.competitors,
     ...(safeLineName ? [safeLineName] : []),
     ...(lineLocalName ? [lineLocalName] : []),
   ].filter((term) => term.trim().length > 0);
+}
+
+function collectAllowedTerms(
+  brand: StudioBrandContext,
+  market: StudioMarketContext,
+  productLine?: StudioProductLineContext | null,
+): string[] {
+  return [...collectBrandTerms(brand, market, productLine), ...market.competitors].filter(
+    (term) => term.trim().length > 0,
+  );
 }
 
 function formatLocaleLeakageError(locale: SupportedLocale): string {
@@ -590,6 +851,16 @@ function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmMessage[
     effectiveLocale !== 'zh-CN' ? '[TBD: e.g., Standby Power Draw W]' : '[待补充：如待机功耗 W]';
   const placeholderShort = effectiveLocale !== 'zh-CN' ? '[TBD: ...]' : '[待补充：...]';
 
+  const antiAiDirective = buildAntiAiDirective({
+    locale: effectiveLocale,
+    market: params.market.market,
+    preset: defaultHumanizePresetForFormat(params.targetFormat),
+  });
+  const eeatGuidance =
+    effectiveLocale === 'zh-CN'
+      ? '6. 在评测或对比段落明确写出测试前提或适用条件（无实测数据时用 [待补充：测试环境与负载条件] 标出），并给出清晰的“适合谁 / 不适合谁”取舍建议，避免面面俱到的软文腔。'
+      : '6. State explicit test conditions and evaluation limits grounded in Brand Facts (mark missing test setup with [TBD: test environment and workload]), and include honest trade-offs on who should skip this option.';
+
   const systemParts = [
     'You are an expert GEO (Generative Engine Optimization) technical editor.',
     `Target Locale: ${directive.locale} (${directive.nativeLabel}, html lang="${directive.htmlLang}").`,
@@ -603,6 +874,8 @@ function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmMessage[
     `3. Ground all specifications in the provided Brand Facts. Never fabricate numbers; if a critical spec is absent from Brand Facts, insert a plain placeholder like ${placeholderExample} — NEVER wrap it in a Markdown link such as ${placeholderShort}(#faq).`,
     '4. Never output legacy template variables such as {训练词占位符} or 【品牌1】.',
     '5. Do NOT output <script type="application/ld+json">, raw JSON-LD blocks, or HTML <script> tags inside the Markdown article body; structured JSON-LD Schema is generated separately by the delivery panel.',
+    eeatGuidance,
+    antiAiDirective,
   ];
 
   if (params.customToneNote?.trim()) {
@@ -676,7 +949,18 @@ function buildRewriteMessages(
     CONCISE_ANSWER: isZh
       ? '精简为 60-120 字直答结论，开门见山便于 AI 直接引用。'
       : `Condense the passage into a crisp 2-3 sentence direct answer in ${directive.nativeLabel} (${directive.locale}) ideal for AI answer extraction.`,
+    HUMANIZE: isZh
+      ? '消除 AI 味与模板套话，改为自然真实的人类技术编辑口吻，严格保留原文所有数值、单位、品牌/竞品实体与 [待补充]/[TBD] 占位。'
+      : `Rewrite the passage in ${directive.nativeLabel} (${directive.locale}) to remove AI writing tells and stiff clichés while keeping every number, unit, entity name, and [TBD] placeholder verbatim.`,
   };
+
+  const tasteHits =
+    params.action === 'HUMANIZE'
+      ? analyzeAiTaste(params.selectedText, {
+          locale: effectiveLocale,
+          market: params.market.market,
+        }).summaryTags
+      : [];
 
   const factsText = factSnippets
     .slice(0, 4)
@@ -692,6 +976,14 @@ function buildRewriteMessages(
         `Language Directive: ${directive.writingLanguageInstruction}`,
         `Compliance Standard (${directive.complianceNoticeKey}): ${directive.complianceInstruction}`,
         actionRule[params.action],
+        params.action === 'HUMANIZE'
+          ? buildAntiAiDirective({
+              locale: effectiveLocale,
+              market: params.market.market,
+              preset: isZh ? 'REVIEWER' : 'EDITORIAL',
+            })
+          : '',
+        tasteHits.length > 0 ? `Detected tells to eliminate: ${tasteHits.join(', ')}` : '',
         'Return ONLY the rewritten Markdown passage without preamble or wrapper fences.',
         params.customToneNote?.trim() ? `Tone note: ${params.customToneNote.trim()}` : '',
         (params.customForbiddenWords?.length ?? 0) > 0
@@ -715,4 +1007,97 @@ function buildRewriteMessages(
         .join('\n\n'),
     },
   ];
+}
+
+type ProseLockBlock = {
+  index: number;
+  masked: string;
+};
+
+function chunkProseBlocks<T extends ProseLockBlock>(
+  blocks: readonly T[],
+  maxCount: number,
+  maxChars: number,
+): T[][] {
+  const batches: T[][] = [];
+  let cur: T[] = [];
+  let chars = 0;
+  for (const block of blocks) {
+    if (cur.length >= maxCount || (cur.length > 0 && chars + block.masked.length > maxChars)) {
+      batches.push(cur);
+      cur = [];
+      chars = 0;
+    }
+    cur.push(block);
+    chars += block.masked.length;
+  }
+  if (cur.length > 0) batches.push(cur);
+  return batches;
+}
+
+function buildFullHumanizeMessages(params: {
+  locale: SupportedLocale;
+  market: GeoMarket;
+  localBrandName: string;
+  directive: string;
+  hitLabels: readonly string[];
+  customToneNote?: string | null;
+  customForbiddenWords?: readonly string[];
+  blocks: readonly ProseLockBlock[];
+}): LlmMessage[] {
+  const directive = resolveLocaleWritingDirective(params.locale);
+  const blockPayload = params.blocks
+    .map((b) => `<<<BLOCK_${b.index}>>>\n${b.masked}\n<<<END_${b.index}>>>`)
+    .join('\n\n');
+
+  return [
+    {
+      role: 'system',
+      content: [
+        `You are a senior editor rewriting prose blocks into natural ${directive.nativeLabel} (${directive.locale}).`,
+        `Language Directive: ${directive.writingLanguageInstruction}`,
+        params.directive,
+        `Compliance Standard (${directive.complianceNoticeKey}): ${directive.complianceInstruction}`,
+        'CRITICAL LOCK RULE: Keep every placeholder token like ⟦L1⟧, ⟦L2⟧ verbatim, unmodified, and exactly once in the same block. Never invent new numbers or facts.',
+        'Keep the exact <<<BLOCK_i>>> and <<<END_i>>> markers around each rewritten block.',
+        params.hitLabels.length > 0
+          ? `Specific AI tells detected in this article: ${params.hitLabels.join(', ')}`
+          : '',
+        params.customToneNote?.trim()
+          ? `Brand tone preference: ${params.customToneNote.trim()}`
+          : '',
+        (params.customForbiddenWords?.length ?? 0) > 0
+          ? `Forbidden words: ${params.customForbiddenWords!.join(', ')}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    },
+    {
+      role: 'user',
+      content: `Brand: ${params.localBrandName}\nRewrite each block below naturally while keeping every ⟦L#⟧ sentinel untouched:\n\n${blockPayload}`,
+    },
+  ];
+}
+
+function parseHumanizeBlockResponse(
+  rawText: string,
+  expectedBlocks: readonly ProseLockBlock[],
+): Map<number, string> {
+  const result = new Map<number, string>();
+  const normalized = rawText.replace(/\r\n?/g, '\n');
+  for (const block of expectedBlocks) {
+    const startTag = `<<<BLOCK_${block.index}>>>`;
+    const endTag = `<<<END_${block.index}>>>`;
+    const startPos = normalized.indexOf(startTag);
+    if (startPos === -1) continue;
+    const bodyStart = startPos + startTag.length;
+    const endPos = normalized.indexOf(endTag, bodyStart);
+    if (endPos === -1) continue;
+    const body = normalized.slice(bodyStart, endPos).trim();
+    if (body) {
+      result.set(block.index, body);
+    }
+  }
+  return result;
 }

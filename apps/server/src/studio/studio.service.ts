@@ -15,6 +15,7 @@ import {
   sanitizeRichArticleHtml,
   stripHtmlToText,
   targetFormatsForMarket,
+  type BrandFactSlot,
   type GeoArticleListQuery,
   type GeoArticleListResponse,
   type GeoArticleRecord,
@@ -25,12 +26,14 @@ import {
   type GeoBatchJobRecord,
   type GeoBatchListQuery,
   type GeoComplianceFlag,
+  type GeoHumanizeArticleResponse,
   type GeoMarket,
   type GeoOutlineHeading,
   type GeoRecipe,
   type GeoRewriteSectionInput,
   type GeoRewriteSectionResponse,
   type GeoTargetFormat,
+  type ParsedGeoHumanizeArticleInput,
   type PromptPreferenceInput,
   type PromptPreferenceRecord,
   type SupportedLocale,
@@ -43,6 +46,7 @@ import { QuotaService } from '../billing/quota.service';
 import { ApiError } from '../common/api-error';
 import {
   FreeActionRateLimiter,
+  readArticleHumanizeRateLimit,
   readRewriteSectionRateLimit,
 } from '../common/free-action-rate-limiter';
 import { ComplianceService } from '../infra/compliance';
@@ -1016,6 +1020,136 @@ export class StudioService {
         tokensIn: result.tokensIn,
         tokensOut: result.tokensOut,
       };
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+      if (err instanceof ProviderError) {
+        throw new ApiError(502, API_ERROR.UPSTREAM_UNAVAILABLE, err.message);
+      }
+      throw err;
+    }
+  }
+
+  async humanizeArticle(
+    articleId: string,
+    input: ParsedGeoHumanizeArticleInput,
+    auth: StudioAuthContext,
+  ): Promise<GeoHumanizeArticleResponse> {
+    if (process.env.FEATURE_HUMANIZE?.trim().toLowerCase() === 'false') {
+      throw new ApiError(403, API_ERROR.BAD_REQUEST, '当前环境未启用去AI味功能');
+    }
+
+    const article = await this.prisma.scoped.geoArticle.findFirst({
+      where: { id: articleId },
+      include: {
+        productLine: true,
+        brand: { select: { id: true, name: true, category: true } },
+        brandMarket: {
+          select: {
+            id: true,
+            market: true,
+            locale: true,
+            region: true,
+            localBrandName: true,
+            localCategory: true,
+            aliases: true,
+            ownedDomains: true,
+            competitors: true,
+          },
+        },
+        brief: { select: { targetFanOuts: true, matchedFactIds: true } },
+      },
+    });
+    if (!article) {
+      throw new ApiError(404, AUTH_ERROR.NOT_FOUND, '文章不存在');
+    }
+
+    const market = article.brandMarket.market as GeoMarket;
+    const pref = await this.prisma.scoped.promptPreference.findFirst({
+      where: { tenantId: auth.tenantId },
+    });
+    const customForbiddenWords = pref?.customForbiddenWords ?? [];
+
+    await this.compliance.assertAllowed({
+      text: article.contentMarkdown,
+      action: 'geo_humanize',
+      market,
+      customForbiddenWords,
+      tenantId: auth.tenantId,
+      userId: auth.userId,
+    });
+
+    this.rateLimiter.assertAllowed(
+      'article_humanize',
+      auth.tenantId,
+      readArticleHumanizeRateLimit(),
+    );
+
+    const existingProductLineId = article.productLineId ?? null;
+    const rawFacts =
+      typeof this.prisma.scoped.brandFact?.findMany === 'function'
+        ? await this.prisma.scoped.brandFact.findMany({
+            where: existingProductLineId
+              ? {
+                  brandId: article.brandId,
+                  OR: [{ productLineId: null }, { productLineId: existingProductLineId }],
+                }
+              : { brandId: article.brandId },
+            select: { id: true, title: true, content: true, slot: true, productLineId: true },
+          })
+        : [];
+    const filteredFacts = existingProductLineId
+      ? rawFacts.filter((f) => f.productLineId == null || f.productLineId === existingProductLineId)
+      : rawFacts;
+
+    const articleProductLine =
+      (article as { productLine?: StudioProductLineContext | null }).productLine ?? null;
+    const lineCompetitors = articleProductLine
+      ? readProductLineMarketCompetitors(articleProductLine.competitorsJson, market)
+      : [];
+    const effectiveCompetitors =
+      lineCompetitors.length > 0
+        ? lineCompetitors.map((c) => c.name)
+        : extractCompetitorNames(article.brandMarket.competitors);
+
+    try {
+      return await this.generation.humanizeArticle({
+        tenantId: auth.tenantId,
+        articleId: article.id,
+        brand: article.brand,
+        productLine: articleProductLine,
+        market: {
+          id: article.brandMarket.id,
+          market,
+          locale: article.brandMarket.locale,
+          region: article.brandMarket.region,
+          localBrandName: article.brandMarket.localBrandName,
+          localCategory: article.brandMarket.localCategory,
+          aliases: article.brandMarket.aliases,
+          ownedDomains: article.brandMarket.ownedDomains,
+          competitors: effectiveCompetitors,
+        },
+        targetFormat: article.targetFormat as GeoTargetFormat,
+        targetLocale: resolveEffectiveLocale(
+          article.targetLocale ?? article.brandMarket.locale,
+          market,
+        ),
+        targetPrompt: article.targetPrompt,
+        title: article.title,
+        targetFanOuts: article.brief?.targetFanOuts ?? [],
+        matchedFactIds: article.brief?.matchedFactIds ?? [],
+        factSnippets: filteredFacts.map((f) => ({
+          factId: f.id,
+          slot: f.slot as BrandFactSlot,
+          title: f.title ?? 'Brand Fact',
+          content: f.content,
+          productLineId: f.productLineId ?? null,
+          source: 'direct' as const,
+        })),
+        contentMarkdown: article.contentMarkdown,
+        preset: input.preset,
+        customToneNote: pref?.customToneNote ?? null,
+        customForbiddenWords,
+      });
     } catch (err) {
       if (err instanceof ApiError) throw err;
       if (err instanceof ProviderError) {

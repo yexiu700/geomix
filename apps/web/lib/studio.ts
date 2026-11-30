@@ -13,6 +13,8 @@ import {
   type GeoBatchJobListResponse,
   type GeoBatchJobRecord,
   type GeoEvaluationResult,
+  type GeoHumanizeArticleInput,
+  type GeoHumanizeArticleResponse,
   type GeoMarket,
   type GeoPublishRecordDto,
   type GeoRewriteSectionInput,
@@ -169,6 +171,22 @@ export function rewriteArticleSection(
 ): Promise<GeoRewriteSectionResponse> {
   return authorizedV2Request<GeoRewriteSectionResponse>(
     `/articles/${encodeURIComponent(articleId)}/rewrite-section`,
+    {
+      method: 'POST',
+      body: input,
+      storage: options?.storage,
+      signal: options?.signal,
+    },
+  );
+}
+
+export function humanizeArticle(
+  articleId: string,
+  input: GeoHumanizeArticleInput = {},
+  options?: StudioClientOptions,
+): Promise<GeoHumanizeArticleResponse> {
+  return authorizedV2Request<GeoHumanizeArticleResponse>(
+    `/articles/${encodeURIComponent(articleId)}/humanize`,
     {
       method: 'POST',
       body: input,

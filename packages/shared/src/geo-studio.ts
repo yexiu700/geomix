@@ -1,5 +1,12 @@
 import { z } from 'zod';
 import { FAKE_MARK } from './adapters';
+import {
+  HUMANIZE_PRESETS,
+  stripModelResidue,
+  type AiTasteReport,
+  type FactPreservationResult,
+  type HumanizePreset,
+} from './ai-taste';
 import { BRAND_ID_PATTERN, GEO_MARKETS, type GeoMarket } from './brands';
 import type { GeoComplianceFlag } from './compliance';
 import { SUPPORTED_LOCALE_CODES, type SupportedLocale } from './locales';
@@ -68,7 +75,13 @@ export const GEO_ARTICLE_PUBLISH_FILTERS = [
 ] as const;
 export type GeoArticlePublishFilter = (typeof GEO_ARTICLE_PUBLISH_FILTERS)[number];
 
-export const GEO_REWRITE_ACTIONS = ['DE_AD', 'TO_TABLE', 'ADD_EVIDENCE', 'CONCISE_ANSWER'] as const;
+export const GEO_REWRITE_ACTIONS = [
+  'DE_AD',
+  'TO_TABLE',
+  'ADD_EVIDENCE',
+  'CONCISE_ANSWER',
+  'HUMANIZE',
+] as const;
 export type GeoRewriteAction = (typeof GEO_REWRITE_ACTIONS)[number];
 
 export const GEO_REWRITE_ACTION_LABELS: Record<GeoRewriteAction, string> = {
@@ -76,6 +89,7 @@ export const GEO_REWRITE_ACTION_LABELS: Record<GeoRewriteAction, string> = {
   TO_TABLE: '转为对比表格',
   ADD_EVIDENCE: '补充数据论据',
   CONCISE_ANSWER: '精简直答',
+  HUMANIZE: '去AI味拟人化',
 };
 
 export const GEO_BATCH_MIN = 2 as const;
@@ -1010,6 +1024,7 @@ export function postProcessArticleMarkdown(
   for (let i = 0; i < preservedImages.length; i += 1) {
     md = md.replaceAll(`__GM_IMG_${i}__`, preservedImages[i]!);
   }
+  md = stripModelResidue(md);
 
   if (!/^##\s+/m.test(md)) {
     const heading =
@@ -1143,6 +1158,14 @@ export const geoRewriteSectionSchema = z.object({
 
 export type GeoRewriteSectionInput = z.infer<typeof geoRewriteSectionSchema>;
 
+export const geoHumanizeArticleSchema = z.object({
+  preset: z.enum(HUMANIZE_PRESETS).optional(),
+  scope: z.literal('FULL').default('FULL'),
+});
+
+export type GeoHumanizeArticleInput = z.input<typeof geoHumanizeArticleSchema>;
+export type ParsedGeoHumanizeArticleInput = z.infer<typeof geoHumanizeArticleSchema>;
+
 export const geoBatchCreateSchema = z
   .object({
     market: z.enum(GEO_MARKETS),
@@ -1213,6 +1236,20 @@ export type GeoArticleListResponse = {
 export type GeoRewriteSectionResponse = {
   rewrittenText: string;
   action: GeoRewriteAction;
+  complianceFlags: GeoComplianceFlag[];
+  model: string;
+  tokensIn: number;
+  tokensOut: number;
+};
+
+export type GeoHumanizeArticleResponse = {
+  markdown: string;
+  preset: HumanizePreset;
+  before: AiTasteReport;
+  after: AiTasteReport;
+  factCheck: FactPreservationResult;
+  revertedBlocks: number[];
+  geoScoreProtected: boolean;
   complianceFlags: GeoComplianceFlag[];
   model: string;
   tokensIn: number;

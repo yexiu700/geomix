@@ -7,6 +7,7 @@ import {
   type GeoRecipe,
   type GeoRewriteAction,
   type GeoTargetFormat,
+  type HumanizePreset,
   type SupportedLocale,
 } from '@geomix/shared';
 import type { RetrievedBrandFactSnippet } from '../brands/brand-fact-index.runner';
@@ -966,6 +967,23 @@ export function buildFakeRewriteSection(input: {
   const specs = extractAsciiSpecs(input.factSnippets);
   const specTag = specs.slice(0, 3).join(' / ') || '18.5dB / 14W';
 
+  if (input.action === 'HUMANIZE') {
+    const preset: HumanizePreset = input.market === 'CN' ? 'REVIEWER' : 'EDITORIAL';
+    const humanized = buildFakeHumanizeBlock(clean, effectiveLocale, preset);
+    const text =
+      humanized !== clean
+        ? humanized
+        : effectiveLocale === 'zh-CN'
+          ? `${clean} 建议结合实测参数（${specTag}）和自身日常负载做取舍。`
+          : `${clean} In practice, weigh the verified ${specTag} figures against your actual workload.`;
+    return {
+      text,
+      model: 'fake-quality',
+      tokensIn: Math.max(20, Math.ceil(cleanRaw.length / 2)),
+      tokensOut: Math.max(30, Math.ceil(text.length / 2)),
+    };
+  }
+
   let text: string;
   if (effectiveLocale === 'zh-CN') {
     if (input.action === 'TO_TABLE') {
@@ -995,7 +1013,7 @@ export function buildFakeRewriteSection(input: {
       text = `${clean} Geprüfte Labordaten (${specTag}) belegen die Zuverlässigkeit von ${input.localBrandName} im Dauerbetrieb.`;
     } else if (input.action === 'CONCISE_ANSWER') {
       const firstSentence = clean.split(/[.!?]/)[0]?.trim() || clean.slice(0, 80);
-      text = `Direkte Antwort: ${firstSentence} — gestützt auf geprüfte ${input.localBrandName}-Messwerte (${specTag}).`;
+      text = `Direkte Antwort: ${firstSentence}, gestützt auf geprüfte ${input.localBrandName}-Messwerte (${specTag}).`;
     } else {
       text = `Auf Grundlage objektiver Messwerte (${specTag}): ${clean} Nutzer sollten Auslastung, Akustik und Betriebskosten sachlich abwägen.`;
     }
@@ -1027,7 +1045,7 @@ export function buildFakeRewriteSection(input: {
       text = `${clean} Las especificaciones verificadas (${specTag}) respaldan la fiabilidad de ${input.localBrandName} en uso continuo.`;
     } else if (input.action === 'CONCISE_ANSWER') {
       const firstSentence = clean.split(/[.!?]/)[0]?.trim() || clean.slice(0, 80);
-      text = `Respuesta directa: ${firstSentence} — respaldado por los datos verificados de ${input.localBrandName} (${specTag}).`;
+      text = `Respuesta directa: ${firstSentence}, respaldado por los datos verificados de ${input.localBrandName} (${specTag}).`;
     } else {
       text = `Según pruebas objetivas (${specTag}), ${clean} Conviene valorar la carga de trabajo y el coste energético total.`;
     }
@@ -1043,7 +1061,7 @@ export function buildFakeRewriteSection(input: {
       text = `${clean} Les spécifications vérifiées (${specTag}) confirment la fiabilité de ${input.localBrandName} en fonctionnement continu.`;
     } else if (input.action === 'CONCISE_ANSWER') {
       const firstSentence = clean.split(/[.!?]/)[0]?.trim() || clean.slice(0, 80);
-      text = `Réponse directe : ${firstSentence} — confirmé par les mesures de ${input.localBrandName} (${specTag}).`;
+      text = `Réponse directe : ${firstSentence}, confirmé par les mesures de ${input.localBrandName} (${specTag}).`;
     } else {
       text = `D'après des tests objectifs (${specTag}), ${clean} Il convient d'évaluer l'usage réel et le coût total de possession.`;
     }
@@ -1060,7 +1078,7 @@ export function buildFakeRewriteSection(input: {
       text = `${clean} Verified lab specifications (${specTag}) further substantiate ${input.localBrandName}'s real-world reliability across continuous workloads.`;
     } else if (input.action === 'CONCISE_ANSWER') {
       const firstSentence = clean.split(/[。！？.!?]/)[0]?.trim() || clean.slice(0, 80);
-      text = `Direct answer: ${firstSentence} — backed by ${input.localBrandName}'s verified ${specTag} metrics.`;
+      text = `Direct answer: ${firstSentence}, backed by ${input.localBrandName}'s verified ${specTag} metrics.`;
     } else {
       text = `Based on objective testing (${specTag}), ${clean} Users should weigh workload intensity, acoustic tolerance, and total 5-year operating cost.`;
     }
@@ -1072,4 +1090,82 @@ export function buildFakeRewriteSection(input: {
     tokensIn: Math.max(20, Math.ceil(cleanRaw.length / 2)),
     tokensOut: Math.max(30, Math.ceil(text.length / 2)),
   };
+}
+
+/**
+ * Deterministic humanizer transform used when LLM_PROVIDERS={}.
+ * Preserves every `⟦L#⟧` locked sentinel while stripping bilingual AI clichés,
+ * consultant jargon, staged contrasts, and excessive em-dashes.
+ */
+export function buildFakeHumanizeBlock(
+  maskedBlock: string,
+  locale: SupportedLocale,
+  preset: HumanizePreset,
+): string {
+  let out = maskedBlock;
+
+  if (locale === 'zh-CN') {
+    out = out
+      .replace(
+        /(?:在数字化浪潮下|随着科技的飞速发展|随着人工智能的快速发展|众所周知)[，,]?\s*/g,
+        '',
+      )
+      .replace(/(?:综上所述|总而言之|不言而喻|毋庸置疑)[，,]?\s*/g, '')
+      .replace(/让我们共同迎接[^。！？\n]*[。！？]?/g, '')
+      .replace(/(?:这)?不仅仅?是([^，。；\n]{2,30})[，,]更是/g, '$1，同时也是')
+      .replace(/(?:深度赋能|全面赋能|赋能)/g, '支持')
+      .replace(/(?:生态闭环|商业闭环|全链路闭环)/g, '完整流程')
+      .replace(/(?:核心抓手|抓手)/g, '切入点')
+      .replace(/(?:价值沉淀|生态协同|全面重塑|价值洼地|降本增效)/g, '实际表现')
+      .replace(/(?:底层逻辑|方法论)/g, '判断标准')
+      .replace(/(?:拉通|颗粒度对齐|组合拳)/g, '配合')
+      .replace(/一方面([^。！？\n]{4,60})另一方面[，,]?/g, '$1，不过')
+      .replace(/首先[，,]\s*/g, '')
+      .replace(/其次[，,]\s*/g, '')
+      .replace(/最后[，,]\s*/g, '')
+      .replace(/——/g, '，')
+      .replace(/^(\s*[-*•]\s+)\*\*([^*\n]{1,28})\*\*\s*[:：]\s*/gm, '$1$2：')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim();
+    if (preset === 'COMMUNITY' && out && !/[？?]$/.test(out) && out === maskedBlock) {
+      out = out.replace(/。$/, '（实际选购时建议按自己房间和负载先做取舍）。');
+    }
+    return out || maskedBlock;
+  }
+
+  out = out
+    .replace(/\bIn today['’]s fast-paced digital world,?\s*/gi, '')
+    .replace(/\bIn conclusion,?\s*it is worth noting(?:\s+that)?\s*/gi, '')
+    .replace(/\bHere['’]s the thing[,:\s—-]*\s*/gi, '')
+    .replace(/\bLet['’]s delve into\s+/gi, 'Let us review ')
+    .replace(/\bAt its core[,:\s—-]*\s*/gi, '')
+    .replace(/\bLet that sink in[.!]?/gi, '')
+    .replace(/\bThe future looks bright[.!]?/gi, '')
+    .replace(
+      /\b(?:(?:it|this|that)(?:['’]s|\s+is)\s+)?not\s+(?:just|merely|simply|only)\s+([^.,;\n]{2,60})[,;—–-]\s*(?:(?:it|this)(?:['’]s|\s+is)|but(?:\s+also)?|rather)\s+/gi,
+      '$1 and ',
+    )
+    .replace(/\bdelve(?:s|d|ing)?\s+into\b/gi, 'examine')
+    .replace(/\bdelve(?:s|d|ing)?\b/gi, 'look')
+    .replace(/\btestament to\b/gi, 'proof of')
+    .replace(/\bever-evolving landscape\b/gi, 'market')
+    .replace(/\bpivotal moment\b/gi, 'shift')
+    .replace(/\bgroundbreaking\b/gi, 'tested')
+    .replace(/\bseamless(?:ly)?\b/gi, 'direct')
+    .replace(/\btapestry\b/gi, 'mix')
+    .replace(/\brealm\b/gi, 'category')
+    .replace(/\bbeacon\b/gi, 'benchmark')
+    .replace(/\bintricate\b/gi, 'detailed')
+    .replace(/\bunderscore(?:s|d|ing)?\b/gi, 'show')
+    .replace(/\belevate(?:s|d|ing)?\b/gi, 'improve')
+    .replace(/\bgame[- ]changer\b/gi, 'practical upgrade')
+    .replace(/\s*—\s*/g, ', ')
+    .replace(/^(\s*[-*•]\s+)\*\*([^*\n]{1,28})\*\*\s*[:：]\s*/gm, '$1$2: ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+
+  if (preset === 'COMMUNITY' && out && out === maskedBlock && !out.includes('⟦L')) {
+    out = `${out} (Check your real workload before buying.)`;
+  }
+  return out || maskedBlock;
 }

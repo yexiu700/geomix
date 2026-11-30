@@ -23,6 +23,8 @@ const DEFAULT_BRIEF_GENERATE_MAX = 20;
 const DEFAULT_BRIEF_GENERATE_WINDOW_SECONDS = 60;
 const DEFAULT_REWRITE_SECTION_MAX = 20;
 const DEFAULT_REWRITE_SECTION_WINDOW_SECONDS = 60;
+const DEFAULT_ARTICLE_HUMANIZE_MAX = 6;
+const DEFAULT_ARTICLE_HUMANIZE_WINDOW_SECONDS = 600;
 const DEFAULT_GEO_EVALUATE_MAX = 60;
 const DEFAULT_GEO_EVALUATE_WINDOW_SECONDS = 60;
 const DEFAULT_NEAR_MISS_BOOST_MAX = 20;
@@ -73,6 +75,17 @@ export function readRewriteSectionRateLimit(
   const windowSeconds = readPositiveInt(
     env.REWRITE_SECTION_RATE_LIMIT_WINDOW_SECONDS,
     DEFAULT_REWRITE_SECTION_WINDOW_SECONDS,
+  );
+  return { max, windowMs: windowSeconds * 1000 };
+}
+
+export function readArticleHumanizeRateLimit(
+  env: Record<string, string | undefined> = process.env,
+): FreeActionRateLimit {
+  const max = readPositiveInt(env.ARTICLE_HUMANIZE_RATE_LIMIT_MAX, DEFAULT_ARTICLE_HUMANIZE_MAX);
+  const windowSeconds = readPositiveInt(
+    env.ARTICLE_HUMANIZE_RATE_LIMIT_WINDOW_SECONDS,
+    DEFAULT_ARTICLE_HUMANIZE_WINDOW_SECONDS,
   );
   return { max, windowMs: windowSeconds * 1000 };
 }

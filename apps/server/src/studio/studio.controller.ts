@@ -26,6 +26,7 @@ import {
   geoBatchCreateSchema,
   geoBatchListQuerySchema,
   geoEvaluateArticleInputSchema,
+  geoHumanizeArticleSchema,
   geoRewriteSectionSchema,
   ok,
   promptPreferenceSchema,
@@ -223,6 +224,17 @@ export class ArticlesController {
     const id = parseEntityId(idRaw, '文章编号');
     const parsed = parseBody(geoRewriteSectionSchema, body);
     return ok(await this.studio.rewriteSection(id, parsed, auth));
+  }
+
+  @Post(':id/humanize')
+  @HttpCode(200)
+  @UseGuards(TenantActiveGuard)
+  async humanizeArticle(@Req() req: unknown, @Param('id') idRaw: string, @Body() body: unknown) {
+    const auth = requireAuth(req);
+    const id = parseEntityId(idRaw, '文章编号');
+    const rawBody = body === undefined || body === null || body === '' ? {} : body;
+    const parsed = parseBody(geoHumanizeArticleSchema, rawBody);
+    return ok(await this.studio.humanizeArticle(id, parsed, auth));
   }
 
   @Post(':id/evaluate-geo')

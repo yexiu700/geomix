@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SPEC_METRIC_RE } from './spec-metrics';
 import {
   BRAND_ID_PATTERN,
   GEO_MARKETS,
@@ -3321,8 +3322,6 @@ function hasGfmTable(markdown: string): boolean {
   return false;
 }
 
-const SPEC_METRIC_RE =
-  /\b\d+(?:\.\d+)?[\s-]*(?:W|dB|dBA|TB|GB|MB\/s|GB\/s|GbE|Wh|mAh|mm|cm|kg|ms|Hz|GHz|nm|lm|RPM|USD|bays?|years?|yrs?|hours?|hrs?|cycles?)\b|\b\d+(?:\.\d+)?\s*(?:%|℃|°C)|(?<!\d)\d+(?:\.\d+)?\s*(?:瓦|分贝|盘位|年|小时|元|万元|倍|千兆|万兆)|\b(?:ISO\s*\d+|UL\s*\d*|CE|FCC|RoHS|DDR[45]|NVMe|RAID\s*\d+|N\d{3,4}|IP\d{2}|4K|LiFePO4)\b/gi;
 const CN_LINGERING_SUPERLATIVE_RE =
   /全网第一|行业第一|国家级|世界级|最顶级|顶级|最强|唯一|第一|绝对|终极|100\s*%|百分之百/g;
 

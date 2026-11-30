@@ -6,6 +6,7 @@ import {
   GEO_RECIPES,
   GEO_REWRITE_ACTIONS,
   GEO_TARGET_FORMATS,
+  HUMANIZE_PRESETS,
   L1_CHANNEL_PROVIDERS,
   NEAR_MISS_TIERS,
 } from '@geomix/shared';
@@ -20,6 +21,7 @@ import {
   GEO_RECIPE_SHORT,
   GEO_REWRITE_ACTION_SHORT,
   GEO_TARGET_FORMAT_SHORT,
+  HUMANIZE_PRESET_SHORT,
   NEAR_MISS_TIER_SHORT,
   WORKSPACE_NAV_SHORT,
 } from './short-labels';
@@ -32,6 +34,7 @@ describe('short-labels', () => {
     expect(Object.keys(GEO_RECIPE_SHORT)).toEqual([...GEO_RECIPES]);
     expect(Object.keys(GEO_TARGET_FORMAT_SHORT)).toEqual([...GEO_TARGET_FORMATS]);
     expect(Object.keys(GEO_REWRITE_ACTION_SHORT)).toEqual([...GEO_REWRITE_ACTIONS]);
+    expect(Object.keys(HUMANIZE_PRESET_SHORT)).toEqual([...HUMANIZE_PRESETS]);
     expect(Object.keys(GEO_BRIEF_SOURCE_SHORT)).toEqual([...GEO_BRIEF_SOURCES]);
     expect(Object.keys(NEAR_MISS_TIER_SHORT)).toEqual([...NEAR_MISS_TIERS]);
     expect(Object.keys(GEO_MARKET_SHORT)).toEqual([...GEO_MARKETS]);
@@ -51,6 +54,7 @@ describe('short-labels', () => {
       GEO_RECIPE_SHORT,
       GEO_TARGET_FORMAT_SHORT,
       GEO_REWRITE_ACTION_SHORT,
+      HUMANIZE_PRESET_SHORT,
       GEO_BRIEF_SOURCE_SHORT,
       NEAR_MISS_TIER_SHORT,
       GEO_MARKET_SHORT,
