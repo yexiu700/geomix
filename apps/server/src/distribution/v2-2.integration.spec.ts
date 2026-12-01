@@ -552,7 +552,8 @@ describe('GeoMix v2.2 Cross-Module Integration Suite (Offline Real NestJS + Virt
         'extension_sync',
       ]),
     );
-    expect(CHANNEL_PROVIDERS).toHaveLength(17);
+    expect(CHANNEL_PROVIDERS).toHaveLength(18);
+    expect(CHANNEL_PROVIDERS).toContain('XIAOHONGSHU_EXT');
     expect(DISTRIBUTION_MODES).toContain('L2_EXTENSION');
     expect(GEO_BRIEF_SOURCES).toContain('NEAR_MISS_BOOST');
 

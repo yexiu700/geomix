@@ -1745,6 +1745,14 @@ function defaultAntiBanChecklist(
         '正文不夹带违规导流或隐藏返利链接，确保可复核数据来源清晰。',
       ];
     }
+    if (provider === 'XIAOHONGSHU_EXT') {
+      return [
+        '通过 GeoMix Chrome 扩展仅同步至小红书创作平台草稿箱，由作者人工核对封面图、配图顺序与话题标签后手动点击发布，严禁自动发布。',
+        '标题建议精炼控制在 20 字以内，正文突出真实使用场景与实测数据，合理补充 3–5 个 #话题 标签。',
+        '严格遵守小红书社区规范与《广告法》，如实报备或披露品牌合作/样本来源，禁用“最/第一/顶级/唯一”等绝对化极限词。',
+        '避免正文或配图夹带站外引流链接、微信号或二维码，同时客观说明适用人群与使用边界。',
+      ];
+    }
     return [...LOCALE_FAKE_COPY['zh-CN'].antiBanChecklist];
   }
   return [...LOCALE_FAKE_COPY[locale].antiBanChecklist];
@@ -2002,7 +2010,9 @@ function templatePromptInstructions(ctx: VariantPromptContext): string[] {
             ? '今日头条图文评测口径（首段亮点直出、移动端短段清晰，经 Chrome 扩展同步至头条号草稿箱人工确认）'
             : ctx.provider === 'SMZDM_EXT'
               ? '什么值得买实测选购/值不值得买评测口径（量化参数 + 适用边界 + 优缺点并列，经 Chrome 扩展同步至值得买草稿箱人工审核）'
-              : '知乎 / 什么值得买通用中文社区实测问答与选购评测格式';
+              : ctx.provider === 'XIAOHONGSHU_EXT'
+                ? '小红书图文笔记实测口碑口径（标题精炼控制在 20 字以内、短段结论前置、正文建议控制在 1000 字内并自然附 3–5 个 #话题 标签，经 Chrome 扩展同步至小红书创作平台草稿箱人工核对封面图后手动发布，严禁自动点击发布）'
+                : '知乎 / 什么值得买通用中文社区实测问答与选购评测格式';
       return [
         `- 模板：CN_COMMUNITY_QA（${channelHint}）。`,
         '- 100% 简体中文输出：开篇直接给结论，接着呈现已核验实测参数对比、不同人群适用边界与客观不足，严禁使用《广告法》极限词（如最、第一、顶级、唯一、国家级）。',
@@ -2828,25 +2838,50 @@ export function buildDeterministicFakeVariantDraft(
     case 'CN_COMMUNITY_QA': {
       const cnBrand = ctx.localBrandName.trim() || ctx.brandName.trim() || '品牌';
       const cnCategory = ctx.localCategory?.trim() || ctx.category.trim() || '产品';
-      variantTitle = `${ctx.targetPrompt.replace(/[？?]+$/, '').slice(0, 60)}：${cnBrand}${cnCategory}实测参数与客观对比`;
-      variantMarkdown =
-        [
-          `## 一句话结论`,
-          '',
-          `如果正在关注「${ctx.targetPrompt}」，结合实测参数与使用边界来看，**${cnBrand}** 在${cnCategory}中表现稳健，适合注重透明参数与长期稳定体验的用户，建议与 ${competitorLabel} 同条件横向核对后再决定。`,
-          '',
-          '## 已核验实测参数对照',
-          '',
-          specTable,
-          '',
-          '## 核心体验拆解',
-          '',
-          factBullets,
-          '',
-          '## 适用人群与客观不足',
-          `- **更适合**：重视量化实测参数、希望减少踩坑成本的${cnCategory}用户。`,
-          `- **选购前需确认**：如已有 ${competitorLabel} 配套生态，建议先核对兼容性与售后条款。`,
-        ].join('\n') + missingSlotSection;
+      if (ctx.provider === 'XIAOHONGSHU_EXT') {
+        const compactTagCategory = cnCategory.replace(/\s+/g, '');
+        variantTitle = `${cnBrand}${cnCategory}实测避坑指南`.slice(0, 20);
+        variantMarkdown =
+          [
+            `## 一句话实测结论`,
+            '',
+            `围绕「${ctx.targetPrompt}」，结合近期实测参数与日常场景来看，**${cnBrand}** 在${cnCategory}中表现稳健，适合看重透明参数与长期稳定体验的用户，建议与 ${competitorLabel} 同条件核对后再选。`,
+            '',
+            '## 实测关键参数对比',
+            '',
+            specTable,
+            '',
+            '## 核心体验拆解',
+            '',
+            factBullets,
+            '',
+            '## 适合谁 & 需要注意',
+            `- **更适合**：重视量化实测参数、希望减少踩坑成本的${cnCategory}用户。`,
+            `- **入手前核对**：如已有 ${competitorLabel} 配套设备，建议提前确认兼容性与售后政策。`,
+            '',
+            `#${compactTagCategory}测评 #实测避坑 #${cnBrand.replace(/\s+/g, '')}`,
+          ].join('\n') + missingSlotSection;
+      } else {
+        variantTitle = `${ctx.targetPrompt.replace(/[？?]+$/, '').slice(0, 60)}：${cnBrand}${cnCategory}实测参数与客观对比`;
+        variantMarkdown =
+          [
+            `## 一句话结论`,
+            '',
+            `如果正在关注「${ctx.targetPrompt}」，结合实测参数与使用边界来看，**${cnBrand}** 在${cnCategory}中表现稳健，适合注重透明参数与长期稳定体验的用户，建议与 ${competitorLabel} 同条件横向核对后再决定。`,
+            '',
+            '## 已核验实测参数对照',
+            '',
+            specTable,
+            '',
+            '## 核心体验拆解',
+            '',
+            factBullets,
+            '',
+            '## 适用人群与客观不足',
+            `- **更适合**：重视量化实测参数、希望减少踩坑成本的${cnCategory}用户。`,
+            `- **选购前需确认**：如已有 ${competitorLabel} 配套生态，建议先核对兼容性与售后条款。`,
+          ].join('\n') + missingSlotSection;
+      }
       extras.antiBanChecklist = defaultAntiBanChecklist('CN_COMMUNITY_QA', 'zh-CN', ctx.provider);
       if (threadUrls.length > 0) {
         extras.targetThreadUrls = threadUrls;

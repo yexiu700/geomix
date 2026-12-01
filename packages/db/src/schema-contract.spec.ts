@@ -69,6 +69,7 @@ describe('schema migrations contract', () => {
       '20261124120000_marketing_lead',
       '20261125090000_geomix_v2_2_roi_connectors',
       '20261126090000_geomix_product_lines_budget_cap',
+      '20261201090000_geomix_xiaohongshu_ext',
     ]);
     const sql = readFileSync(
       resolve(migrationsDir, '20261116120000_init', 'migration.sql'),
@@ -240,6 +241,13 @@ describe('schema migrations contract', () => {
     expect(productLinesSql).toContain('ON DELETE SET NULL');
     expect(productLinesSql.toLowerCase()).not.toContain('drop table');
     expect(productLinesSql.toLowerCase()).not.toContain('create extension');
+    const xhsExtSql = readFileSync(
+      resolve(migrationsDir, '20261201090000_geomix_xiaohongshu_ext', 'migration.sql'),
+      'utf8',
+    );
+    expect(xhsExtSql).toContain("ADD VALUE IF NOT EXISTS 'XIAOHONGSHU_EXT'");
+    expect(xhsExtSql.toLowerCase()).not.toContain('drop table');
+    expect(xhsExtSql.toLowerCase()).not.toContain('create extension');
     const schema = readFileSync(resolve(packageRoot, 'prisma/schema.prisma'), 'utf8');
     const models = [...schema.matchAll(/^model (\w+) \{/gm)].map((match) => match[1]);
     expect(models).toEqual(SCHEMA_MODELS);

@@ -3016,7 +3016,7 @@ describe('variant-templates & VariantGeneratorService (M3 / Issue #351)', () => 
       expect(task.preflightJson?.warnings).toEqual([]);
     });
 
-    it('maps L2 extension providers (ZHIHU_EXT, TOUTIAO_EXT, SMZDM_EXT) to L2_EXTENSION + CN_COMMUNITY_QA with draft-box checklists', async () => {
+    it('maps L2 extension providers (ZHIHU_EXT, TOUTIAO_EXT, SMZDM_EXT, XIAOHONGSHU_EXT) to L2_EXTENSION + CN_COMMUNITY_QA with draft-box checklists', async () => {
       const { service } = makeHarness({ market: 'CN', unitPrice: 2 });
       const res = await service.generateVariants(
         'art_1',
@@ -3025,13 +3025,14 @@ describe('variant-templates & VariantGeneratorService (M3 / Issue #351)', () => 
             { provider: 'ZHIHU_EXT', channelLabel: '知乎草稿箱' },
             { provider: 'TOUTIAO_EXT', channelLabel: '头条草稿箱' },
             { provider: 'SMZDM_EXT', channelLabel: '值得买草稿箱' },
+            { provider: 'XIAOHONGSHU_EXT', channelLabel: '小红书草稿箱' },
           ],
         },
         { tenantId: 't_1' },
       );
 
-      expect(res.totalChargedPoints).toBe(6);
-      expect(res.tasks).toHaveLength(3);
+      expect(res.totalChargedPoints).toBe(8);
+      expect(res.tasks).toHaveLength(4);
       for (const task of res.tasks) {
         expect(task.mode).toBe('L2_EXTENSION');
         expect(task.connectionId).toBeNull();
@@ -3042,6 +3043,25 @@ describe('variant-templates & VariantGeneratorService (M3 / Issue #351)', () => 
         expect(checklist.length).toBeGreaterThanOrEqual(4);
         expect(checklist.some((item) => item.includes('草稿箱'))).toBe(true);
       }
+
+      const xhsTask = res.tasks.find((task) => task.provider === 'XIAOHONGSHU_EXT')!;
+      expect(xhsTask.variantTitle.length).toBeLessThanOrEqual(20);
+      expect(xhsTask.variantMarkdown).toContain('#实测避坑');
+      const xhsChecklist = xhsTask.variantExtrasJson.antiBanChecklist as string[];
+      expect(xhsChecklist.some((item) => item.includes('小红书'))).toBe(true);
+    });
+
+    it('rejects XIAOHONGSHU_EXT on GLOBAL market articles (CN-only guard)', async () => {
+      const { service } = makeHarness({ market: 'GLOBAL', unitPrice: 2 });
+      await expect(
+        service.generateVariants(
+          'art_1',
+          {
+            targets: [{ provider: 'XIAOHONGSHU_EXT', channelLabel: '小红书草稿箱' }],
+          },
+          { tenantId: 't_1' },
+        ),
+      ).rejects.toThrow();
     });
 
     it('builds locale-aware prompts and offline fake drafts passing detectLocaleLeakage & preflight across all 7 locales (ja-JP 0 false positives)', () => {

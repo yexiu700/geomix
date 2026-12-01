@@ -1758,12 +1758,13 @@ describe('StudioDistributionDrawer (M6A #354)', () => {
     expect(canonicalBox.textContent).toContain('#homelab');
   });
 
-  it('supports CN WECHAT_OFFICIAL draft-only/media_id/40164 and 3 CN L2 Extension queues with pairing guides', async () => {
+  it('supports CN WECHAT_OFFICIAL draft-only/media_id/40164 and 4 CN L2 Extension queues with pairing guides', async () => {
     const cnArticle: GeoArticleRecord = {
       ...GLOBAL_ARTICLE,
       id: 'art_cn_v22',
       brandMarketId: 'bm_cn_1',
       market: 'CN',
+      briefId: null,
       targetLocale: 'zh-CN',
       title: '2026 静音四盘位 NAS 选购指南',
       contentMarkdown: '# 2026 静音四盘位 NAS 选购指南\n\n星辰存储实测 18.5dB。',
@@ -1826,6 +1827,15 @@ describe('StudioDistributionDrawer (M6A #354)', () => {
         market="CN"
         contextEpoch={1}
         article={cnArticle}
+        linkedBrief={{
+          ...BRIEF_WITH_CITATIONS,
+          id: 'brief_cn_xhs',
+          brandMarketId: 'bm_cn_1',
+          market: 'CN',
+          recommendedChannels: [
+            { channel: '小红书', reason: '高频种草与实测笔记引用', priority: 'HIGH' },
+          ],
+        }}
         draftTitle={cnArticle.title}
         draftMarkdown={cnArticle.contentMarkdown}
         readOnly={false}
@@ -1847,6 +1857,9 @@ describe('StudioDistributionDrawer (M6A #354)', () => {
     expect(within(l2Group).getByTestId('distribution-target-ZHIHU_EXT')).toBeTruthy();
     expect(within(l2Group).getByTestId('distribution-target-TOUTIAO_EXT')).toBeTruthy();
     expect(within(l2Group).getByTestId('distribution-target-SMZDM_EXT')).toBeTruthy();
+    const xhsTarget = within(l2Group).getByTestId('distribution-target-XIAOHONGSHU_EXT');
+    expect(xhsTarget).toBeTruthy();
+    expect(xhsTarget.textContent).toContain('高频被引');
 
     // 2. WECHAT_OFFICIAL Step 3 tab: draft-only notice, expandable media_id (Y27), 40164 hint, NO live publish button, NO URL Slug
     expect(await screen.findByTestId('distribution-wechat-draft-only-notice')).toBeTruthy();

@@ -38,7 +38,7 @@ import {
 } from './distribution';
 
 describe('distribution constants & mapping helpers', () => {
-  it('registers all 17 channel providers, 9 L1 providers, 3 L2 extension providers, and 8 template keys', () => {
+  it('registers all 18 channel providers, 9 L1 providers, 4 L2 extension providers, and 8 template keys', () => {
     expect(CHANNEL_PROVIDERS).toEqual([
       'SHOPIFY',
       'WORDPRESS',
@@ -52,6 +52,7 @@ describe('distribution constants & mapping helpers', () => {
       'ZHIHU_EXT',
       'TOUTIAO_EXT',
       'SMZDM_EXT',
+      'XIAOHONGSHU_EXT',
       'REDDIT_ASSIST',
       'QUORA_ASSIST',
       'SOCIAL_THREAD_ASSIST',
@@ -69,7 +70,12 @@ describe('distribution constants & mapping helpers', () => {
       'GITHUB_MDX',
       'WECHAT_OFFICIAL',
     ]);
-    expect(L2_EXTENSION_PROVIDERS).toEqual(['ZHIHU_EXT', 'TOUTIAO_EXT', 'SMZDM_EXT']);
+    expect(L2_EXTENSION_PROVIDERS).toEqual([
+      'ZHIHU_EXT',
+      'TOUTIAO_EXT',
+      'SMZDM_EXT',
+      'XIAOHONGSHU_EXT',
+    ]);
     expect(DISTRIBUTION_TEMPLATE_KEYS).toEqual([
       'OWNED_BLOG_SEO_GEO',
       'DEVELOPER_TECH_POST',
@@ -112,12 +118,14 @@ describe('distribution constants & mapping helpers', () => {
     expect(isL1ChannelProvider('GITHUB_MDX')).toBe(true);
     expect(isL1ChannelProvider('WECHAT_OFFICIAL')).toBe(true);
     expect(isL1ChannelProvider('ZHIHU_EXT')).toBe(false);
+    expect(isL1ChannelProvider('XIAOHONGSHU_EXT')).toBe(false);
     expect(isL1ChannelProvider('REDDIT_ASSIST')).toBe(false);
     expect(isL1ChannelProvider('PR_PACKET')).toBe(false);
 
     expect(isL2ExtensionProvider('ZHIHU_EXT')).toBe(true);
     expect(isL2ExtensionProvider('TOUTIAO_EXT')).toBe(true);
     expect(isL2ExtensionProvider('SMZDM_EXT')).toBe(true);
+    expect(isL2ExtensionProvider('XIAOHONGSHU_EXT')).toBe(true);
     expect(isL2ExtensionProvider('SHOPIFY')).toBe(false);
 
     expect(defaultDistributionModeForProvider('WORDPRESS')).toBe('L1_API');
@@ -126,6 +134,7 @@ describe('distribution constants & mapping helpers', () => {
     expect(defaultDistributionModeForProvider('ZHIHU_EXT')).toBe('L2_EXTENSION');
     expect(defaultDistributionModeForProvider('TOUTIAO_EXT')).toBe('L2_EXTENSION');
     expect(defaultDistributionModeForProvider('SMZDM_EXT')).toBe('L2_EXTENSION');
+    expect(defaultDistributionModeForProvider('XIAOHONGSHU_EXT')).toBe('L2_EXTENSION');
     expect(defaultDistributionModeForProvider('PR_PACKET')).toBe('L3_PR_PACKET');
     expect(defaultDistributionModeForProvider('SOCIAL_THREAD_ASSIST')).toBe('L3_COMMUNITY_ASSIST');
 
@@ -138,6 +147,7 @@ describe('distribution constants & mapping helpers', () => {
     expect(defaultTemplateKeyForProvider('ZHIHU_EXT')).toBe('CN_COMMUNITY_QA');
     expect(defaultTemplateKeyForProvider('TOUTIAO_EXT')).toBe('CN_COMMUNITY_QA');
     expect(defaultTemplateKeyForProvider('SMZDM_EXT')).toBe('CN_COMMUNITY_QA');
+    expect(defaultTemplateKeyForProvider('XIAOHONGSHU_EXT')).toBe('CN_COMMUNITY_QA');
     expect(defaultTemplateKeyForProvider('REDDIT_ASSIST')).toBe('REDDIT_DISCUSSION');
     expect(defaultTemplateKeyForProvider('QUORA_ASSIST')).toBe('QUORA_ANSWER');
     expect(defaultTemplateKeyForProvider('SOCIAL_THREAD_ASSIST')).toBe('SOCIAL_THREAD');
@@ -1062,5 +1072,11 @@ describe('evaluateDistributionPreflight()', () => {
     expect(localizePublicChannelLabel('国内科技媒体协作包', 'CN', 'PR_PACKET')).toBe(
       '国内科技媒体协作包',
     );
+    expect(localizePublicChannelLabel('小红书（Chrome 扩展）', 'GLOBAL', 'XIAOHONGSHU_EXT')).toBe(
+      'Xiaohongshu (Chrome Extension)',
+    );
+    expect(
+      localizePublicChannelLabel('Xiaohongshu (Chrome Extension)', 'CN', 'XIAOHONGSHU_EXT'),
+    ).toBe('小红书（Chrome 扩展）');
   });
 });

@@ -326,7 +326,7 @@ export function ExtensionPairingPanel({
       data-testid="extension-pairing-panel"
       className="gm-brand-ext-section"
       title={<span>扩展配对</span>}
-      description="用于配对 GeoMix Chrome 扩展，将写作台排队的知乎、今日头条、什么值得买变体一键填充到平台草稿箱，并回传已发公网链接开启自动复测；扩展绝不读取平台 Cookie，绝不自动点击最终发布。"
+      description="用于配对 GeoMix Chrome 扩展，将写作台排队的知乎、今日头条、什么值得买、小红书变体一键填充到平台草稿箱，并回传已发公网链接开启自动复测；扩展绝不读取平台 Cookie，绝不自动点击最终发布。"
       actions={
         <Button
           size="small"

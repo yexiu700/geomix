@@ -339,6 +339,9 @@ function findMatchingRecommendation(
   if (provider === 'SMZDM_EXT') {
     return recommendations.find((r) => r.channel.includes('值得买'));
   }
+  if (provider === 'XIAOHONGSHU_EXT') {
+    return recommendations.find((r) => r.channel.includes('小红书'));
+  }
   if (provider === 'CN_COMMUNITY_ASSIST') {
     return recommendations.find(
       (r) =>
@@ -2868,7 +2871,7 @@ export function StudioDistributionDrawer({
                   <div className="gm-dist-row gm-dist-row--between">
                     <div className="gm-dist-row">
                       <span className="gm-dist-group-title">扩展渠道</span>
-                      <Explain text="L2 Chrome 扩展：写入知乎 / 头条 / 什么值得买草稿箱，人工审核后手动发布，不自动点击最终发布。" />
+                      <Explain text="L2 Chrome 扩展：写入知乎 / 头条 / 什么值得买 / 小红书草稿箱，人工审核后手动发布，不自动点击最终发布。" />
                     </div>
                     {onNavigateExtensionPairing || onNavigateBrands ? (
                       <Button
@@ -2934,7 +2937,7 @@ export function StudioDistributionDrawer({
                 >
                   <div className="gm-dist-row">
                     <span className="gm-dist-group-title">扩展渠道</span>
-                    <Explain text="尚未配对 Chrome 扩展。前往「账户 → 扩展配对」生成令牌后，可将稿件写入知乎、头条、什么值得买草稿箱。" />
+                    <Explain text="尚未配对 Chrome 扩展。前往「账户 → 扩展配对」生成令牌后，可将稿件写入知乎、头条、什么值得买、小红书草稿箱。" />
                   </div>
                   <div className="gm-dist-row">
                     {onNavigateExtensionPairing || onNavigateBrands ? (

@@ -335,7 +335,7 @@ type ExtensionPendingTaskWire = {
   brandId: string;
   brandName: string;
   articleId: string;
-  provider: 'ZHIHU_EXT' | 'TOUTIAO_EXT' | 'SMZDM_EXT';
+  provider: 'ZHIHU_EXT' | 'TOUTIAO_EXT' | 'SMZDM_EXT' | 'XIAOHONGSHU_EXT';
   channelLabel: string;
   status: string;
   variantTitle: string;

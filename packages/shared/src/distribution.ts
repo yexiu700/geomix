@@ -28,6 +28,7 @@ export const CHANNEL_PROVIDERS = [
   'ZHIHU_EXT',
   'TOUTIAO_EXT',
   'SMZDM_EXT',
+  'XIAOHONGSHU_EXT',
   'REDDIT_ASSIST',
   'QUORA_ASSIST',
   'SOCIAL_THREAD_ASSIST',
@@ -55,7 +56,12 @@ export function isL1ChannelProvider(value: string): value is L1ChannelProvider {
   return L1_PROVIDER_SET.has(value);
 }
 
-export const L2_EXTENSION_PROVIDERS = ['ZHIHU_EXT', 'TOUTIAO_EXT', 'SMZDM_EXT'] as const;
+export const L2_EXTENSION_PROVIDERS = [
+  'ZHIHU_EXT',
+  'TOUTIAO_EXT',
+  'SMZDM_EXT',
+  'XIAOHONGSHU_EXT',
+] as const;
 export type L2ExtensionProvider = (typeof L2_EXTENSION_PROVIDERS)[number];
 
 const L2_EXTENSION_PROVIDER_SET = new Set<string>(L2_EXTENSION_PROVIDERS);
@@ -137,6 +143,7 @@ export function defaultTemplateKeyForProvider(provider: ChannelProvider): Distri
     case 'ZHIHU_EXT':
     case 'TOUTIAO_EXT':
     case 'SMZDM_EXT':
+    case 'XIAOHONGSHU_EXT':
     case 'CN_COMMUNITY_ASSIST':
       return 'CN_COMMUNITY_QA';
     case 'REDDIT_ASSIST':
@@ -178,6 +185,7 @@ export const CHANNEL_PROVIDER_LABELS: Record<ChannelProvider, string> = {
   ZHIHU_EXT: '知乎（Chrome 扩展）',
   TOUTIAO_EXT: '今日头条（Chrome 扩展）',
   SMZDM_EXT: '什么值得买（Chrome 扩展）',
+  XIAOHONGSHU_EXT: '小红书（Chrome 扩展）',
   REDDIT_ASSIST: 'Reddit 社区讨论',
   QUORA_ASSIST: 'Quora 专业问答',
   SOCIAL_THREAD_ASSIST: '社媒长帖（X / LinkedIn）',
@@ -198,6 +206,7 @@ export const CHANNEL_PROVIDER_EN_LABELS: Record<ChannelProvider, string> = {
   ZHIHU_EXT: 'Zhihu (Chrome Extension)',
   TOUTIAO_EXT: 'Toutiao (Chrome Extension)',
   SMZDM_EXT: 'SMZDM (Chrome Extension)',
+  XIAOHONGSHU_EXT: 'Xiaohongshu (Chrome Extension)',
   REDDIT_ASSIST: 'Reddit Discussion',
   QUORA_ASSIST: 'Quora Q&A',
   SOCIAL_THREAD_ASSIST: 'Social Thread (X / LinkedIn)',

@@ -2278,6 +2278,107 @@ describe('Extension Bridge & Token CRUD HTTP (full createApiApp)', () => {
       });
     });
 
+    it('supports XIAOHONGSHU_EXT task filtering, default Xiaohongshu antiBanChecklist, and idempotent confirm-published', async () => {
+      const { plainToken } = createExtensionTokenRow('tenant_a', 'user_a');
+      const now = new Date();
+
+      distributionTasks.set('task_l2_xiaohongshu', {
+        id: 'task_l2_xiaohongshu',
+        tenantId: 'tenant_a',
+        brandId: 'brand_a_cn',
+        brandMarketId: 'bm_a_cn',
+        articleId: 'art_a2',
+        provider: 'XIAOHONGSHU_EXT',
+        mode: 'L2_EXTENSION',
+        channelLabel: '小红书（Chrome 扩展）',
+        targetUrlHint: 'https://creator.xiaohongshu.com/publish/publish',
+        variantTitle: '实测避坑指南：选对关键参数',
+        variantMarkdown: '## 一句话实测结论\n\n实测参数对照表\n\n#实测避坑',
+        variantHtml: '<h2>一句话实测结论</h2><p>实测参数对照表</p><p>#实测避坑</p>',
+        variantExtrasJson: null,
+        status: 'READY_TO_PUBLISH',
+        remotePublishedUrl: null,
+        publishedAt: null,
+        lastError: null,
+        updatedAt: now,
+      });
+
+      const listRes = await fetch(`${baseUrl}/api/v2/extension/tasks?provider=XIAOHONGSHU_EXT`, {
+        headers: { Authorization: `Bearer ${plainToken}` },
+      });
+      expect(listRes.status).toBe(200);
+      const listBody = (await listRes.json()) as {
+        code: number;
+        data: {
+          items: Array<{
+            taskId: string;
+            provider: string;
+            antiBanChecklist: string[];
+          }>;
+        };
+      };
+      expect(listBody.code).toBe(0);
+      expect(listBody.data.items).toHaveLength(1);
+      expect(listBody.data.items[0]!.taskId).toBe('task_l2_xiaohongshu');
+      expect(listBody.data.items[0]!.provider).toBe('XIAOHONGSHU_EXT');
+      expect(listBody.data.items[0]!.antiBanChecklist.length).toBeGreaterThanOrEqual(4);
+      expect(listBody.data.items[0]!.antiBanChecklist.some((c) => c.includes('小红书'))).toBe(true);
+      expect(listBody.data.items[0]!.antiBanChecklist.some((c) => c.includes('草稿箱'))).toBe(true);
+
+      const xhsUrl = 'https://www.xiaohongshu.com/explore/65a1b2c3000000001e02a3b4';
+      const firstConfirm = await fetch(
+        `${baseUrl}/api/v2/extension/tasks/task_l2_xiaohongshu/confirm-published`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${plainToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ publishedUrl: xhsUrl }),
+        },
+      );
+      expect(firstConfirm.status).toBe(200);
+      const firstBody = (await firstConfirm.json()) as {
+        code: number;
+        data: {
+          accepted: boolean;
+          taskId: string;
+          publishRecordId: string;
+          publishedUrl: string;
+          status: string;
+          alreadyRecorded: boolean;
+          retestScheduledCount: number;
+        };
+      };
+      expect(firstBody.code).toBe(0);
+      expect(firstBody.data).toMatchObject({
+        accepted: true,
+        taskId: 'task_l2_xiaohongshu',
+        publishedUrl: xhsUrl,
+        status: 'PUBLISHED',
+        alreadyRecorded: false,
+        retestScheduledCount: 3,
+      });
+
+      const replayConfirm = await fetch(
+        `${baseUrl}/api/v2/extension/tasks/task_l2_xiaohongshu/confirm-published`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${plainToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ publishedUrl: xhsUrl }),
+        },
+      );
+      expect(replayConfirm.status).toBe(200);
+      const replayBody = (await replayConfirm.json()) as {
+        data: { publishRecordId: string; alreadyRecorded: boolean };
+      };
+      expect(replayBody.data.alreadyRecorded).toBe(true);
+      expect(replayBody.data.publishRecordId).toBe(firstBody.data.publishRecordId);
+    });
+
     it('Tier 5 regression: serializes concurrent confirm-published across different L2 tasks on same articleId+URL (1 record + 1 409) and cleans up orphans on concurrent ARCHIVED transition', async () => {
       const { plainToken } = createExtensionTokenRow('tenant_a', 'user_a');
       const now = new Date();

@@ -106,6 +106,7 @@ const CN_ONLY_PROVIDERS = new Set<ChannelProvider>([
   'ZHIHU_EXT',
   'TOUTIAO_EXT',
   'SMZDM_EXT',
+  'XIAOHONGSHU_EXT',
   'CN_COMMUNITY_ASSIST',
 ]);
 const CN_ONLY_TEMPLATES = new Set<DistributionTemplateKey>([

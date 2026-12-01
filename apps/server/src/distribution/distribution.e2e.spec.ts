@@ -2711,11 +2711,12 @@ describe('GeoMix v2.1 Distribution E2E Suite (Offline Real NestJS + Mock HTTP Se
   // ── T1-01, T1-02, T2-01 & WorkerModule DI Wiring ──────────────────────────
   describe('Foundation Contracts, SecretBox Boundaries & WorkerModule DI (T1-01, T1-02, T2-01)', () => {
     it('T1-01 & T1-02: enums, queue names, pricing defaults, free actions, quotas & WorkerModule DI wiring', async () => {
-      expect(CHANNEL_PROVIDERS).toHaveLength(17);
+      expect(CHANNEL_PROVIDERS).toHaveLength(18);
       expect(CHANNEL_PROVIDERS).toContain('SOCIAL_THREAD_ASSIST');
       expect(CHANNEL_PROVIDERS).toContain('GHOST');
       expect(CHANNEL_PROVIDERS).toContain('WECHAT_OFFICIAL');
       expect(CHANNEL_PROVIDERS).toContain('ZHIHU_EXT');
+      expect(CHANNEL_PROVIDERS).toContain('XIAOHONGSHU_EXT');
       expect(DISTRIBUTION_MODES).toEqual([
         'L1_API',
         'L2_EXTENSION',

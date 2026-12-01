@@ -48,6 +48,10 @@ describe('extension-bridge.ts — Chrome Extension L2 Bridge v1 contracts', () =
       status: 'READY_TO_PUBLISH',
       limit: 15,
     });
+    expect(extensionTasksQuerySchema.parse({ provider: 'XIAOHONGSHU_EXT' })).toEqual({
+      provider: 'XIAOHONGSHU_EXT',
+      limit: 20,
+    });
     expect(
       extensionTasksQuerySchema.parse({
         status: 'DRAFT_VARIANT,READY_TO_PUBLISH',
