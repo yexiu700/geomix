@@ -27,6 +27,7 @@ import {
 } from '../infra/guarded-request';
 import { LlmService } from '../infra/llm';
 import { PROVIDER_KIND, ProviderError } from '../infra/provider-error';
+import { extractShoppingCardsFromCitations } from './visibility-raw-meta';
 import {
   VISIBILITY_CONFIG,
   VISIBILITY_REMOTE_MAX_BYTES,
@@ -1008,6 +1009,7 @@ export class VisibilityCollectorService {
 
     if (parsed?.success) {
       const answerText = parsed.data.answerText.trim();
+      const shoppingCards = extractShoppingCardsFromCitations(parsed.data.citations);
       const citations = normalizeCollectedCitations(parsed.data.citations);
       assertLiveSearchIntegrity(answerText, citations);
       return {
@@ -1021,6 +1023,7 @@ export class VisibilityCollectorService {
           fake: completion.fake,
           tokensIn: completion.tokensIn,
           tokensOut: completion.tokensOut,
+          ...(shoppingCards.length > 0 ? { shoppingCards } : {}),
           ...(citations.length === 0 ? { noCitations: true } : {}),
         },
       };
@@ -1030,6 +1033,7 @@ export class VisibilityCollectorService {
       ? completion.text
       : completion.text.trim();
     const inlineCitations = extractPlainTextUrls(cleanedPlain).map((url) => ({ url }));
+    const inlineShoppingCards = extractShoppingCardsFromCitations(inlineCitations);
     const citations = normalizeCollectedCitations(inlineCitations);
     assertLiveSearchIntegrity(cleanedPlain, citations);
 
@@ -1045,6 +1049,7 @@ export class VisibilityCollectorService {
         tokensIn: completion.tokensIn,
         tokensOut: completion.tokensOut,
         fallbackPlainText: true,
+        ...(inlineShoppingCards.length > 0 ? { shoppingCards: inlineShoppingCards } : {}),
         ...(citations.length === 0 ? { noCitations: true } : {}),
       },
     };
@@ -1130,6 +1135,7 @@ export class VisibilityCollectorService {
     }
 
     const answerText = parsed.data.answerText.trim();
+    const shoppingCards = extractShoppingCardsFromCitations(parsed.data.citations);
     const citations = normalizeCollectedCitations(parsed.data.citations);
     assertLiveSearchIntegrity(answerText, citations);
 
@@ -1140,6 +1146,7 @@ export class VisibilityCollectorService {
       fanOutQueries: normalizeFanOutQueries(parsed.data.fanOutQueries, input.promptText),
       rawMeta: {
         ...(parsed.data.rawMeta ?? {}),
+        ...(shoppingCards.length > 0 ? { shoppingCards } : {}),
         ...(citations.length === 0 ? { noCitations: true } : {}),
       },
     };

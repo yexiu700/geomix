@@ -5321,6 +5321,80 @@ input:not([class*='ant-']):hover {
   color: var(--gm-fg-1);
 }
 
+/* /visibility Citations — Google Shopping Card Exposure (#450) */
+.gm-vis-shopping-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.gm-vis-shopping-head,
+.gm-vis-shopping-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px 76px 88px;
+  align-items: center;
+  gap: var(--gm-sp-3);
+  padding: 8px 4px;
+  box-shadow: inset 0 -1px 0 var(--gm-line-1);
+}
+
+.gm-vis-shopping-head {
+  font-size: var(--gm-fs-xs);
+  line-height: var(--gm-lh-xs);
+  color: var(--gm-fg-3);
+}
+
+.gm-vis-shopping-row:last-child {
+  box-shadow: none;
+}
+
+.gm-vis-shopping-main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gm-vis-shopping-title {
+  font-size: var(--gm-fs-sm);
+  line-height: var(--gm-lh-sm);
+  color: var(--gm-fg-1);
+  min-width: 0;
+}
+
+.gm-vis-shopping-pid {
+  flex: none;
+  font-size: var(--gm-fs-xs);
+  line-height: var(--gm-lh-xs);
+  color: var(--gm-fg-3);
+}
+
+.gm-vis-shopping-metric {
+  font-size: var(--gm-fs-sm);
+  color: var(--gm-fg-2);
+}
+
+.gm-vis-shopping-raw {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-3);
+}
+
+.gm-vis-shopping-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+@media (max-width: 640px) {
+  .gm-vis-shopping-head,
+  .gm-vis-shopping-row {
+    grid-template-columns: minmax(0, 1fr) 88px 72px;
+  }
+
+  .gm-vis-shopping-head > span:nth-child(3),
+  .gm-vis-shopping-row > .gm-vis-shopping-metric:nth-child(3) {
+    display: none;
+  }
+}
+
 .gm-vis-trace-box {
   min-width: 0;
   max-width: 100%;

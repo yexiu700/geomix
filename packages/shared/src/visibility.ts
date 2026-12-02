@@ -576,9 +576,9 @@ export function isVisibilityCollectorKind(value: string): value is VisibilityCol
   return COLLECTOR_KIND_SET.has(value);
 }
 
-function decodeBase64UrlUtf8(raw: string): string | null {
+function decodeBase64UrlBytes(raw: string): Uint8Array | null {
   const cleaned = raw.trim();
-  if (!cleaned || cleaned.length > 2048 || !/^[A-Za-z0-9_-]+={0,2}$/.test(cleaned)) {
+  if (!cleaned || cleaned.length > 4096 || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(cleaned)) {
     return null;
   }
   const padded = cleaned.replace(/-/g, '+').replace(/_/g, '/');
@@ -591,10 +591,17 @@ function decodeBase64UrlUtf8(raw: string): string | null {
     for (let i = 0; i < binary.length; i += 1) {
       bytes[i] = binary.charCodeAt(i);
     }
-    return new TextDecoder('utf-8', { fatal: false }).decode(bytes).trim();
+    return bytes;
   } catch {
     return null;
   }
+}
+
+function decodeBase64UrlUtf8(raw: string): string | null {
+  if (raw.trim().length > 2048) return null;
+  const bytes = decodeBase64UrlBytes(raw);
+  if (!bytes) return null;
+  return new TextDecoder('utf-8', { fatal: false }).decode(bytes).trim();
 }
 
 function isSafeRedirectUnwrapHost(hostname: string): boolean {
@@ -623,6 +630,122 @@ function isGoogleShoppingHost(host: string): boolean {
   );
 }
 
+function readProtobufVarint(
+  bytes: Uint8Array,
+  start: number,
+  end: number,
+): { value: number; next: number } | null {
+  let value = 0;
+  let shift = 0;
+  let pos = start;
+  while (pos < end && shift < 53) {
+    const byte = bytes[pos]!;
+    pos += 1;
+    value += (byte & 0x7f) * 2 ** shift;
+    if ((byte & 0x80) === 0) {
+      return { value, next: pos };
+    }
+    shift += 7;
+  }
+  return null;
+}
+
+function validateDecodedGotoUrl(rawCandidate: string): string | null {
+  const trimmed = rawCandidate.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\s\u0000-\u001f\u007f]/.test(trimmed)) {
+    return null;
+  }
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  try {
+    const target = new URL(trimmed);
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') return null;
+    if (target.username || target.password) return null;
+    if (!isSafeRedirectUnwrapHost(target.hostname)) return null;
+    const host = target.hostname.toLowerCase().replace(/^www\./, '');
+    if (
+      isGoogleMainHost(host) ||
+      isGoogleShoppingHost(host) ||
+      host === 'vertexaisearch.cloud.google.com'
+    ) {
+      return null;
+    }
+    return target.toString();
+  } catch {
+    return null;
+  }
+}
+
+function extractUrlFromProtobufSlice(
+  bytes: Uint8Array,
+  start: number,
+  end: number,
+  depth: number,
+): string | null {
+  let pos = start;
+  let fields = 0;
+  while (pos < end && fields < 128) {
+    fields += 1;
+    const tag = readProtobufVarint(bytes, pos, end);
+    if (!tag || tag.value <= 0) break;
+    pos = tag.next;
+    const wireType = tag.value & 0x07;
+    if (wireType === 0) {
+      const varint = readProtobufVarint(bytes, pos, end);
+      if (!varint) break;
+      pos = varint.next;
+    } else if (wireType === 1) {
+      if (pos + 8 > end) break;
+      pos += 8;
+    } else if (wireType === 5) {
+      if (pos + 4 > end) break;
+      pos += 4;
+    } else if (wireType === 2) {
+      const len = readProtobufVarint(bytes, pos, end);
+      if (!len || len.value < 0 || len.next + len.value > end) break;
+      const fieldStart = len.next;
+      const fieldEnd = fieldStart + len.value;
+      pos = fieldEnd;
+
+      if (len.value >= 10 && len.value <= 2048) {
+        const slice = bytes.subarray(fieldStart, fieldEnd);
+        const decoded = new TextDecoder('utf-8', { fatal: false }).decode(slice);
+        const directUrl = validateDecodedGotoUrl(decoded);
+        if (directUrl) return directUrl;
+
+        if (depth < 3) {
+          const nested = extractUrlFromProtobufSlice(bytes, fieldStart, fieldEnd, depth + 1);
+          if (nested) return nested;
+        }
+      }
+    } else {
+      break;
+    }
+  }
+  return null;
+}
+
+function scanAsciiHttpUrlInBytes(bytes: Uint8Array): string | null {
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  const match = /https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/i.exec(text);
+  if (!match) return null;
+  return validateDecodedGotoUrl(match[0]);
+}
+
+/**
+ * 离线解包 Google AI Overviews / DataForSEO 常见跳转壳 `google.com/goto?url=CAES...` 中的 Base64url Protobuf 载荷（Issue #450）：
+ * - 按 Protobuf wire format 递归解析 0–3 层 length-delimited 字段，提取真实公网 `http(s)` 目标链接；
+ * - 若外层含非标准前缀/尾缀，安全回退扫描解码字节流中的 ASCII `https?://` 链接并做同级公网/防循环校验；
+ * - 真正加密/不透明的 Token 无法还原时返回 null（仍由 isNoiseCitationUrl 过滤，不误归因到 google.com）。
+ */
+export function decodeGoogleGotoProtobufUrl(rawParam: string | null | undefined): string | null {
+  if (typeof rawParam !== 'string') return null;
+  const trimmed = rawParam.trim();
+  if (!trimmed || /^https?:\/\//i.test(trimmed)) return null;
+  const bytes = decodeBase64UrlBytes(trimmed);
+  if (!bytes || bytes.length < 10) return null;
+  return extractUrlFromProtobufSlice(bytes, 0, bytes.length, 0) ?? scanAsciiHttpUrlInBytes(bytes);
+}
+
 function extractRedirectTargetFromUrl(parsed: URL): string | null {
   const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
   const path = parsed.pathname.toLowerCase();
@@ -632,11 +755,20 @@ function extractRedirectTargetFromUrl(parsed: URL): string | null {
     isGoogleMainHost(host) &&
     (path === '/url' || path === '/goto' || path === '/imgres' || path === '/amp/s')
   ) {
-    candidates = [
-      parsed.searchParams.get('q') ?? '',
-      parsed.searchParams.get('url') ?? '',
-      parsed.searchParams.get('imgrefurl') ?? '',
-    ];
+    const rawQ = parsed.searchParams.get('q') ?? '';
+    const rawUrl = parsed.searchParams.get('url') ?? '';
+    const rawImg = parsed.searchParams.get('imgrefurl') ?? '';
+    candidates = [rawQ, rawUrl, rawImg];
+    if (path === '/goto' || path === '/url') {
+      for (const encoded of [rawUrl, rawQ]) {
+        if (encoded && !/^https?:\/\//i.test(encoded.trim())) {
+          const decoded = decodeGoogleGotoProtobufUrl(encoded);
+          if (decoded) {
+            candidates.push(decoded);
+          }
+        }
+      }
+    }
   } else if (host === 'bing.com' || host.endsWith('.bing.com')) {
     if (path.startsWith('/ck/a')) {
       const u = parsed.searchParams.get('u') ?? '';
@@ -855,6 +987,121 @@ export function isNoiseCitationUrl(rawUrl: string | null | undefined): boolean {
   }
 
   return false;
+}
+
+const SHOPPING_PRDS_ID_KEYS = [
+  'productid',
+  'gpcid',
+  'catalogid',
+  'headlineofferdocid',
+  'cid',
+  'pid',
+  'oid',
+] as const;
+
+export type GoogleShoppingCardInfo = {
+  /** 去重主键：优先 productid:{id} / gpcid:{id} / cid:{id} / pid:{id}，缺失时回退 q:{normalizedQuery} */
+  productKey: string;
+  productId: string | null;
+  query: string | null;
+  url: string;
+};
+
+/**
+ * 识别并解析 Google Shopping 内嵌商品卡链接（如 `google.com/search?q=...&prds=productid:...&ibp=oshop` 或 `shopping.google.com/product/...`），
+ * 供独立统计「Google Shopping 商品卡曝光」维度并按 productid 去重（Issue #450）。
+ * 普通自然搜索或非 Shopping 链接返回 null。
+ */
+export function extractGoogleShoppingCardInfo(
+  rawUrl: string | null | undefined,
+): GoogleShoppingCardInfo | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return null;
+  }
+
+  const unwrapped = unwrapSearchRedirectUrlObject(parsed);
+  const host = unwrapped.hostname.toLowerCase().replace(/^www\./, '');
+  const path = unwrapped.pathname.toLowerCase();
+  const params = unwrapped.searchParams;
+
+  const isShoppingHost = isGoogleShoppingHost(host);
+  const isMainGoogle = isGoogleMainHost(host);
+  if (!isShoppingHost && !isMainGoogle) {
+    return null;
+  }
+
+  const ibp = params.get('ibp')?.toLowerCase() ?? '';
+  const tbm = params.get('tbm')?.toLowerCase() ?? '';
+  const hasPrds = params.has('prds');
+  const isShoppingPath = matchesPathSegmentPrefix(path, '/shopping');
+  const isShopping =
+    isShoppingHost || isShoppingPath || ibp.includes('oshop') || tbm === 'shop' || hasPrds;
+  if (!isShopping) {
+    return null;
+  }
+
+  let productId: string | null = null;
+  const prdsRaw = params.get('prds') ?? '';
+  if (prdsRaw) {
+    const kv = new Map<string, string>();
+    for (const token of prdsRaw.split(',')) {
+      const colonIdx = token.indexOf(':');
+      if (colonIdx <= 0) continue;
+      const k = token.slice(0, colonIdx).trim().toLowerCase();
+      const v = token.slice(colonIdx + 1).trim();
+      if (k && v && !kv.has(k)) {
+        kv.set(k, v);
+      }
+    }
+    for (const key of SHOPPING_PRDS_ID_KEYS) {
+      const hit = kv.get(key);
+      if (hit) {
+        productId = hit.slice(0, 80);
+        break;
+      }
+    }
+  }
+
+  if (!productId) {
+    const pathMatch = /\/(?:shopping\/)?product\/([a-z0-9_-]{3,80})/i.exec(unwrapped.pathname);
+    if (pathMatch?.[1]) {
+      productId = pathMatch[1];
+    }
+  }
+  if (!productId) {
+    for (const key of ['productid', 'gpcid', 'cid', 'pid']) {
+      const direct = params.get(key)?.trim();
+      if (direct) {
+        productId = direct.slice(0, 80);
+        break;
+      }
+    }
+  }
+
+  const rawQuery = params.get('q')?.replace(/\s+/g, ' ').trim() ?? '';
+  const query = rawQuery ? rawQuery.slice(0, 160) : null;
+
+  const productKey = productId
+    ? `productid:${productId.toLowerCase()}`
+    : query
+      ? `q:${query.toLowerCase().slice(0, 120)}`
+      : `url:${host}${path}`;
+
+  return {
+    productKey,
+    productId,
+    query,
+    url: unwrapped.toString().slice(0, 1024),
+  };
 }
 
 /**
@@ -4496,6 +4743,32 @@ export type VisibilityCitationSummaryItem = {
 
 export type VisibilityCitationSourceBreakdown = Record<CitationSourceKind, number>;
 
+export type VisibilityShoppingExposureItem = {
+  productKey: string;
+  productId: string | null;
+  title: string;
+  query: string | null;
+  url: string;
+  /** 出现该商品卡的独立观测数（每条观测按 productid 去重） */
+  observationCount: number;
+  /** 原始商品卡出现总次数（含单条回答内重复抽取） */
+  rawAppearances: number;
+  /** 关联监测问题数 */
+  questionCount: number;
+};
+
+export type VisibilityShoppingExposureSummary = {
+  /** 去重商品数（按 productKey 去重） */
+  uniqueProducts: number;
+  /** 单条回答内按 productid 去重后的跨观测总曝光次数 */
+  dedupedExposures: number;
+  /** 原始商品卡抽取总次数（未去重） */
+  rawCardCount: number;
+  /** 触发 Google Shopping 商品卡的观测数 */
+  observationCount: number;
+  items: VisibilityShoppingExposureItem[];
+};
+
 export type VisibilityCitationListResponse = {
   page: number;
   pageSize: number;
@@ -4503,6 +4776,8 @@ export type VisibilityCitationListResponse = {
   totalCitations?: number;
   sourceBreakdown?: VisibilityCitationSourceBreakdown;
   items: VisibilityCitationSummaryItem[];
+  /** Google Shopping 商品卡独立曝光维度（已从内容引用分母剔除并按 productid 去重，Issue #450） */
+  shoppingExposure?: VisibilityShoppingExposureSummary;
 };
 
 export const visibilityOpportunitiesQuerySchema = z.object({

@@ -22,6 +22,7 @@ import { VisibilityCollectorService } from './visibility-collector.service';
 import { VisibilityEngineHealthService } from './visibility-engine-health.service';
 import { VisibilityJudgeService } from './visibility-judge.service';
 import {
+  extractShoppingCardsFromCitations,
   parseRetrievedSourcesFromRawMeta,
   sanitizeObservationRawMeta,
   type ParsedRetrievedSource,
@@ -400,7 +401,20 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
         idempotencyKey: `vis-jdg:${obs.id}`,
       });
 
-      const rawMetaJson = sanitizeObservationRawMeta(collected.rawMeta);
+      const directShoppingCards = extractShoppingCardsFromCitations(collected.citations);
+      const rawMetaInput =
+        directShoppingCards.length > 0
+          ? {
+              ...(collected.rawMeta ?? {}),
+              shoppingCards: [
+                ...(Array.isArray(collected.rawMeta?.shoppingCards)
+                  ? collected.rawMeta.shoppingCards
+                  : []),
+                ...directShoppingCards,
+              ],
+            }
+          : collected.rawMeta;
+      const rawMetaJson = sanitizeObservationRawMeta(rawMetaInput);
       const retrievedSources = parseRetrievedSourcesFromRawMeta(collected.rawMeta, {
         citations: classifiedCitations,
         ownedDomains,

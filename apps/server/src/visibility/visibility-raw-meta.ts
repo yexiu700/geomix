@@ -1,5 +1,6 @@
 import {
   classifyCitationSource,
+  extractGoogleShoppingCardInfo,
   isNoiseCitationUrl,
   isPrivateOrReservedHostLiteral,
   normalizeVisibilityDomain,
@@ -8,6 +9,16 @@ import {
 
 export const MAX_RETRIEVED_SOURCES_PER_OBSERVATION = 100;
 export const MAX_RAW_SOURCE_SCAN = 500;
+export const MAX_SHOPPING_CARDS_PER_OBSERVATION = 20;
+
+export type RawMetaShoppingCard = {
+  productKey: string;
+  productId: string | null;
+  title: string | null;
+  query: string | null;
+  url: string;
+  rawAppearances: number;
+};
 
 export type ParsedRetrievedSource = {
   url: string;
@@ -67,7 +78,84 @@ function pickFirstString(obj: Record<string, unknown>, keys: readonly string[]):
 }
 
 /**
- * 严格白名单清洗观测原始元数据，仅保留 5 个安全诊断字段。
+ * 从原始引文列表中抽取 Google Shopping 商品卡并按 productKey（优先 productid）单观测内去重（Issue #450）。
+ */
+export function extractShoppingCardsFromCitations(
+  rawItems: ReadonlyArray<{ url: string; title?: string | null }>,
+): RawMetaShoppingCard[] {
+  const byKey = new Map<string, RawMetaShoppingCard>();
+  for (const item of rawItems) {
+    const info = extractGoogleShoppingCardInfo(item.url);
+    if (!info) continue;
+    const cleanedTitle = cleanOptionalText(item.title, 200);
+    const existing = byKey.get(info.productKey);
+    if (existing) {
+      existing.rawAppearances += 1;
+      if (!existing.title && cleanedTitle) {
+        existing.title = cleanedTitle;
+      }
+      if (!existing.query && info.query) {
+        existing.query = info.query;
+      }
+      continue;
+    }
+    if (byKey.size >= MAX_SHOPPING_CARDS_PER_OBSERVATION) continue;
+    byKey.set(info.productKey, {
+      productKey: info.productKey,
+      productId: info.productId,
+      title: cleanedTitle,
+      query: info.query,
+      url: info.url,
+      rawAppearances: 1,
+    });
+  }
+  return [...byKey.values()];
+}
+
+function sanitizeShoppingCardsArray(raw: unknown): RawMetaShoppingCard[] {
+  if (!Array.isArray(raw)) return [];
+  const byKey = new Map<string, RawMetaShoppingCard>();
+  const limit = Math.min(raw.length, MAX_SHOPPING_CARDS_PER_OBSERVATION * 3);
+  for (let i = 0; i < limit; i += 1) {
+    const item: unknown = raw[i];
+    if (!isPlainRecord(item)) continue;
+    const rawUrl = typeof item.url === 'string' ? item.url.trim() : '';
+    const parsed = extractGoogleShoppingCardInfo(rawUrl);
+    if (!parsed) continue;
+    const productKey =
+      cleanOptionalText(item.productKey, 160)?.toLowerCase() || parsed.productKey;
+    const productId = cleanOptionalText(item.productId, 80) ?? parsed.productId;
+    const title = cleanOptionalText(item.title, 200);
+    const query = cleanOptionalText(item.query, 160) ?? parsed.query;
+    const appearances = Math.min(100, parsePositiveInt(item.rawAppearances) ?? 1);
+
+    const existing = byKey.get(productKey);
+    if (existing) {
+      existing.rawAppearances = Math.min(100, existing.rawAppearances + appearances);
+      if (!existing.title && title) existing.title = title;
+      if (!existing.query && query) existing.query = query;
+      continue;
+    }
+    if (byKey.size >= MAX_SHOPPING_CARDS_PER_OBSERVATION) break;
+    byKey.set(productKey, {
+      productKey,
+      productId,
+      title,
+      query,
+      url: parsed.url,
+      rawAppearances: appearances,
+    });
+  }
+  return [...byKey.values()];
+}
+
+export function readShoppingCardsFromRawMeta(rawMeta: unknown): RawMetaShoppingCard[] {
+  if (!isPlainRecord(rawMeta)) return [];
+  return sanitizeShoppingCardsArray(rawMeta.shoppingCards);
+}
+
+/**
+ * 严格白名单清洗观测原始元数据，仅保留安全诊断字段及去重后的 Google Shopping 商品卡摘要。
  * 非对象、空对象或无合法白名单字段时返回 null（调用方写入 Prisma.DbNull）。
  */
 export function sanitizeObservationRawMeta(rawMeta: unknown): Record<string, unknown> | null {
@@ -109,6 +197,11 @@ export function sanitizeObservationRawMeta(rawMeta: unknown): Record<string, unk
       rawMeta.latencyMs >= 0
     ) {
       out.latencyMs = Math.min(3_600_000, Math.round(rawMeta.latencyMs));
+    }
+
+    const shoppingCards = sanitizeShoppingCardsArray(rawMeta.shoppingCards);
+    if (shoppingCards.length > 0) {
+      out.shoppingCards = shoppingCards;
     }
 
     return Object.keys(out).length > 0 ? out : null;

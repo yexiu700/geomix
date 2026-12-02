@@ -2176,4 +2176,75 @@ describe('VisibilityWorkspace 3-Tab dual-market UI', () => {
     expect(lineBlock.textContent).toContain('开放运动线');
     expect(lineBlock.textContent).toContain('30.0');
   });
+
+  it('renders separate deduplicated Google Shopping card exposure section without counter-write buttons (#450)', async () => {
+    window.history.replaceState({}, '', '/visibility?brandId=brand_dual_1&market=GLOBAL&tab=citations');
+    useWorkspaceStore.setState({
+      brands: [DUAL_BRAND],
+      brandsLoading: false,
+      brandsLoaded: true,
+      brandsError: null,
+      activeBrandId: 'brand_dual_1',
+      activeMarket: 'GLOBAL',
+      contextEpoch: 1,
+    });
+
+    const citationsWithShopping: VisibilityCitationListResponse = {
+      ...SAMPLE_CITATIONS_RES,
+      shoppingExposure: {
+        uniqueProducts: 2,
+        dedupedExposures: 3,
+        rawCardCount: 7,
+        observationCount: 2,
+        items: [
+          {
+            productKey: 'productid:99001',
+            productId: '99001',
+            title: 'Aura Carver 10.1" Digital Frame',
+            query: 'Aura Carver',
+            url: 'https://www.google.com/search?q=Aura+Carver&prds=productid:99001&ibp=oshop',
+            observationCount: 2,
+            rawAppearances: 5,
+            questionCount: 2,
+          },
+          {
+            productKey: 'productid:99002',
+            productId: '99002',
+            title: 'Skylight Frame 10"',
+            query: 'Skylight Frame',
+            url: 'https://www.google.com/search?q=Skylight+Frame&prds=productid:99002&ibp=oshop',
+            observationCount: 1,
+            rawAppearances: 2,
+            questionCount: 1,
+          },
+        ],
+      },
+    };
+
+    vi.spyOn(visibilityApi, 'fetchVisibilityOverview').mockResolvedValue(GLOBAL_OVERVIEW_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityEngines').mockResolvedValue(GLOBAL_ENGINES_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityRuns').mockResolvedValue(SAMPLE_RUNS_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityRunDetail').mockResolvedValue(SAMPLE_RUN_DETAIL);
+    vi.spyOn(visibilityApi, 'fetchVisibilityCitations').mockResolvedValue(citationsWithShopping);
+    vi.spyOn(visibilityApi, 'fetchVisibilityOpportunities').mockResolvedValue(SAMPLE_OPPS_RES);
+    vi.spyOn(briefsApi, 'fetchBriefs').mockResolvedValue({ total: 0, items: [] });
+
+    render(
+      <ConsoleProvider value={makeConsoleContext()}>
+        <VisibilityWorkspace />
+      </ConsoleProvider>,
+    );
+
+    const shopSection = await screen.findByTestId('citations-shopping-exposure');
+    expect(within(shopSection).getByTestId('shopping-exposure-summary').textContent).toContain(
+      '去重商品 2 · 独立曝光 3 次（原 7 次）',
+    );
+    const item1 = within(shopSection).getByTestId('shopping-exposure-item-99001');
+    expect(item1.textContent).toContain('Aura Carver 10.1" Digital Frame');
+    expect(item1.textContent).toContain('ID 99001');
+    expect(item1.textContent).toContain('2（原 5）');
+    // Zero counter-write buttons inside the Google Shopping exposure section
+    expect(within(shopSection).queryByTestId('citation-counter-btn')).toBeNull();
+    expect(within(shopSection).queryByText('反制重写')).toBeNull();
+  });
 });

@@ -7,6 +7,7 @@ import {
   classifyCitationSource,
   cleanCitationTitle,
   computeVisibilityPct,
+  extractGoogleShoppingCardInfo,
   isEngineAllowedForMarket,
   isNoiseCitationUrl,
   isSimulatedCollectorKind,
@@ -26,6 +27,8 @@ import {
   type VisibilityOpportunitiesResponse,
   type VisibilityOpportunityGapItem,
   type VisibilityOverviewResponse,
+  type VisibilityShoppingExposureItem,
+  type VisibilityShoppingExposureSummary,
   type VisibilityV2CitationQuery,
   type VisibilityV2OpportunitiesQuery,
   type VisibilityV2OverviewQuery,
@@ -34,6 +37,7 @@ import { BrandsService } from '../brands/brands.service';
 import { ApiError } from '../common/api-error';
 import { PrismaService } from '../prisma/prisma.service';
 import { currentTenantId } from '../tenant/tenant-context';
+import { readShoppingCardsFromRawMeta } from './visibility-raw-meta';
 import {
   VISIBILITY_CONFIG,
   readVisibilityConfig,
@@ -296,29 +300,46 @@ export class VisibilityAnalyticsService {
       to: query.to,
     });
 
-    const rows = await this.prisma.scoped.visibilityCitation.findMany({
-      where: {
-        observation: {
-          brandId: brand.id,
-          brandMarketId: market.id,
-          status: 'SUCCESS',
-          ...(query.productLineId ? { run: { productLineId: query.productLineId } } : {}),
-          ...(query.engine ? { engine: query.engine } : {}),
-          OR: [
-            { checkedAt: { gte: window.startUtc, lte: window.endUtc } },
-            { checkedAt: null, createdAt: { gte: window.startUtc, lte: window.endUtc } },
-          ],
+    const observationWhere = {
+      brandId: brand.id,
+      brandMarketId: market.id,
+      status: 'SUCCESS' as const,
+      ...(query.productLineId ? { run: { productLineId: query.productLineId } } : {}),
+      ...(query.engine ? { engine: query.engine } : {}),
+      OR: [
+        { checkedAt: { gte: window.startUtc, lte: window.endUtc } },
+        { checkedAt: null, createdAt: { gte: window.startUtc, lte: window.endUtc } },
+      ],
+    };
+
+    const obsDelegate = this.prisma.scoped.visibilityObservation;
+    const [rows, observationRows] = await Promise.all([
+      this.prisma.scoped.visibilityCitation.findMany({
+        where: {
+          observation: observationWhere,
         },
-      },
-      include: {
-        observation: {
-          select: {
-            id: true,
-            promptText: true,
+        include: {
+          observation: {
+            select: {
+              id: true,
+              promptText: true,
+            },
           },
         },
-      },
-    });
+      }),
+      typeof obsDelegate?.findMany === 'function'
+        ? obsDelegate
+            .findMany({
+              where: observationWhere,
+              select: {
+                id: true,
+                promptText: true,
+                rawMeta: true,
+              },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
 
     const sourceBreakdown: VisibilityCitationSourceBreakdown = {
       OWNED: 0,
@@ -342,9 +363,79 @@ export class VisibilityAnalyticsService {
       }
     >();
 
+    const obsShopping = new Map<
+      string,
+      {
+        promptKey: string;
+        cards: Map<
+          string,
+          {
+            productKey: string;
+            productId: string | null;
+            title: string | null;
+            query: string | null;
+            url: string;
+            rawAppearances: number;
+          }
+        >;
+      }
+    >();
+
+    const recordShoppingCard = (
+      observationId: string,
+      promptText: string,
+      card: {
+        productKey: string;
+        productId: string | null;
+        title: string | null;
+        query: string | null;
+        url: string;
+        rawAppearances: number;
+      },
+      mode: 'increment' | 'mergeMax',
+    ) => {
+      const promptKey = `p:${normalizePromptKey(promptText)}`;
+      let obsBucket = obsShopping.get(observationId);
+      if (!obsBucket) {
+        obsBucket = { promptKey, cards: new Map() };
+        obsShopping.set(observationId, obsBucket);
+      }
+      const existing = obsBucket.cards.get(card.productKey);
+      if (existing) {
+        existing.rawAppearances =
+          mode === 'increment'
+            ? existing.rawAppearances + card.rawAppearances
+            : Math.max(existing.rawAppearances, card.rawAppearances);
+        if (!existing.title && card.title) existing.title = card.title;
+        if (!existing.query && card.query) existing.query = card.query;
+        if (!existing.productId && card.productId) existing.productId = card.productId;
+      } else {
+        obsBucket.cards.set(card.productKey, { ...card });
+      }
+    };
+
     let filteredCitationsCount = 0;
 
     for (const row of rows) {
+      if (row.url) {
+        const shopInfo = extractGoogleShoppingCardInfo(row.url);
+        if (shopInfo) {
+          recordShoppingCard(
+            row.observation.id,
+            row.observation.promptText,
+            {
+              productKey: shopInfo.productKey,
+              productId: shopInfo.productId,
+              title: cleanCitationTitle(row.title),
+              query: shopInfo.query,
+              url: shopInfo.url,
+              rawAppearances: 1,
+            },
+            'increment',
+          );
+          continue;
+        }
+      }
       if (row.url && isNoiseCitationUrl(row.url)) continue;
       const normalizedUrl = row.url ? normalizeCitationUrl(row.url) : row.url;
       if (normalizedUrl && isNoiseCitationUrl(normalizedUrl)) continue;
@@ -400,6 +491,16 @@ export class VisibilityAnalyticsService {
       }
     }
 
+    for (const obs of observationRows) {
+      const cards = readShoppingCardsFromRawMeta(obs.rawMeta);
+      if (cards.length === 0) continue;
+      for (const card of cards) {
+        recordShoppingCard(obs.id, obs.promptText ?? '', card, 'mergeMax');
+      }
+    }
+
+    const shoppingExposure = aggregateShoppingExposure(obsShopping);
+
     const allItems: VisibilityCitationSummaryItem[] = [...domainAgg.entries()]
       .map(([domain, bucket]) => ({
         domain,
@@ -436,6 +537,7 @@ export class VisibilityAnalyticsService {
       totalCitations: filteredCitationsCount,
       sourceBreakdown,
       items: paged,
+      ...(shoppingExposure.uniqueProducts > 0 ? { shoppingExposure } : {}),
     };
   }
 
@@ -630,4 +732,134 @@ export class VisibilityAnalyticsService {
 
     return { gaps, fanOutQueries };
   }
+}
+
+const GENERIC_SHOPPING_TITLE_RE = /^(?:google(?:\s+shopping)?|shopping|product|search)$/i;
+
+function pickShoppingCardDisplayTitle(
+  title: string | null,
+  query: string | null,
+  productId: string | null,
+): string {
+  const cleanedTitle = title?.trim() ?? '';
+  if (cleanedTitle && !GENERIC_SHOPPING_TITLE_RE.test(cleanedTitle)) {
+    return cleanedTitle;
+  }
+  if (query && query.trim()) {
+    return query.trim();
+  }
+  if (productId) {
+    return `Google Shopping #${productId}`;
+  }
+  return cleanedTitle || 'Google Shopping 商品';
+}
+
+function aggregateShoppingExposure(
+  obsShopping: ReadonlyMap<
+    string,
+    {
+      promptKey: string;
+      cards: ReadonlyMap<
+        string,
+        {
+          productKey: string;
+          productId: string | null;
+          title: string | null;
+          query: string | null;
+          url: string;
+          rawAppearances: number;
+        }
+      >;
+    }
+  >,
+): VisibilityShoppingExposureSummary {
+  if (obsShopping.size === 0) {
+    return {
+      uniqueProducts: 0,
+      dedupedExposures: 0,
+      rawCardCount: 0,
+      observationCount: 0,
+      items: [],
+    };
+  }
+
+  let dedupedExposures = 0;
+  let rawCardCount = 0;
+
+  const productAgg = new Map<
+    string,
+    {
+      productKey: string;
+      productId: string | null;
+      title: string | null;
+      query: string | null;
+      url: string;
+      observationCount: number;
+      rawAppearances: number;
+      questionKeys: Set<string>;
+    }
+  >();
+
+  for (const { promptKey, cards } of obsShopping.values()) {
+    dedupedExposures += cards.size;
+    for (const card of cards.values()) {
+      rawCardCount += card.rawAppearances;
+      const existing = productAgg.get(card.productKey);
+      if (existing) {
+        existing.observationCount += 1;
+        existing.rawAppearances += card.rawAppearances;
+        existing.questionKeys.add(promptKey);
+        if (
+          (!existing.title || GENERIC_SHOPPING_TITLE_RE.test(existing.title)) &&
+          card.title &&
+          !GENERIC_SHOPPING_TITLE_RE.test(card.title)
+        ) {
+          existing.title = card.title;
+        }
+        if (!existing.query && card.query) existing.query = card.query;
+        if (!existing.productId && card.productId) existing.productId = card.productId;
+      } else {
+        productAgg.set(card.productKey, {
+          productKey: card.productKey,
+          productId: card.productId,
+          title: card.title,
+          query: card.query,
+          url: card.url,
+          observationCount: 1,
+          rawAppearances: card.rawAppearances,
+          questionKeys: new Set([promptKey]),
+        });
+      }
+    }
+  }
+
+  const items: VisibilityShoppingExposureItem[] = [...productAgg.values()]
+    .map((entry) => ({
+      productKey: entry.productKey,
+      productId: entry.productId,
+      title: pickShoppingCardDisplayTitle(entry.title, entry.query, entry.productId),
+      query: entry.query,
+      url: entry.url,
+      observationCount: entry.observationCount,
+      rawAppearances: entry.rawAppearances,
+      questionCount: entry.questionKeys.size,
+    }))
+    .sort((left, right) => {
+      if (right.observationCount !== left.observationCount) {
+        return right.observationCount - left.observationCount;
+      }
+      if (right.rawAppearances !== left.rawAppearances) {
+        return right.rawAppearances - left.rawAppearances;
+      }
+      return left.productKey.localeCompare(right.productKey);
+    })
+    .slice(0, 20);
+
+  return {
+    uniqueProducts: productAgg.size,
+    dedupedExposures,
+    rawCardCount,
+    observationCount: obsShopping.size,
+    items,
+  };
 }
