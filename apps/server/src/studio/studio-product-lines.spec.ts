@@ -367,4 +367,86 @@ describe('Studio & Visibility Product-Line Competitors + GLOBAL CJK Guard', () =
     };
     expect(mergeProductLineBrandAliases(['Nova'], badGlobalLine, 'GLOBAL')).toEqual(['Nova']);
   });
+
+  it('scopes fact retrieval to explicitly mentioned product lines in all-product-lines comparisons and excludes unmentioned sibling lines (#436)', async () => {
+    const { detectMentionedProductLines } = await import('./studio.service');
+    const { BrandFactIndexRunner } = await import('../brands/brand-fact-index.runner');
+    const { EmbeddingService } = await import('../infra/embedding');
+
+    const lines = [
+      { id: 'pl_a', name: 'OpenRun Pro 2', localNamesJson: { CN: 'OpenRun Pro 2 骨传导' } },
+      { id: 'pl_b', name: 'OpenFit 2', localNamesJson: { CN: 'OpenFit 2 开放式' } },
+      { id: 'pl_c', name: 'OpenSwim Pro', localNamesJson: { CN: 'OpenSwim Pro 游泳耳机' } },
+    ];
+    const matched = detectMentionedProductLines(
+      'OpenRun Pro 2 vs OpenFit 2 运动耳机深度对比评测',
+      lines,
+      'CN',
+    );
+    expect(matched.map((l) => l.id)).toEqual(['pl_a', 'pl_b']);
+
+    const factRows = [
+      {
+        id: 'f_gen',
+        slot: 'CREDENTIALS',
+        title: '品牌通用资质',
+        content: 'ISO9001 质量管理认证',
+        productLineId: null,
+        indexStatus: 'NONE',
+        updatedAt: new Date('2026-11-20T00:00:00Z'),
+      },
+      {
+        id: 'f_a',
+        slot: 'PRODUCT_SPECS',
+        title: 'OpenRun Pro 2 参数',
+        content: '重量 28g，IPX7 防水，续航 12 小时',
+        productLineId: 'pl_a',
+        indexStatus: 'NONE',
+        updatedAt: new Date('2026-11-21T00:00:00Z'),
+      },
+      {
+        id: 'f_b',
+        slot: 'PRODUCT_SPECS',
+        title: 'OpenFit 2 参数',
+        content: '单耳 9.4g，蓝牙 5.4，总续航 48 小时',
+        productLineId: 'pl_b',
+        indexStatus: 'NONE',
+        updatedAt: new Date('2026-11-21T00:00:00Z'),
+      },
+      {
+        id: 'f_c',
+        slot: 'PRODUCT_SPECS',
+        title: 'OpenSwim Pro 参数',
+        content: 'IP68 游泳防水，内置 32GB MP3 存储 [待补充：水下续航]',
+        productLineId: 'pl_c',
+        indexStatus: 'NONE',
+        updatedAt: new Date('2026-11-21T00:00:00Z'),
+      },
+    ];
+
+    const prismaStub = {
+      base: {
+        brandFact: {
+          findMany: async () => factRows,
+        },
+      },
+    };
+    const runner = new BrandFactIndexRunner(
+      prismaStub as never,
+      EmbeddingService.fromEnv({ EMBEDDING_PROVIDER: 'fake' }),
+    );
+    const snippets = await runner.retrieveRelevantBrandFacts(
+      't_1',
+      'brand_1',
+      'OpenRun Pro 2 vs OpenFit 2',
+      6,
+      null,
+      matched.map((l) => l.id),
+    );
+    const returnedIds = snippets.map((s) => s.factId);
+    expect(returnedIds).toContain('f_a');
+    expect(returnedIds).toContain('f_b');
+    expect(returnedIds).toContain('f_gen');
+    expect(returnedIds).not.toContain('f_c');
+  });
 });

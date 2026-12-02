@@ -12,15 +12,22 @@ export type BatchTbdSubmitEntry = {
   value: string;
 };
 
+export type StudioBatchTbdProductLineOption = {
+  id: string;
+  name: string;
+};
+
 export type StudioBatchTbdDrawerProps = {
   open: boolean;
   articleId: string | null;
   groups: readonly MissingFactSlotGroup[];
   readOnly: boolean;
+  productLines?: readonly StudioBatchTbdProductLineOption[];
+  defaultProductLineId?: string | null;
   onClose: () => void;
   onSubmit: (
     entries: readonly BatchTbdSubmitEntry[],
-    options: { syncToFact: boolean; factSlot: BrandFactSlot },
+    options: { syncToFact: boolean; factSlot: BrandFactSlot; productLineId?: string | null },
   ) => Promise<void>;
 };
 
@@ -29,13 +36,24 @@ export function StudioBatchTbdDrawer({
   articleId,
   groups,
   readOnly,
+  productLines,
+  defaultProductLineId,
   onClose,
   onSubmit,
 }: StudioBatchTbdDrawerProps) {
   const [valuesByKey, setValuesByKey] = useState<Record<string, string>>({});
   const [syncToFact, setSyncToFact] = useState(true);
   const [targetFactSlot, setTargetFactSlot] = useState<BrandFactSlot>('PRODUCT_SPECS');
+  const [targetProductLineId, setTargetProductLineId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const hasProductLines = (productLines?.length ?? 0) > 0;
+  const resolvedDefaultProductLineId = useMemo(() => {
+    if (!hasProductLines || !defaultProductLineId) return null;
+    return productLines!.some((line) => line.id === defaultProductLineId)
+      ? defaultProductLineId
+      : null;
+  }, [defaultProductLineId, hasProductLines, productLines]);
 
   const groupsSignature = useMemo(
     () => groups.map((g) => `${g.key}:${g.slots.length}`).join('|'),
@@ -47,8 +65,9 @@ export function StudioBatchTbdDrawer({
     setValuesByKey({});
     setSyncToFact(true);
     setTargetFactSlot('PRODUCT_SPECS');
+    setTargetProductLineId(resolvedDefaultProductLineId);
     setSubmitting(false);
-  }, [open, articleId, groupsSignature]);
+  }, [open, articleId, groupsSignature, resolvedDefaultProductLineId]);
 
   const filledEntries = useMemo<BatchTbdSubmitEntry[]>(() => {
     const out: BatchTbdSubmitEntry[] = [];
@@ -70,7 +89,11 @@ export function StudioBatchTbdDrawer({
     if (readOnly || submitting || filledEntries.length === 0) return;
     setSubmitting(true);
     try {
-      await onSubmit(filledEntries, { syncToFact, factSlot: targetFactSlot });
+      await onSubmit(filledEntries, {
+        syncToFact,
+        factSlot: targetFactSlot,
+        ...(hasProductLines ? { productLineId: targetProductLineId } : {}),
+      });
     } catch {
       // Error feedback is handled by parent caller
     } finally {
@@ -163,22 +186,47 @@ export function StudioBatchTbdDrawer({
             同步事实
           </Checkbox>
           {syncToFact ? (
-            <label className="gm-studio-batch-tbd-slot-row">
-              <span className="gm-studio-text-secondary">写入分类</span>
-              <select
-                aria-label="反哺事实卡分类"
-                className="gm-select"
-                value={targetFactSlot}
-                disabled={readOnly || submitting}
-                onChange={(event) => setTargetFactSlot(event.target.value as BrandFactSlot)}
-              >
-                {BRAND_FACT_CORE_SLOTS.map((slot) => (
-                  <option key={slot} value={slot}>
-                    {BRAND_FACT_SLOT_SHORT[slot]}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <>
+              <label className="gm-studio-batch-tbd-slot-row">
+                <span className="gm-studio-text-secondary">写入分类</span>
+                <select
+                  aria-label="反哺事实卡分类"
+                  className="gm-select"
+                  value={targetFactSlot}
+                  disabled={readOnly || submitting}
+                  onChange={(event) => setTargetFactSlot(event.target.value as BrandFactSlot)}
+                >
+                  {BRAND_FACT_CORE_SLOTS.map((slot) => (
+                    <option key={slot} value={slot}>
+                      {BRAND_FACT_SLOT_SHORT[slot]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {hasProductLines ? (
+                <label className="gm-studio-batch-tbd-slot-row">
+                  <span className="gm-studio-text-secondary">写入归属</span>
+                  <select
+                    aria-label="反哺事实卡产品线归属"
+                    data-testid="batch-tbd-product-line-select"
+                    className="gm-select"
+                    value={targetProductLineId ?? ''}
+                    disabled={readOnly || submitting}
+                    onChange={(event) => {
+                      const val = event.target.value.trim();
+                      setTargetProductLineId(val.length > 0 ? val : null);
+                    }}
+                  >
+                    <option value="">品牌通用</option>
+                    {productLines!.map((line) => (
+                      <option key={line.id} value={line.id}>
+                        {line.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+            </>
           ) : null}
         </div>
       </div>

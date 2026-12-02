@@ -12,9 +12,11 @@ import {
   replaceComplianceInTextSegments,
   resolveEffectiveCategory,
   resolveEffectiveLocale,
+  resolveProductLineLocalName,
   sanitizeRichArticleHtml,
   stripHtmlToText,
   targetFormatsForMarket,
+  wholeWordPattern,
   type BrandFactSlot,
   type GeoArticleListQuery,
   type GeoArticleListResponse,
@@ -115,6 +117,7 @@ export type PreparedStudioStream =
       market: StudioMarketContext;
       productLineId: string | null;
       productLine: StudioProductLineContext | null;
+      scopedProductLineNames?: string[];
       briefId: string | null;
       markedBriefWriting: boolean;
       recipe: GeoRecipe;
@@ -337,17 +340,24 @@ export class StudioService {
             (f) => f.productLineId == null || f.productLineId === existingProductLineId,
           )
         : rawBrandFacts;
+      const existingProductLine =
+        (existing as { productLine?: StudioProductLineContext | null }).productLine ?? null;
       const effectiveCategory = resolveEffectiveCategory(
         existing.brand,
         { market, localCategory: existing.brandMarket.localCategory },
-        (existing as { productLine?: StudioProductLineContext | null }).productLine ?? null,
+        existingProductLine,
       );
+      const resolvedLineName =
+        resolveProductLineLocalName(existingProductLine, market) ||
+        existingProductLine?.name ||
+        null;
       const evaluation = evaluateGeoArticle({
         market,
         locale: existing.targetLocale ?? existing.brandMarket.locale,
         localBrandName: existing.brandMarket.localBrandName,
         category: effectiveCategory,
         localCategory: effectiveCategory,
+        productLineName: resolvedLineName,
         ownedDomains: existing.brandMarket.ownedDomains,
         title: nextTitle,
         targetPrompt: existing.targetPrompt,
@@ -589,11 +599,38 @@ export class StudioService {
 
     try {
       const queryText = [input.targetPrompt, ...targetFanOuts].join(' ');
+      let allowedProductLineIds: string[] | undefined;
+      let scopedProductLineNames: string[] | undefined;
+      if (
+        !effectiveProductLineId &&
+        typeof this.prisma.scoped.brandProductLine?.findMany === 'function'
+      ) {
+        const allProductLines = await this.prisma.scoped.brandProductLine.findMany({
+          where: { brandId: resolved.brand.id },
+          select: { id: true, name: true, localNamesJson: true },
+        });
+        if (allProductLines.length >= 2) {
+          const probeText = [
+            input.targetPrompt,
+            input.title ?? brief?.suggestedTitle ?? '',
+            ...outlineH2.map((h) => h.heading),
+            ...targetFanOuts,
+          ].join(' ');
+          const matchedLines = detectMentionedProductLines(probeText, allProductLines, market);
+          if (matchedLines.length >= 1 && matchedLines.length < allProductLines.length) {
+            allowedProductLineIds = matchedLines.map((line) => line.id);
+            scopedProductLineNames = matchedLines
+              .map((line) => resolveProductLineLocalName(line, market) || line.name.trim())
+              .filter((name) => name.length > 0);
+          }
+        }
+      }
       const factSnippets = await this.generation.retrieveFacts(
         auth.tenantId,
         resolved.brand.id,
         queryText,
         effectiveProductLineId,
+        allowedProductLineIds,
       );
       const matchedFactIds = [...new Set(factSnippets.map((f) => f.factId))];
 
@@ -658,6 +695,9 @@ export class StudioService {
         },
         productLineId: effectiveProductLineId,
         productLine: resolvedProductLine,
+        ...(scopedProductLineNames && scopedProductLineNames.length > 0
+          ? { scopedProductLineNames }
+          : {}),
         briefId: brief?.id ?? null,
         markedBriefWriting,
         recipe: input.recipe,
@@ -800,6 +840,7 @@ export class StudioService {
         brand: prepared.brand,
         market: prepared.market,
         productLine: prepared.productLine,
+        scopedProductLineNames: prepared.scopedProductLineNames,
         recipe: prepared.recipe,
         targetFormat: prepared.targetFormat,
         targetLocale: prepared.targetLocale,
@@ -1637,4 +1678,41 @@ function extractSanitizedImgAltTexts(sanitizedHtml: string): string[] {
     if (decoded) alts.push(decoded);
   }
   return alts;
+}
+
+export function detectMentionedProductLines<
+  T extends { id: string; name: string; localNamesJson?: unknown },
+>(probeText: string, productLines: readonly T[], market: GeoMarket): T[] {
+  const cleanedProbe = probeText.trim();
+  if (!cleanedProbe || productLines.length === 0) return [];
+
+  const matched: T[] = [];
+  for (const line of productLines) {
+    const terms = new Set<string>();
+    const rawName = line.name.trim();
+    if (rawName.length >= 2) terms.add(rawName);
+    const marketLocal = resolveProductLineLocalName(line, market);
+    if (marketLocal && marketLocal.length >= 2) terms.add(marketLocal);
+    if (
+      line.localNamesJson &&
+      typeof line.localNamesJson === 'object' &&
+      !Array.isArray(line.localNamesJson)
+    ) {
+      for (const val of Object.values(line.localNamesJson as Record<string, unknown>)) {
+        if (typeof val === 'string' && val.trim().length >= 2) {
+          terms.add(val.trim());
+        }
+      }
+    }
+
+    let hit = false;
+    for (const term of terms) {
+      if (wholeWordPattern(term).test(cleanedProbe)) {
+        hit = true;
+        break;
+      }
+    }
+    if (hit) matched.push(line);
+  }
+  return matched;
 }

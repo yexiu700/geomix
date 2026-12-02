@@ -2324,4 +2324,20 @@ describe('StudioDistributionDrawer (M6A #354)', () => {
     expect(await screen.findByTestId('distribution-preflight-card')).toBeTruthy();
     expect(await screen.findByTestId(`distribution-target-l1:${SHOPIFY_CONN.id}`)).toBeTruthy();
   });
+
+  it('uses market- and provider-aware quick-register placeholders instead of hardcoded reddit.com on CN channels (#436)', async () => {
+    const { resolveQuickRegisterPlaceholder } = await import('./studio-distribution-drawer');
+    expect(resolveQuickRegisterPlaceholder('CN', 'CN_COMMUNITY_ASSIST')).toContain('zhihu.com');
+    expect(resolveQuickRegisterPlaceholder('CN', 'CN_COMMUNITY_ASSIST')).not.toContain(
+      'reddit.com',
+    );
+    expect(resolveQuickRegisterPlaceholder('CN', 'ZHIHU_EXT')).toContain('zhihu.com');
+    expect(resolveQuickRegisterPlaceholder('CN', 'SMZDM_EXT')).toContain('smzdm.com');
+    expect(resolveQuickRegisterPlaceholder('CN', 'TOUTIAO_EXT')).toContain('toutiao.com');
+    expect(resolveQuickRegisterPlaceholder('GLOBAL', 'REDDIT_ASSIST')).toContain('reddit.com');
+    expect(resolveQuickRegisterPlaceholder('GLOBAL', 'QUORA_ASSIST')).toContain('quora.com');
+    expect(resolveQuickRegisterPlaceholder('GLOBAL', 'SOCIAL_THREAD_ASSIST')).toContain(
+      'linkedin.com',
+    );
+  });
 });

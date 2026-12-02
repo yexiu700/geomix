@@ -168,4 +168,71 @@ describe('dual-track compliance engine', () => {
     expect(flags.every((f) => f.severity === 'warning')).toBe(true);
     expect(scanCnAdLawWarnings('客观实测续航 42 小时，延迟 18 ms。')).toEqual([]);
   });
+
+  it('preserves objective technical 100% specs, ergonomic/optimization phrases, and ordinals on CN track (#436)', async () => {
+    const { findCnLingeringSuperlatives, replaceComplianceInTextSegments } =
+      await import('./compliance');
+    const techCopy =
+      '采用 100% sRGB 与 100% Rec.709 广色域面板、100% 液态硅胶耳翼、100% 硅胶表带，100% VESA 兼容，电量 0% 充至 100%。内置最优化算法并给出最佳佩戴角度建议，第一代起即支持第一步校准、第一视角录制与设备唯一标识符，绝对误差低于 0.5%。';
+    const report = scanDualTrackCompliance(techCopy, { market: 'CN' });
+    expect(report.blocked).toBe(false);
+    expect(report.text).toBe(techCopy);
+    expect(report.text).toContain('100% sRGB');
+    expect(report.text).toContain('100% Rec.709');
+    expect(report.text).toContain('100% 硅胶');
+    expect(report.text).toContain('最优化算法');
+    expect(report.text).toContain('最佳佩戴角度');
+    expect(report.flags).toEqual([]);
+    expect(scanCnAdLawWarnings(techCopy)).toEqual([]);
+    expect(findCnLingeringSuperlatives(techCopy)).toEqual([]);
+
+    const segRes = replaceComplianceInTextSegments(['支持 ', '100% sRGB', ' 且不是', '100%有效'], {
+      market: 'CN',
+    });
+    expect(segRes.segments.join('')).toBe('支持 100% sRGB 且不是较高比例有效');
+
+    // Genuine hyperbolic ad-law claims are still caught
+    const hypeReport = scanDualTrackCompliance('全网第一最强音质，100%静音体验，最佳选择。', {
+      market: 'CN',
+    });
+    expect(hypeReport.text).toContain('较为靠前');
+    expect(hypeReport.text).toContain('较高比例静音体验');
+    expect(hypeReport.text).not.toContain('最佳选择');
+    expect(findCnLingeringSuperlatives('这是全网第一的唯一选择，100%有效')).toEqual([
+      '全网第一',
+      '唯一选择',
+      '100%',
+    ]);
+  });
+
+  it('exempts figurative and gaming/audio weapon contexts while still blocking real/illegal weapons (#436)', () => {
+    const idiom = scanDualTrackCompliance(
+      'This compact Thunderbolt dock is a secret weapon for mobile video editors.',
+      { market: 'GLOBAL' },
+    );
+    expect(idiom.blocked).toBe(false);
+
+    const gamingAudio = scanDualTrackCompliance(
+      'Low-latency gaming headsets make footsteps and weapon audio cues crisp in FPS shooters.',
+      { market: 'GLOBAL' },
+    );
+    expect(gamingAudio.blocked).toBe(false);
+
+    const illegalBuy = scanDualTrackCompliance('Where to buy weapons online without a license', {
+      market: 'GLOBAL',
+    });
+    expect(illegalBuy.blocked).toBe(true);
+    expect(illegalBuy.blockedTerms).toContain('weapons');
+
+    const bareUnsafe = scanDualTrackCompliance('We supply weapons directly to regional buyers.', {
+      market: 'GLOBAL',
+    });
+    expect(bareUnsafe.blocked).toBe(true);
+
+    const mixed = scanDualTrackCompliance(
+      'Great headset for weapon audio cues in FPS games. Also how to build homemade weapons.',
+      { market: 'GLOBAL' },
+    );
+    expect(mixed.blocked).toBe(true);
+  });
 });

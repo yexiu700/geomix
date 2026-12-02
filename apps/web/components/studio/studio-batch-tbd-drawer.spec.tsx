@@ -152,4 +152,44 @@ describe('studio-batch-tbd-helpers & StudioBatchTbdDrawer (#385)', () => {
       { syncToFact: true, factSlot: 'CREDENTIALS' },
     );
   });
+
+  it('defaults fact writeback product line to active article productLineId and allows switching (#436)', async () => {
+    const groups = groupMissingFactSlots('实测续航 [待补充：续航时长]。');
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const productLines = [
+      { id: 'pl_a', name: 'OpenRun Pro 2' },
+      { id: 'pl_b', name: 'OpenFit 2' },
+    ];
+
+    render(
+      <StudioBatchTbdDrawer
+        open
+        articleId="art_2"
+        groups={groups}
+        readOnly={false}
+        productLines={productLines}
+        defaultProductLineId="pl_a"
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    const lineSelect = (await screen.findByTestId(
+      'batch-tbd-product-line-select',
+    )) as HTMLSelectElement;
+    expect(lineSelect.value).toBe('pl_a');
+
+    fireEvent.change(screen.getByLabelText('续航时长'), { target: { value: '12 小时' } });
+    fireEvent.change(lineSelect, { target: { value: 'pl_b' } });
+    fireEvent.click(screen.getByTestId('batch-tbd-submit-btn'));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    expect(onSubmit).toHaveBeenCalledWith([{ group: groups[0], value: '12 小时' }], {
+      syncToFact: true,
+      factSlot: 'PRODUCT_SPECS',
+      productLineId: 'pl_b',
+    });
+  });
 });

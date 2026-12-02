@@ -1826,4 +1826,60 @@ describe('DistributionController & DistributionService HTTP v2 (real ApiModule)'
     );
     expect(emptySupportedAllowDefault.status).toBe(200);
   });
+
+  it('blocks createPrShare with 422 when PR packet contains unfulfilled [待补充]/[TBD] slots unless allowIncompleteDraft is confirmed (#436)', async () => {
+    tasks.set('task_pr_incomplete', {
+      id: 'task_pr_incomplete',
+      tenantId: 'tenant_a',
+      brandId: 'brand_a',
+      brandMarketId: 'bm_global',
+      articleId: 'art_clean',
+      connectionId: null,
+      provider: 'PR_PACKET',
+      mode: 'L3_PR_PACKET',
+      channelLabel: '科技评测媒体',
+      targetLocale: 'zh-CN',
+      targetUrlHint: null,
+      variantTitle: '实测产品协作稿',
+      variantSlug: null,
+      variantMetaDesc: null,
+      variantMarkdown: '## 核心参数\n\n待机功耗为 [待补充：待机功耗 W]，色域达到 100% sRGB。',
+      variantHtml: '<p>待机功耗为 [待补充：待机功耗 W]</p>',
+      variantExtrasJson: { templateKey: 'PR_MEDIA_PACKET' },
+      preflightJson: null,
+      status: 'DRAFT_VARIANT',
+      publishAsDraft: false,
+      remotePostId: null,
+      remoteAdminUrl: null,
+      remotePublishedUrl: null,
+      indexNowStatus: null,
+      lastError: null,
+      shareTokenHash: null,
+      shareExpiresAt: null,
+      shareRevokedAt: null,
+      publishedAt: null,
+      createdAt: new Date('2026-11-24T00:00:00.000Z'),
+      updatedAt: new Date('2026-11-24T00:00:00.000Z'),
+    });
+
+    const blockedRes = await req(
+      'POST',
+      '/api/v2/distributions/task_pr_incomplete/pr-share',
+      tokenA,
+      {
+        ttlDays: 30,
+      },
+    );
+    expect(blockedRes.status).toBe(422);
+    expect(blockedRes.body.msg).toContain('未补全');
+
+    const allowedRes = await req<PrShareLinkResultDto>(
+      'POST',
+      '/api/v2/distributions/task_pr_incomplete/pr-share',
+      tokenA,
+      { ttlDays: 30, allowIncompleteDraft: true },
+    );
+    expect(allowedRes.status).toBe(200);
+    expect(allowedRes.body.data.shareUrl).toContain('/share/pr/');
+  });
 });

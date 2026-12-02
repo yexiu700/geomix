@@ -2606,4 +2606,89 @@ describe('geo-delivery pure evaluator, JSON-LD, and llms.txt builders', () => {
       expect(out2).toBe(out);
     }
   });
+
+  it('does not penalize technical 100% specs or ordinal/tech terms, always explains factDensity < 25, and extracts specific Product.name in JSON-LD (#436)', () => {
+    const cnTechMd = [
+      '韶音 OpenRun Pro 2 采用 100% 硅胶贴肤包裹与 100% sRGB 配套测试图示，第一代起沿用轻量化骨架，第一步完成蓝牙 5.4 配对，第一视角实测佩戴稳固，设备唯一标识符可在 App 中核验。',
+      '',
+      '## 核心规格',
+      '- 重量：28g，支持 IPX7 防水与 120fps 视频同步测试',
+      '- 续航：12 小时，快充 5 分钟',
+      '',
+      '## 参数对比',
+      '| 指标 | 韶音 OpenRun Pro 2 | 常规竞品 |',
+      '| --- | --- | --- |',
+      '| 重量 | 28g | 38g |',
+      '',
+      '## 常见问题（FAQ）',
+      '**问：第一代用户值得升级吗？**',
+      '答：OpenRun Pro 2 实测更轻便。',
+    ].join('\n');
+
+    const res = evaluateGeoArticle({
+      market: 'CN',
+      localBrandName: '韶音',
+      category: '运动耳机',
+      title: '韶音 OpenRun Pro 2 深度评测：28g 轻量与 IPX7 防水实测',
+      targetPrompt: '韶音 OpenRun Pro 2 怎么样',
+      contentMarkdown: cnTechMd,
+      matchedFactIds: ['f1'],
+    });
+    expect(res.geoScoreDetail.dimensions.deAiCompliance.score).toBe(15);
+    expect(res.geoScoreDetail.dimensions.deAiCompliance.hints).toEqual([]);
+
+    // factDensity is 15 (numeric) + 8 (1 matched fact) = 23 < 25 -> MUST explain missing 2 points!
+    expect(res.geoScoreDetail.dimensions.factDensity.score).toBe(23);
+    expect(res.geoScoreDetail.dimensions.factDensity.hints.length).toBeGreaterThan(0);
+    expect(res.geoScoreDetail.dimensions.factDensity.hints.join(' ')).toContain('品牌事实卡');
+
+    // 19/25 scenario (3 specs = 11 numeric + 1 matched fact = 8 brandFact) -> MUST explain BOTH shortages
+    const midRes = evaluateGeoArticle({
+      market: 'CN',
+      localBrandName: '韶音',
+      category: '运动耳机',
+      title: '韶音 OpenRun Pro 2 简要实测',
+      targetPrompt: '韶音 OpenRun Pro 2 评测',
+      contentMarkdown: '韶音 OpenRun Pro 2 实测重 28g，支持 IPX7 与 蓝牙 5.4。',
+      matchedFactIds: ['f1'],
+    });
+    expect(midRes.geoScoreDetail.dimensions.factDensity.score).toBe(19);
+    expect(midRes.geoScoreDetail.dimensions.factDensity.hints.join(' ')).toContain('已检出 3 项');
+    expect(midRes.geoScoreDetail.dimensions.factDensity.hints.join(' ')).toContain('仅关联 1 条');
+
+    // JSON-LD Product.name extracts specific model rather than plain brand name
+    const productNode = (res.schemaJsonLd['@graph'] as Array<Record<string, unknown>>).find(
+      (n) => n['@type'] === 'Product',
+    );
+    expect(productNode?.name).toBe('韶音 OpenRun Pro 2');
+    expect((productNode?.brand as Record<string, unknown>)?.name).toBe('韶音');
+
+    // Standalone model in title confirmed in body
+    const sonySchema = buildGeoSchemaJsonLd({
+      market: 'CN',
+      localBrandName: '索尼',
+      category: '降噪耳机',
+      title: 'WH-1000XM5 降噪耳机 2026 深度评测',
+      targetPrompt: 'WH-1000XM5 降噪耳机评测',
+      contentMarkdown: 'WH-1000XM5 在通勤实测中支持 30 小时续航与多点连接。',
+    });
+    const sonyProduct = (sonySchema['@graph'] as Array<Record<string, unknown>>).find(
+      (n) => n['@type'] === 'Product',
+    );
+    expect(sonyProduct?.name).toBe('索尼 WH-1000XM5');
+
+    // Pure brand overview without concrete model falls back to brand name
+    const brandOnlySchema = buildGeoSchemaJsonLd({
+      market: 'GLOBAL',
+      localBrandName: 'NovaGear',
+      category: 'Audio Accessories',
+      title: 'Best Portable Audio Accessories Guide 2026',
+      targetPrompt: 'Best portable audio accessories',
+      contentMarkdown: 'NovaGear offers durable everyday carry accessories with 2 years warranty.',
+    });
+    const brandOnlyProduct = (brandOnlySchema['@graph'] as Array<Record<string, unknown>>).find(
+      (n) => n['@type'] === 'Product',
+    );
+    expect(brandOnlyProduct?.name).toBe('NovaGear');
+  });
 });

@@ -95,6 +95,7 @@ export type StudioGenerateArticleParams = {
   brand: StudioBrandContext;
   market: StudioMarketContext;
   productLine?: StudioProductLineContext | null;
+  scopedProductLineNames?: readonly string[];
   recipe: GeoRecipe;
   targetFormat: GeoTargetFormat;
   targetLocale?: SupportedLocale;
@@ -189,6 +190,7 @@ export class StudioGenerationService {
     brandId: string,
     query: string,
     productLineId?: string | null,
+    allowedProductLineIds?: readonly string[] | null,
   ): Promise<RetrievedBrandFactSnippet[]> {
     return this.factIndexRunner.retrieveRelevantBrandFacts(
       tenantId,
@@ -196,6 +198,7 @@ export class StudioGenerationService {
       query,
       BRAND_FACT_TOP_K_CHUNKS,
       productLineId,
+      allowedProductLineIds,
     );
   }
 
@@ -339,7 +342,7 @@ export class StudioGenerationService {
     const candidateTitle =
       suggestedTitle.trim() ||
       extractFirstH1(rawText) ||
-      cleanTitleText(params.targetPrompt, params.targetPrompt);
+      cleanTitleText(params.targetPrompt, params.targetPrompt, 4, 120);
     const titleScan = this.compliance.scan(candidateTitle, {
       market: params.market.market,
       customForbiddenWords: params.customForbiddenWords,
@@ -371,6 +374,10 @@ export class StudioGenerationService {
 
     const finalHtml = markdownToSanitizedHtml(finalMarkdown);
     const mergedFlags = mergeComplianceFlags(titleScan.geoFlags, bodyScan.geoFlags);
+    const resolvedLineName =
+      resolveProductLineLocalName(params.productLine, params.market.market) ||
+      params.productLine?.name ||
+      null;
 
     const evaluation = evaluateGeoArticle({
       market: params.market.market,
@@ -378,6 +385,7 @@ export class StudioGenerationService {
       localBrandName: params.market.localBrandName,
       category: effectiveCategory,
       localCategory: effectiveCategory,
+      productLineName: resolvedLineName,
       ownedDomains: params.market.ownedDomains,
       title: finalTitle,
       targetPrompt: params.targetPrompt,
@@ -860,6 +868,14 @@ function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmMessage[
     effectiveLocale === 'zh-CN'
       ? '6. 在评测或对比段落明确写出测试前提或适用条件（无实测数据时用 [待补充：测试环境与负载条件] 标出），并给出清晰的“适合谁 / 不适合谁”取舍建议，避免面面俱到的软文腔。'
       : '6. State explicit test conditions and evaluation limits grounded in Brand Facts (mark missing test setup with [TBD: test environment and workload]), and include honest trade-offs on who should skip this option.';
+  const cnUnitRule =
+    effectiveLocale === 'zh-CN'
+      ? '7. 保留 fps、bit、mm、Hz、dB、W、nits、sRGB、DCI-P3、IPX7/IP68、USB-C、Wi-Fi 等行业通行技术单位原写法，不要生硬意译为「帧每秒」「位」「毫米」「赫兹」。'
+      : '';
+  const scopedProductsRule =
+    params.scopedProductLineNames && params.scopedProductLineNames.length > 0
+      ? `8. Focus strictly on the requested product(s) (${params.scopedProductLineNames.join(', ')}); do NOT introduce unmentioned sibling product lines, models, or their placeholders.`
+      : '';
 
   const systemParts = [
     'You are an expert GEO (Generative Engine Optimization) technical editor.',
@@ -875,6 +891,8 @@ function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmMessage[
     '4. Never output legacy template variables such as {训练词占位符} or 【品牌1】.',
     '5. Do NOT output <script type="application/ld+json">, raw JSON-LD blocks, or HTML <script> tags inside the Markdown article body; structured JSON-LD Schema is generated separately by the delivery panel.',
     eeatGuidance,
+    ...(cnUnitRule ? [cnUnitRule] : []),
+    ...(scopedProductsRule ? [scopedProductsRule] : []),
     antiAiDirective,
   ];
 

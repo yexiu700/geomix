@@ -378,4 +378,31 @@ describe('PrSharePacketView (M6B #355)', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect((screen.getByTestId('pr-share-submit-btn') as HTMLButtonElement).disabled).toBe(false);
   });
+
+  it('marks external PR share page with Draft badge and warning banner when unfulfilled [待补充] placeholders exist (#436)', async () => {
+    vi.spyOn(distributionApi, 'fetchPublicPrPacket').mockResolvedValueOnce({
+      market: 'CN',
+      locale: 'zh-CN',
+      brandName: '韶音',
+      category: '运动耳机',
+      channelLabel: '科技评测媒体',
+      suggestedTitle: '韶音 OpenRun Pro 2 实测参考稿',
+      targetPrompt: '开放式运动耳机推荐',
+      targetFanOuts: ['防水等级'],
+      keyAngles: ['28g 轻量化'],
+      verifiedFacts: [{ title: '色域与材质', summary: '100% 硅胶包裹，100% sRGB 测试图谱' }],
+      draftMarkdown: '## 参数说明\n\n待机续航：[待补充：待机时长]，防水等级 IPX7。',
+      draftHtml: '<p>待机续航：[待补充：待机时长]</p>',
+      status: 'DRAFT_VARIANT',
+      submittedUrl: null,
+      expiresAt: '2026-12-20T00:00:00.000Z',
+    });
+
+    render(<PrSharePacketView token="tok_incomplete_cn" />);
+
+    expect(await screen.findByTestId('pr-share-draft-badge')).toBeTruthy();
+    const banner = await screen.findByTestId('pr-share-incomplete-banner');
+    expect(banner.textContent).toContain('未完稿');
+    expect(banner.textContent).toContain('1');
+  });
 });

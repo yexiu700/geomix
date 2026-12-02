@@ -2,6 +2,7 @@
 
 import {
   SITE_NAME,
+  extractMissingFactSlots,
   formatShanghaiDate,
   formatShanghaiDateTime,
   isSafeDistributionHttpUrl,
@@ -391,6 +392,15 @@ export function PrSharePacketView({ token }: PrSharePacketViewProps): JSX.Elemen
   const activeReceiptUrl = submitReceipt?.publishedUrl ?? packet?.submittedUrl ?? null;
   const safeReceiptHref =
     activeReceiptUrl && isSafeDistributionHttpUrl(activeReceiptUrl) ? activeReceiptUrl : undefined;
+  const missingFactSlots = useMemo(() => {
+    if (!packet) return [];
+    const probe = [
+      packet.suggestedTitle,
+      packet.draftMarkdown,
+      ...packet.verifiedFacts.map((fact) => fact.summary),
+    ].join('\n');
+    return extractMissingFactSlots(probe);
+  }, [packet]);
 
   return (
     <ConfigProvider
@@ -435,6 +445,13 @@ export function PrSharePacketView({ token }: PrSharePacketViewProps): JSX.Elemen
                           )}
                         </StatusBadge>
                       ) : null}
+                      {missingFactSlots.length > 0 ? (
+                        <StatusBadge tone="warning" data-testid="pr-share-draft-badge">
+                          {isGlobal
+                            ? `Draft · ${missingFactSlots.length} TBD`
+                            : `未完稿 · 待补 ${missingFactSlots.length} 项`}
+                        </StatusBadge>
+                      ) : null}
                     </div>
 
                     <div className="gm-pr-share-expires">
@@ -460,6 +477,24 @@ export function PrSharePacketView({ token }: PrSharePacketViewProps): JSX.Elemen
                     </div>
                   </div>
                 </header>
+
+                {missingFactSlots.length > 0 ? (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    data-testid="pr-share-incomplete-banner"
+                    message={
+                      isGlobal
+                        ? `Draft Status: ${missingFactSlots.length} pending [TBD] specification placeholder(s)`
+                        : `未完稿提示：当前参考稿含 ${missingFactSlots.length} 处待补充参数`
+                    }
+                    description={
+                      isGlobal
+                        ? 'This media packet still contains unconfirmed specification placeholders. Please confirm the missing values with the brand team before publishing.'
+                        : '当前参考正文仍包含未补齐的 [待补充] 占位符，请与品牌方确认真实参数后再正式发稿。'
+                    }
+                  />
+                ) : null}
 
                 {/* 2. Verified Core Fact Spec Table */}
                 <section

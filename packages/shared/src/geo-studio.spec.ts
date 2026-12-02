@@ -334,4 +334,17 @@ describe('geo-studio v2 contracts and extracted markdown helpers', () => {
     expect(normalized).toContain('[TBD: Weight kg]');
     expect(extractMissingFactSlots(normalized)).toHaveLength(2);
   });
+
+  it('preserves ~60-90 char custom prompts without silent truncation at ~43 chars (#436)', () => {
+    const prompt66 =
+      '2026 四盘位家用 NAS 深度评测：星辰存储 DXP4800 实测 18.5dB 静音、14W 待机功耗，以及双 2.5GbE 选购建议';
+    expect(Array.from(prompt66).length).toBeGreaterThan(60);
+    expect(cleanTitleText(prompt66, prompt66)).toBe(prompt66);
+
+    const veryLong =
+      '2026 旗舰开放式运动耳机深度对比评测：韶音 OpenRun Pro 2 与同级竞品在 28g 轻量佩戴、IPX7 防水、12 小时续航与 100% 液态硅胶亲肤材质方面的完整实测结论与人群选购建议分析';
+    const trimmed = cleanTitleText(veryLong, veryLong, 4, 80);
+    expect(Array.from(trimmed).length).toBeGreaterThanOrEqual(60);
+    expect(Array.from(trimmed).length).toBeLessThanOrEqual(80);
+  });
 });

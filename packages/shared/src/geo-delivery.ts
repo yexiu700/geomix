@@ -7,7 +7,7 @@ import {
   resolveGlobalCategoryLabel,
   type GeoMarket,
 } from './brands';
-import type { GeoComplianceFlag } from './compliance';
+import { findCnLingeringSuperlatives, type GeoComplianceFlag } from './compliance';
 import {
   extractMissingFactSlots,
   markdownToSanitizedHtml,
@@ -3263,6 +3263,7 @@ export type EvaluateGeoArticleInput = {
   localBrandName: string;
   category?: string;
   localCategory?: string | null;
+  productLineName?: string | null;
   ownedDomains?: readonly string[];
   title: string;
   targetPrompt: string;
@@ -3321,9 +3322,6 @@ function hasGfmTable(markdown: string): boolean {
   }
   return false;
 }
-
-const CN_LINGERING_SUPERLATIVE_RE =
-  /全网第一|行业第一|国家级|世界级|最顶级|顶级|最强|唯一|第一|绝对|终极|100\s*%|百分之百/g;
 
 function sanitizeJsonLdText(raw: string): string {
   return stripHtmlTagsLinear(raw.replace(/<\s*\/\s*script/gi, '&lt;/script'), ' ')
@@ -3689,12 +3687,381 @@ function resolveDeliveryCategory(
   return containsCjk(mapped) ? null : mapped;
 }
 
+const SCHEMA_MODEL_STOPWORDS = new Set([
+  'the',
+  'is',
+  'are',
+  'was',
+  'were',
+  'be',
+  'been',
+  'and',
+  'or',
+  'for',
+  'with',
+  'without',
+  'from',
+  'into',
+  'onto',
+  'about',
+  'over',
+  'under',
+  'in',
+  'on',
+  'of',
+  'to',
+  'by',
+  'at',
+  'as',
+  'vs',
+  'versus',
+  'best',
+  'top',
+  'new',
+  'all',
+  'our',
+  'your',
+  'its',
+  'this',
+  'that',
+  'how',
+  'why',
+  'what',
+  'when',
+  'where',
+  'who',
+  'guide',
+  'review',
+  'reviews',
+  'buying',
+  'comparison',
+  'benchmark',
+  'benchmarks',
+  'hands',
+  'hands-on',
+  'official',
+  'brand',
+  'delivers',
+  'offers',
+  'provides',
+  'makes',
+  'runs',
+  'features',
+  'supports',
+  'uses',
+  'has',
+  'have',
+  'can',
+  'will',
+  'should',
+  'rated',
+  'pick',
+  'picks',
+  'option',
+  'options',
+  'solution',
+  'solutions',
+  'system',
+  'systems',
+  'device',
+  'devices',
+  'product',
+  'products',
+  'model',
+  'models',
+  'series',
+  'lineup',
+  'home',
+  'portable',
+  'wireless',
+  'smart',
+  'quiet',
+  'fast',
+  'cheap',
+  'budget',
+  'premium',
+  'flagship',
+  'entry',
+  'overall',
+  'value',
+  'price',
+  'pricing',
+  'spec',
+  'specs',
+  'test',
+  'tests',
+  'testing',
+  'faq',
+  'qa',
+  'summary',
+  'conclusion',
+  'pros',
+  'cons',
+  'verdict',
+  'nas',
+  'charger',
+  'headset',
+  'headphones',
+  'earbuds',
+  'camera',
+  'monitor',
+  'laptop',
+  'router',
+  'speaker',
+  'projector',
+  'vacuum',
+  'drone',
+  'keyboard',
+  'mouse',
+  'ssd',
+  'hdd',
+  'power',
+  'station',
+  'generator',
+  'gear',
+  'hardware',
+  'software',
+  'app',
+  'tool',
+  'tools',
+  'platform',
+  'gan',
+  'usb',
+  'usb-c',
+  'type-c',
+  'led',
+  'oled',
+  'lcd',
+  'anc',
+  'gps',
+  'nfc',
+  'ldac',
+  'aptx',
+  'srgb',
+  'dci-p3',
+]);
+
+const SCHEMA_PURE_SPEC_TOKEN_RE =
+  /^(?:20\d{2}|19\d{2}|\d+(?:\.\d+)?(?:w|db|dba|tb|gb|mb|kb|gbe|wh|mah|mm|cm|km|m|ft|inch|inches|kg|mg|g|oz|lb|lbs|ml|l|ms|hz|khz|mhz|ghz|fps|nit|nits|bit|nm|lm|rpm|k|p|c|h|hr|hrs|yr|yrs|min|mins|sec|secs|day|days|bay|bays|srgb|p3)|ip[x\d]\d[k]?|ddr[45]|lpddr[45]x?|pcie\d?(?:\.\d)?|usb[34c]?(?:\.\d)?|pd\d?(?:\.\d)?|wi-?fi\d?[a-z]?|bt\d?(?:\.\d)?|iso\d+|hdr\d*|4k|8k|2k|1080p|720p|5g|4g|3c|rec\.?\d+|v\d+(?:\.\d+)+)$/i;
+
+const SCHEMA_MODEL_MODIFIER_RE =
+  /^(?:pro|max|plus|ultra|mini|air|lite|se|gt|gts|neo|evo|edge|core|prime|go|one|studio|carbon|titanium|edition|ii|iii|iv|v|[1-9])$/i;
+
+function escapeSchemaRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function isNonProductModelToken(raw: string): boolean {
+  const token = raw.trim().replace(/^[([{"'`]+|[)\]},"'.;:!?]+$/g, '');
+  if (!token || token.length > 28) return true;
+  const lower = token.toLowerCase();
+  if (SCHEMA_MODEL_STOPWORDS.has(lower)) return true;
+  if (SCHEMA_PURE_SPEC_TOKEN_RE.test(lower)) return true;
+  return false;
+}
+
+function isStrongModelCodeToken(raw: string): boolean {
+  const token = raw.trim();
+  if (token.length < 2 || token.length > 24) return false;
+  if (isNonProductModelToken(token)) return false;
+  return /[A-Za-z]/.test(token) && /\d/.test(token);
+}
+
+function isProperProductWord(raw: string): boolean {
+  const token = raw.trim();
+  if (token.length < 3 || token.length > 24) return false;
+  if (isNonProductModelToken(token)) return false;
+  if (!/^[A-Z][A-Za-z0-9-]*$/.test(token)) return false;
+  // Require either CamelCase/mixed-case (e.g., OpenRun, Nexode, ThinkPad) rather than short all-caps acronyms
+  const hasLower = /[a-z]/.test(token);
+  if (!hasLower && token.length <= 4) return false;
+  return true;
+}
+
+function cleanModelTokenTail(raw: string): string {
+  return raw.replace(/^[([{"'`]+|[)\]},"'.;:!?]+$/g, '').replace(/-+$/g, '');
+}
+
+function extractModelPhraseFromTail(tail: string): string | null {
+  // Take only up to the first clause/sentence/CJK boundary
+  const headSegment = tail.split(/[\r\n,，、。！？!?;；：:()（）【】[\]<>《》|｜/]/)[0] ?? '';
+  const rawTokens = headSegment.trim().split(/\s+/).map(cleanModelTokenTail).filter(Boolean);
+  if (rawTokens.length === 0) return null;
+
+  const first = rawTokens[0]!;
+  // Reject non-ASCII tokens (e.g., Chinese narrative words directly after brand name)
+  if (!/^[A-Za-z0-9][A-Za-z0-9.+-]*$/.test(first)) return null;
+
+  const picked: string[] = [];
+  const firstIsStrongCode = isStrongModelCodeToken(first);
+  const firstIsProper = isProperProductWord(first);
+  const firstIsShortSeriesNum = /^\d{1,3}$/.test(first);
+
+  if (firstIsStrongCode || firstIsProper) {
+    picked.push(first);
+  } else if (
+    firstIsShortSeriesNum &&
+    rawTokens[1] &&
+    (SCHEMA_MODEL_MODIFIER_RE.test(rawTokens[1]) || isStrongModelCodeToken(rawTokens[1]))
+  ) {
+    picked.push(first);
+  } else if (
+    /^[A-Z]{1,3}$/.test(first) &&
+    !isNonProductModelToken(first) &&
+    rawTokens[1] &&
+    /^\d{1,4}[A-Za-z+]?$/.test(rawTokens[1])
+  ) {
+    // e.g. "RS 10 Ultra" or "M 4 Pro"
+    picked.push(first);
+  } else {
+    return null;
+  }
+
+  for (let i = 1; i < Math.min(rawTokens.length, 4); i += 1) {
+    const tok = rawTokens[i]!;
+    if (!/^[A-Za-z0-9][A-Za-z0-9.+-]*$/.test(tok)) break;
+    const lower = tok.toLowerCase();
+    if (lower === 'vs' || lower === 'versus' || lower === 'and' || lower === 'or') break;
+    if (SCHEMA_PURE_SPEC_TOKEN_RE.test(lower)) break;
+    if (
+      isStrongModelCodeToken(tok) ||
+      isProperProductWord(tok) ||
+      SCHEMA_MODEL_MODIFIER_RE.test(tok) ||
+      (/^\d{1,4}[A-Za-z+]?$/.test(tok) && !/^20\d{2}$/.test(tok))
+    ) {
+      picked.push(tok);
+    } else {
+      break;
+    }
+  }
+
+  // Must contain either a strong alphanumeric model code, a CamelCase/multi-word product name,
+  // or a proper word + modifier (avoid single generic capitalized words)
+  const phrase = picked.join(' ').trim();
+  if (!phrase) return null;
+  const hasStrong = picked.some(isStrongModelCodeToken);
+  const hasCamelCase = picked.some((t) => /[A-Z][a-z]+[A-Z]/.test(t));
+  const hasMultiTokenWithProper =
+    picked.length >= 2 && (picked.some(isProperProductWord) || /\d/.test(phrase));
+  if (!hasStrong && !hasCamelCase && !hasMultiTokenWithProper) {
+    return null;
+  }
+  return phrase;
+}
+
+function resolveSchemaProductName(input: {
+  market: GeoMarket;
+  brandName: string;
+  productLineName?: string | null;
+  title: string;
+  targetPrompt: string;
+  contentMarkdown: string;
+}): string {
+  const brandName = input.brandName;
+  const brandHasCjk = containsCjk(brandName);
+  const titleText = sanitizeJsonLdText(input.title || '');
+  const promptText = sanitizeJsonLdText(input.targetPrompt || '');
+  const bodySample = sanitizeJsonLdText(input.contentMarkdown.slice(0, 2400));
+
+  const candidates = new Map<string, { display: string; score: number }>();
+  const addCandidate = (rawDisplay: string, weight: number) => {
+    const cleaned = sanitizeJsonLdText(rawDisplay);
+    if (!cleaned || cleaned.length > 80) return;
+    if (input.market === 'GLOBAL' && !brandHasCjk && containsCjk(cleaned)) return;
+    const key = cleaned.toLowerCase();
+    const prev = candidates.get(key);
+    if (prev) {
+      prev.score += weight;
+    } else {
+      candidates.set(key, { display: cleaned, score: weight });
+    }
+  };
+
+  // 1. High-precision "<brandName> <ModelPhrase>" scans across title, prompt, and body
+  const brandRe = new RegExp(`${escapeSchemaRegExp(brandName)}[ \\t·-]{0,2}`, 'gi');
+  const scanBrandPrefixed = (source: string, weight: number, maxHits: number) => {
+    if (!source) return;
+    const re = new RegExp(brandRe.source, 'gi');
+    let match: RegExpExecArray | null;
+    let hits = 0;
+    while ((match = re.exec(source)) !== null && hits < maxHits) {
+      const after = source.slice(match.index + match[0].length, match.index + match[0].length + 64);
+      const phrase = extractModelPhraseFromTail(after);
+      if (phrase) {
+        const bonus = isStrongModelCodeToken(phrase.split(' ')[0] ?? '') ? 2 : 0;
+        addCandidate(`${brandName} ${phrase}`, weight + bonus);
+        hits += 1;
+      }
+    }
+  };
+
+  scanBrandPrefixed(titleText, 6, 2);
+  scanBrandPrefixed(promptText, 4, 2);
+  scanBrandPrefixed(bodySample, 2, 4);
+
+  // 2. Standalone strong model code in the primary (pre-vs) segment of title that is confirmed in body
+  if (candidates.size === 0 && titleText) {
+    const primaryTitleSegment = titleText.split(/\bvs\.?\b|对比|还是|\bPK\b/i)[0] ?? titleText;
+    const modelRe =
+      /\b([A-Za-z]{1,6}[-]?[A-Za-z0-9]*\d[A-Za-z0-9+-]*)(?:\s+(?:Pro|Max|Plus|Ultra|Mini|Air|Lite|SE|GT|Neo|II|III|IV|\d))*\b/gi;
+    let match: RegExpExecArray | null;
+    while ((match = modelRe.exec(primaryTitleSegment)) !== null) {
+      const phrase = match[0].trim();
+      const firstToken = phrase.split(/\s+/)[0] ?? '';
+      if (!isStrongModelCodeToken(firstToken)) continue;
+      // Require confirmation in body or prompt so stray title numbers are ignored
+      const confirmedInBody = bodySample.toLowerCase().includes(phrase.toLowerCase());
+      if (!confirmedInBody) continue;
+      const display = phrase.toLowerCase().startsWith(brandName.toLowerCase())
+        ? phrase
+        : `${brandName} ${phrase}`;
+      addCandidate(display, 6);
+      break;
+    }
+  }
+
+  // 3. Optional productLineName when provided and grounded in the article (respecting GLOBAL no-CJK)
+  const rawLine = typeof input.productLineName === 'string' ? input.productLineName.trim() : '';
+  if (
+    candidates.size === 0 &&
+    rawLine.length >= 2 &&
+    !/^(?:默认|全部|通用|默认产品线|全部产品线|default|all)$/i.test(rawLine) &&
+    !(input.market === 'GLOBAL' && containsCjk(rawLine))
+  ) {
+    const lineLower = rawLine.toLowerCase();
+    const mentioned =
+      titleText.toLowerCase().includes(lineLower) ||
+      promptText.toLowerCase().includes(lineLower) ||
+      bodySample.toLowerCase().includes(lineLower);
+    if (mentioned) {
+      const display = lineLower.startsWith(brandName.toLowerCase())
+        ? rawLine
+        : `${brandName} ${rawLine}`;
+      addCandidate(display, 5);
+    }
+  }
+
+  let best: { display: string; score: number } | null = null;
+  for (const item of candidates.values()) {
+    if (
+      !best ||
+      item.score > best.score ||
+      (item.score === best.score && item.display.length > best.display.length)
+    ) {
+      best = item;
+    }
+  }
+
+  return best && best.score >= 4 ? best.display : brandName;
+}
+
 export function buildGeoSchemaJsonLd(input: {
   market: GeoMarket;
   locale?: string;
   localBrandName: string;
   category?: string;
   localCategory?: string | null;
+  productLineName?: string | null;
   title: string;
   targetPrompt: string;
   contentMarkdown: string;
@@ -3712,6 +4079,14 @@ export function buildGeoSchemaJsonLd(input: {
     input.category,
     input.localCategory,
   );
+  const productName = resolveSchemaProductName({
+    market: input.market,
+    brandName,
+    productLineName: input.productLineName,
+    title: input.title,
+    targetPrompt: input.targetPrompt,
+    contentMarkdown: input.contentMarkdown,
+  });
 
   const graph: Array<Record<string, unknown>> = [
     {
@@ -3745,7 +4120,7 @@ export function buildGeoSchemaJsonLd(input: {
   if (input.market === 'GLOBAL' || resolvedCategory) {
     graph.push({
       '@type': 'Product',
-      name: brandName,
+      name: productName,
       category: sanitizeJsonLdText(
         resolvedCategory || (input.market === 'GLOBAL' ? 'Consumer Product' : 'Consumer Hardware'),
       ),
@@ -3961,7 +4336,6 @@ export function evaluateGeoArticle(input: EvaluateGeoArticleInput): GeoEvaluatio
   else if (specCount === 3) numericPoints = 11;
   else if (specCount === 2) numericPoints = 8;
   else if (specCount === 1) numericPoints = 5;
-  else factHints.push('缺少量化规格参数或实测数值（如功耗 W、噪音 dB、容量 TB 等）');
 
   const matchedFactsCount = input.matchedFactIds?.length ?? 0;
   const mentionsBrand = Boolean(
@@ -3995,12 +4369,51 @@ export function evaluateGeoArticle(input: EvaluateGeoArticleInput): GeoEvaluatio
     brandFactPoints = 7;
   }
   const missingSlots = extractMissingFactSlots(md);
+  const missingSlotPenalty = missingSlots.length > 0 ? 2 : 0;
   const factDensityScore = Math.max(
     0,
-    Math.min(25, numericPoints + brandFactPoints - (missingSlots.length > 0 ? 2 : 0)),
+    Math.min(25, numericPoints + brandFactPoints - missingSlotPenalty),
   );
-  if (factDensityScore < 15 && factHints.length === 0) {
-    factHints.push('建议注入更多来自品牌事实卡的实测数据、认证资质或真实案例');
+
+  if (factDensityScore < 25) {
+    if (specCount === 0) {
+      factHints.push(
+        '缺少量化规格参数或实测数值（如功耗 W、重量 g、续航小时、防水 IPX7、帧率 fps、亮度 nits 等，需至少 5 项拿满 15 分）',
+      );
+    } else if (numericPoints < 15) {
+      factHints.push(
+        `已检出 ${specCount} 项量化规格（实测数值分 ${numericPoints}/15），建议再补充 ${5 - specCount} 项可核验参数、尺寸/重量/续航或标准认证`,
+      );
+    }
+
+    if (brandFactPoints < 10) {
+      if (!hasFactEvidence) {
+        factHints.push('正文尚未体现品牌名称或可核验规格，无法与品牌事实卡建立锚定');
+      } else if (matchedFactsCount >= 2) {
+        factHints.push(
+          `虽已关联 ${matchedFactsCount} 条品牌事实卡，但正文与事实卡的实测规格重合不足（锚定分 ${brandFactPoints}/10），建议直接引用事实卡中的核心数值`,
+        );
+      } else if (matchedFactsCount === 1) {
+        factHints.push(
+          `当前仅关联 1 条品牌事实卡（锚定分 ${brandFactPoints}/10），建议在「品牌资产」完善并引用至少 2 条事实卡以拿满 10 分`,
+        );
+      } else if ((input.brandFactTexts ?? []).length > 0) {
+        factHints.push(
+          `正文与品牌事实卡仅重合 ${factOverlapCount} 项量化规格（锚定分 ${brandFactPoints}/10），建议直接引入更多品牌事实卡实测数据、认证或案例`,
+        );
+      } else {
+        factHints.push(
+          `尚未关联品牌事实卡（锚定分 ${brandFactPoints}/10），建议在「品牌资产」补充至少 2 条事实卡并在正文引用其量化参数`,
+        );
+      }
+    }
+
+    if (missingSlotPenalty > 0) {
+      const slotToken = market === 'GLOBAL' ? '[TBD]' : '[待补充]';
+      factHints.push(
+        `正文存在 ${missingSlots.length} 处未补全的 ${slotToken} 占位符（扣 ${missingSlotPenalty} 分），补填真实数据后即可恢复`,
+      );
+    }
   }
 
   // 4. Fan-Out Coverage (max 20)
@@ -4048,7 +4461,7 @@ export function evaluateGeoArticle(input: EvaluateGeoArticleInput): GeoEvaluatio
     const cnAdFlags = (input.complianceFlags ?? []).filter(
       (f) => f.code === 'AD_LAW_SUPERLATIVE' || f.code === 'AD_LAW_FLAG',
     );
-    const superlativeMatches = md.match(CN_LINGERING_SUPERLATIVE_RE) ?? [];
+    const superlativeMatches = findCnLingeringSuperlatives(md);
     if (cnAdFlags.length > 0 || superlativeMatches.length > 0) {
       const penalty = Math.min(6, Math.max(cnAdFlags.length, superlativeMatches.length) * 3);
       deAiScore -= penalty;
@@ -4119,6 +4532,7 @@ export function evaluateGeoArticle(input: EvaluateGeoArticleInput): GeoEvaluatio
       localBrandName: input.localBrandName,
       category: input.category,
       localCategory: input.localCategory,
+      productLineName: input.productLineName,
       title: input.title,
       targetPrompt: input.targetPrompt,
       contentMarkdown: md,

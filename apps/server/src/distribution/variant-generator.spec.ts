@@ -3907,5 +3907,22 @@ describe('variant-templates & VariantGeneratorService (M3 / Issue #351)', () => 
         expect(finalized.variantExtrasJson.canonicalGuideHint).not.toContain('169.254.169.254');
       }
     });
+
+    it('instructs Chinese channel variants to preserve standard technical units like fps/bit/mm/Hz/IPXX without stiff literal translation (#436)', () => {
+      const cnCtx = makePromptCtx({
+        market: 'CN',
+        provider: 'ZHIHU_EXT',
+        templateKey: 'CN_COMMUNITY_QA',
+        targetLocale: 'zh-CN',
+        channelLabel: '知乎',
+      });
+      const messages = buildVariantPromptMessages(cnCtx);
+      const systemText = messages[0]?.content ?? '';
+      expect(systemText).toContain('4K/120fps');
+      expect(systemText).toContain('10-bit');
+      expect(systemText).toContain('70mm');
+      expect(systemText).toContain('IPX7/IP68');
+      expect(systemText).toContain('帧每秒');
+    });
   });
 });

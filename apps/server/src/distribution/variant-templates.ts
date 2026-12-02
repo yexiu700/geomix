@@ -2006,6 +2006,7 @@ function templatePromptInstructions(ctx: VariantPromptContext): string[] {
       return [
         `- 模板：CN_COMMUNITY_QA（${channelHint}）。`,
         '- 100% 简体中文输出：开篇直接给结论，接着呈现已核验实测参数对比、不同人群适用边界与客观不足，严禁使用《广告法》极限词（如最、第一、顶级、唯一、国家级）。',
+        '- 保留行业通行英文技术规格与单位原写法（如 4K/120fps、10-bit、70mm、120Hz、18.5dB、14W、2.5GbE、100% sRGB、IPX7/IP68、USB-C、Wi-Fi 7），严禁机械意译为「帧每秒」「10 位」「毫米」「赫兹」等生硬表达。',
         '- 输出 antiBanChecklist（4 条社区合规、草稿箱人工复核与真实体验披露自检项）。',
       ];
     }
@@ -2027,11 +2028,13 @@ export function buildVariantPromptMessages(
     `- Compliance Standard (${directive.complianceNoticeKey}): ${directive.complianceInstruction}`,
     `- Preferred section headings: Key Takeaways -> "${directive.keyTakeawaysHeading}", FAQ -> "${directive.faqHeading}".`,
     `- Slug rule: ${directive.defaultSlugHint}`,
-    ...(effectiveLocale !== 'zh-CN'
+    ...(effectiveLocale === 'zh-CN'
       ? [
-          `- Cross-Lingual Grounding: When source master content or BrandFacts are in another language (e.g. English or Chinese), translate and localize all verified facts naturally into ${directive.nativeLabel} (${directive.locale}) without fabricating numbers.`,
+          '- 中文专业规格原写法：保留 fps、bit、mm、Hz、dB、W、nits、sRGB、DCI-P3、IPX7/IP68、USB-C、Wi-Fi 等行业通行技术单位原写法，不要机械直译为「帧每秒」「位」「毫米」「赫兹」。',
         ]
-      : []),
+      : [
+          `- Cross-Lingual Grounding: When source master content or BrandFacts are in another language (e.g. English or Chinese), translate and localize all verified facts naturally into ${directive.nativeLabel} (${directive.locale}) without fabricating numbers.`,
+        ]),
   ];
 
   const groundingRules = [

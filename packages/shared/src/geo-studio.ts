@@ -96,7 +96,7 @@ export const GEO_BATCH_MIN = 2 as const;
 export const GEO_BATCH_MAX = 20 as const;
 export const GEO_WRITE_DEFAULT_UNIT_POINTS = 10 as const;
 export const GEO_TITLE_MIN = 10 as const;
-export const GEO_TITLE_MAX = 60 as const;
+export const GEO_TITLE_MAX = 96 as const;
 
 export type PromptAssemblyMessage = {
   role: 'system' | 'user';
@@ -224,18 +224,23 @@ export function trimTitleAtCleanBoundary(
     }
   }
 
-  const punctMinBreak = Math.max(minBreak, Math.floor(maxLen * 0.55));
-  for (let i = Math.min(end, chars.length); i >= punctMinBreak; i -= 1) {
+  const sentenceMinBreak = Math.max(minBreak, Math.floor(maxLen * 0.7));
+  const clauseMinBreak = Math.max(minBreak, Math.floor(maxLen * 0.78));
+  let punctBreak: number | null = null;
+  for (let i = Math.min(end, chars.length); i >= sentenceMinBreak; i -= 1) {
     const ch = chars[i - 1];
     if (!ch) continue;
     if (/[。！？]/.test(ch)) {
-      end = i;
+      punctBreak = i;
       break;
     }
-    if (/[；;：:，,、|｜—]/.test(ch) && !isPartOfAsciiToken(chars, i - 1)) {
-      end = i - 1;
+    if (i >= clauseMinBreak && /[；;：:，,、|｜—]/.test(ch) && !isPartOfAsciiToken(chars, i - 1)) {
+      punctBreak = i - 1;
       break;
     }
+  }
+  if (punctBreak !== null) {
+    end = punctBreak;
   }
 
   while (end > minBreak && end < chars.length) {
