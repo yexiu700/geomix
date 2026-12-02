@@ -52,6 +52,10 @@ export interface RunWorkspaceProps {
   onObsSentimentFilterChange: (value: string) => void;
   filteredObservations: VisibilityObservationRecord[];
   onResetFilters: () => void;
+  /** Optional deep-linked observation ID to select and scroll into view. */
+  requestedObservationId?: string | null;
+  /** Notifies parent when the user explicitly selects another observation. */
+  onSelectedObservationChange?: (obsId: string) => void;
 }
 
 function formatCheckedAt(iso: string | null): string {
@@ -78,16 +82,51 @@ export function RunWorkspace({
   onObsSentimentFilterChange,
   filteredObservations,
   onResetFilters,
+  requestedObservationId = null,
+  onSelectedObservationChange,
 }: RunWorkspaceProps): JSX.Element {
-  const [selectedId, setSelectedId] = useState<string | null>(
-    () => filteredObservations[0]?.id ?? null,
-  );
+  const [selectedId, setSelectedId] = useState<string | null>(() => {
+    if (
+      requestedObservationId &&
+      filteredObservations.some((o) => o.id === requestedObservationId)
+    ) {
+      return requestedObservationId;
+    }
+    return filteredObservations[0]?.id ?? null;
+  });
   const [collapsedAnswerIds, setCollapsedAnswerIds] = useState<Record<string, boolean>>({});
   const [highlightedCitationId, setHighlightedCitationId] = useState<string | null>(null);
 
   const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const lensRef = useRef<AnswerLensHandle>(null);
   const blinkTimerRef = useRef<number | null>(null);
+  const lastAppliedRequestedIdRef = useRef<string | null>(
+    requestedObservationId && filteredObservations.some((o) => o.id === requestedObservationId)
+      ? requestedObservationId
+      : null,
+  );
+
+  const selectObservation = useCallback(
+    (obsId: string) => {
+      setSelectedId(obsId);
+      onSelectedObservationChange?.(obsId);
+    },
+    [onSelectedObservationChange],
+  );
+
+  useEffect(() => {
+    if (!requestedObservationId) {
+      lastAppliedRequestedIdRef.current = null;
+      return;
+    }
+    if (
+      lastAppliedRequestedIdRef.current !== requestedObservationId &&
+      filteredObservations.some((o) => o.id === requestedObservationId)
+    ) {
+      lastAppliedRequestedIdRef.current = requestedObservationId;
+      setSelectedId(requestedObservationId);
+    }
+  }, [requestedObservationId, filteredObservations]);
 
   useEffect(() => {
     if (filteredObservations.length === 0) {
@@ -95,9 +134,16 @@ export function RunWorkspace({
       return;
     }
     if (!selectedId || !filteredObservations.some((o) => o.id === selectedId)) {
-      setSelectedId(filteredObservations[0]!.id);
+      const nextId =
+        requestedObservationId && filteredObservations.some((o) => o.id === requestedObservationId)
+          ? requestedObservationId
+          : filteredObservations[0]!.id;
+      if (nextId === requestedObservationId) {
+        lastAppliedRequestedIdRef.current = requestedObservationId;
+      }
+      setSelectedId(nextId);
     }
-  }, [filteredObservations, selectedId]);
+  }, [filteredObservations, requestedObservationId, selectedId]);
 
   const selectedObs = useMemo(() => {
     if (filteredObservations.length === 0) return null;
@@ -163,14 +209,14 @@ export function RunWorkspace({
       if (e.key === 'ArrowDown' || e.key === 'j' || e.key === 'J') {
         e.preventDefault();
         const nextIdx = Math.min(filteredObservations.length - 1, Math.max(0, currentIdx + 1));
-        setSelectedId(filteredObservations[nextIdx]!.id);
+        selectObservation(filteredObservations[nextIdx]!.id);
       } else if (e.key === 'ArrowUp' || e.key === 'k' || e.key === 'K') {
         e.preventDefault();
         const prevIdx = Math.max(0, currentIdx - 1);
-        setSelectedId(filteredObservations[prevIdx]!.id);
+        selectObservation(filteredObservations[prevIdx]!.id);
       }
     },
-    [filteredObservations, selectedObs],
+    [filteredObservations, selectedObs, selectObservation],
   );
 
   const brandSubject = useMemo(
@@ -451,11 +497,11 @@ export function RunWorkspace({
                   aria-selected={isSelected}
                   tabIndex={0}
                   className={`gm-run-ws-item${isSelected ? ' gm-run-ws-item-selected' : ''}`}
-                  onClick={() => setSelectedId(obs.id)}
+                  onClick={() => selectObservation(obs.id)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      setSelectedId(obs.id);
+                      selectObservation(obs.id);
                     }
                   }}
                 >

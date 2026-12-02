@@ -88,6 +88,9 @@ export type VisibilityRunsTabProps = {
   obsSentimentFilter: string;
   onObsSentimentFilterChange: (val: string) => void;
   onResetObsFilters: () => void;
+  /** Optional deep-linked observation ID to highlight in RunWorkspace. */
+  selectedObservationId?: string | null;
+  onSelectObservation?: (obsId: string) => void;
   /** Optional M3 action slot for observation cards (e.g. answer-brief-btn). */
   renderObservationAction?: (obs: VisibilityObservationRecord) => ReactNode;
 };
@@ -140,6 +143,8 @@ export function VisibilityRunsTab(props: VisibilityRunsTabProps): JSX.Element {
     obsSentimentFilter,
     onObsSentimentFilterChange,
     onResetObsFilters,
+    selectedObservationId = null,
+    onSelectObservation,
     renderObservationAction,
   } = props;
 
@@ -643,6 +648,8 @@ export function VisibilityRunsTab(props: VisibilityRunsTabProps): JSX.Element {
               onObsSentimentFilterChange={onObsSentimentFilterChange}
               filteredObservations={filteredObservations}
               onResetFilters={onResetObsFilters}
+              requestedObservationId={selectedObservationId}
+              onSelectedObservationChange={onSelectObservation}
             />
           )}
         </Section>

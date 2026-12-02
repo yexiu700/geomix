@@ -141,6 +141,12 @@ export class BriefsController {
     return ok(await this.briefs.getById(id));
   }
 
+  @Get(':id/observations')
+  async getObservations(@Param('id') idRaw: string) {
+    const id = parseBriefId(idRaw);
+    return ok(await this.briefs.getObservations(id));
+  }
+
   @Patch(':id')
   @UseGuards(TenantActiveGuard)
   async update(@Req() req: unknown, @Param('id') idRaw: string, @Body() body: unknown) {

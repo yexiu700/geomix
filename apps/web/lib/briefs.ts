@@ -6,6 +6,7 @@ import {
   type GeoBriefFromCitationUrlInput,
   type GeoBriefGenerateInput,
   type GeoBriefListResponse,
+  type GeoBriefObservationsResponse,
   type GeoBriefRecord,
   type GeoBriefSource,
   type GeoBriefStatus,
@@ -77,6 +78,20 @@ export async function getBrief(
     storage: options?.storage,
     signal: options?.signal,
   });
+}
+
+export async function fetchBriefObservations(
+  briefId: string,
+  options?: BriefClientOptions,
+): Promise<GeoBriefObservationsResponse> {
+  return authorizedV2Request<GeoBriefObservationsResponse>(
+    `/briefs/${encodeURIComponent(briefId)}/observations`,
+    {
+      method: 'GET',
+      storage: options?.storage,
+      signal: options?.signal,
+    },
+  );
 }
 
 export async function generateBrief(

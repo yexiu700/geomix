@@ -30,7 +30,15 @@ export const STATIC_ROUTES: Record<WorkspacePath, StaticRoute> = {
 const QUERY_KEYS: Record<WorkspacePath, readonly string[]> = {
   '/home': ['brandId', 'market', 'productLineId'],
   '/brands': ['brandId', 'market', 'productLineId', 'section'],
-  '/visibility': ['brandId', 'market', 'productLineId', 'tab', 'runId', 'excludeDomains'],
+  '/visibility': [
+    'brandId',
+    'market',
+    'productLineId',
+    'tab',
+    'runId',
+    'observationId',
+    'excludeDomains',
+  ],
   '/studio': [
     'brandId',
     'market',

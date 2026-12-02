@@ -99,6 +99,13 @@ describe('GeoMix minimalist 6-workspace routes', () => {
     expect(buildWorkspaceHref('/account', 'brand-1', 'CN', { tab: 'rights' })).toBe(
       '/account?tab=rights',
     );
+    expect(
+      buildWorkspaceHref('/visibility', 'brand-1', 'GLOBAL', {
+        tab: 'runs',
+        runId: 'run_1',
+        observationId: 'obs_2',
+      }),
+    ).toBe('/visibility?brandId=brand-1&market=GLOBAL&tab=runs&runId=run_1&observationId=obs_2');
     expect(menuSelection('/brands?brandId=b1&market=CN')).toEqual({
       selected: '/brands',
       parents: [],

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import type { BrandFactRecord, GeoBriefRecord } from '@geomix/shared';
+import type { BrandFactRecord, GeoBriefObservationsResponse, GeoBriefRecord } from '@geomix/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as briefsApi from '../../lib/briefs';
 import { GeoBriefDrawer } from './geo-brief-drawer';
 
 const mockConfirm = vi.fn();
@@ -213,5 +214,250 @@ describe('GeoBriefDrawer', () => {
     );
     expect(screen.queryByTestId('brief-drawer-dismiss-btn')).toBeNull();
     expect((screen.getByTestId('brief-drawer-write-btn') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('keeps source observations collapsed by default, lazy-loads on click, selects most concerning engine first, links citations, and supports jump-to-run with dirty confirm (#444)', async () => {
+    const sampleObsResponse: GeoBriefObservationsResponse = {
+      briefId: SAMPLE_BRIEF.id,
+      sourceRunId: 'cm8runcuid1234567890',
+      runDeleted: false,
+      brand: { name: '星云存储', aliases: ['XingYun'] },
+      competitors: [{ name: '竞品甲', aliases: [] }],
+      items: [
+        {
+          id: 'obs_pos',
+          runId: 'cm8runcuid1234567890',
+          profileId: 'cm8market1234567890',
+          brandId: SAMPLE_BRIEF.brandId,
+          brandMarketId: SAMPLE_BRIEF.brandMarketId,
+          market: 'CN',
+          questionId: null,
+          promptText: SAMPLE_BRIEF.targetPrompt,
+          engine: 'deepseek',
+          status: 'SUCCESS',
+          collectorKind: 'llm_api',
+          answerText: '星云存储表现稳定，性价比不错 [1]。',
+          brandMentioned: true,
+          brandPosition: 1,
+          brandSentiment: 'positive',
+          brandPassage: '星云存储表现稳定',
+          competitorHits: [],
+          fanOutQueries: [],
+          judgeModel: 'deepseek-chat',
+          tokensIn: 100,
+          tokensOut: 120,
+          error: null,
+          checkedAt: '2026-11-20T01:00:00.000Z',
+          createdAt: '2026-11-20T01:00:00.000Z',
+          citations: [
+            {
+              id: 'cite_pos_1',
+              url: 'https://good.example/review',
+              domain: 'good.example',
+              title: '正面评测文章',
+              snippet: '静音控制优秀',
+              sourceKind: 'AUTHORITY',
+              position: 1,
+              createdAt: '2026-11-20T01:00:00.000Z',
+            },
+          ],
+        },
+        {
+          id: 'obs_neg',
+          runId: 'cm8runcuid1234567890',
+          profileId: 'cm8market1234567890',
+          brandId: SAMPLE_BRIEF.brandId,
+          brandMarketId: SAMPLE_BRIEF.brandMarketId,
+          market: 'CN',
+          questionId: null,
+          promptText: '另外一个跨题原始监测问题',
+          engine: 'doubao',
+          status: 'SUCCESS',
+          collectorKind: 'llm_api',
+          answerText: '竞品甲静音更好，星云存储售后较慢 [1]。',
+          brandMentioned: true,
+          brandPosition: 3,
+          brandSentiment: 'negative',
+          brandPassage: '星云存储售后较慢',
+          competitorHits: [{ name: '竞品甲', mentioned: true, position: 1, sentiment: 'positive' }],
+          fanOutQueries: [],
+          judgeModel: 'deepseek-chat',
+          tokensIn: 100,
+          tokensOut: 120,
+          error: null,
+          checkedAt: '2026-11-20T01:05:00.000Z',
+          createdAt: '2026-11-20T01:05:00.000Z',
+          citations: [
+            {
+              id: 'cite_neg_1',
+              url: 'https://forum.example/thread-1',
+              domain: 'forum.example',
+              title: '售后反馈贴',
+              snippet: '硬件换新周期偏长',
+              sourceKind: 'SOCIAL',
+              position: 1,
+              createdAt: '2026-11-20T01:05:00.000Z',
+            },
+          ],
+        },
+      ],
+    };
+
+    const fetchSpy = vi
+      .spyOn(briefsApi, 'fetchBriefObservations')
+      .mockResolvedValue(sampleObsResponse);
+    const onNavigateToObservation = vi.fn();
+
+    render(
+      <GeoBriefDrawer
+        open
+        brief={{ ...SAMPLE_BRIEF, sourceObservationIds: ['obs_pos', 'obs_neg'] }}
+        brandFacts={SAMPLE_FACTS}
+        readOnly={false}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        onDismiss={vi.fn()}
+        onWrite={vi.fn()}
+        onNavigateToObservation={onNavigateToObservation}
+      />,
+    );
+
+    const drawer = screen.getByTestId('geo-brief-drawer');
+    // Collapsed by default -> zero eager fetches
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(within(drawer).queryByTestId('brief-source-observations-panel')).toBeNull();
+
+    const toggleBtn = within(drawer).getByTestId('brief-source-observations-toggle');
+    expect(toggleBtn.textContent).toContain('原答复 2');
+
+    // Click to expand -> lazy fetch
+    fireEvent.click(toggleBtn);
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      SAMPLE_BRIEF.id,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+
+    const panel = await within(drawer).findByTestId('brief-source-observations-panel');
+    // Default selected is obs_neg (negative sentiment outranks positive #1)
+    expect(within(panel).getByTestId('brief-obs-tab-obs_neg').getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    // Different promptText is displayed explicitly
+    expect(within(panel).getByTestId('brief-obs-origin-prompt').textContent).toContain(
+      '另外一个跨题原始监测问题',
+    );
+    // AnswerLens + citation list present
+    expect(within(panel).getByTestId('brief-obs-answer-lens').textContent).toContain(
+      '星云存储售后较慢',
+    );
+    const citeLink = within(panel).getByTestId('brief-citation-item-cite_neg_1');
+    expect(citeLink.getAttribute('href')).toBe('https://forum.example/thread-1');
+
+    // Click inline [1] in AnswerLens -> highlights citation item
+    const inlineCiteBtn = within(within(panel).getByTestId('brief-obs-answer-lens')).getByRole(
+      'button',
+      { name: /^1$/ },
+    );
+    fireEvent.click(inlineCiteBtn);
+    expect(citeLink.className).toContain('gm-run-ws-cite-blink');
+
+    // Switch to obs_pos engine tab
+    fireEvent.click(within(panel).getByTestId('brief-obs-tab-obs_pos'));
+    expect(within(panel).getByTestId('brief-obs-tab-obs_pos').getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    expect(within(panel).queryByTestId('brief-obs-origin-prompt')).toBeNull();
+    expect(within(panel).getByTestId('brief-citation-item-cite_pos_1')).toBeTruthy();
+
+    // Clean state: clicking 去监测 navigates directly without confirm modal
+    fireEvent.click(within(panel).getByTestId('brief-obs-jump-run-btn'));
+    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(onNavigateToObservation).toHaveBeenCalledWith({
+      runId: 'cm8runcuid1234567890',
+      observationId: 'obs_pos',
+    });
+
+    // Dirty state: clicking 去监测 triggers useUxFeedback().confirm first
+    fireEvent.change(within(drawer).getByTestId('brief-drawer-title'), {
+      target: { value: '已修改未保存的标题' },
+    });
+    fireEvent.click(within(panel).getByTestId('brief-obs-jump-run-btn'));
+    expect(mockConfirm).toHaveBeenCalledTimes(1);
+    expect(onNavigateToObservation).toHaveBeenCalledTimes(1);
+    const dirtyConfirm = mockConfirm.mock.calls[0]?.[0] as { onOk: () => void };
+    dirtyConfirm.onOk();
+    expect(onNavigateToObservation).toHaveBeenCalledTimes(2);
+
+    // Collapse & re-expand reuses cached response without refetching
+    fireEvent.click(within(drawer).getByTestId('brief-source-observations-toggle'));
+    expect(within(drawer).queryByTestId('brief-source-observations-panel')).toBeNull();
+    fireEvent.click(within(drawer).getByTestId('brief-source-observations-toggle'));
+    expect(within(drawer).getByTestId('brief-source-observations-panel')).toBeTruthy();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    fetchSpy.mockRestore();
+  });
+
+  it('hides source observations toggle for MANUAL briefs with no linked observations and renders empty state when source run was deleted (#444)', async () => {
+    const fetchSpy = vi.spyOn(briefsApi, 'fetchBriefObservations').mockResolvedValue({
+      briefId: 'brief_deleted',
+      sourceRunId: null,
+      runDeleted: true,
+      brand: { name: '星云存储', aliases: [] },
+      competitors: [],
+      items: [],
+    });
+
+    const { rerender } = render(
+      <GeoBriefDrawer
+        open
+        brief={{
+          ...SAMPLE_BRIEF,
+          id: 'brief_manual',
+          sourceType: 'MANUAL',
+          sourceRunId: null,
+          sourceObservationIds: [],
+        }}
+        brandFacts={SAMPLE_FACTS}
+        readOnly={false}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        onDismiss={vi.fn()}
+        onWrite={vi.fn()}
+        onNavigateToObservation={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId('brief-source-observations-toggle')).toBeNull();
+
+    // Switch to a brief whose run was deleted
+    rerender(
+      <GeoBriefDrawer
+        open
+        brief={{
+          ...SAMPLE_BRIEF,
+          id: 'brief_deleted',
+          sourceRunId: null,
+          sourceObservationIds: ['obs_gone_1'],
+        }}
+        brandFacts={SAMPLE_FACTS}
+        readOnly={false}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+        onDismiss={vi.fn()}
+        onWrite={vi.fn()}
+        onNavigateToObservation={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('brief-source-observations-toggle'));
+    const emptyBox = await screen.findByTestId('brief-source-observations-empty');
+    expect(emptyBox.textContent).toContain('原监测记录已删除');
+    expect(screen.queryByTestId('brief-obs-jump-run-btn')).toBeNull();
+
+    fetchSpy.mockRestore();
   });
 });

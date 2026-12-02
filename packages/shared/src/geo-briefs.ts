@@ -10,7 +10,12 @@ import {
   type GeoTargetFormat,
 } from './geo-studio';
 import type { ChannelProvider } from './distribution';
-import { matchesDomain, normalizeVisibilityDomain, type CitationSourceKind } from './visibility';
+import {
+  matchesDomain,
+  normalizeVisibilityDomain,
+  type CitationSourceKind,
+  type VisibilityObservationRecord,
+} from './visibility';
 
 /**
  * GeoMix 2.0 写作诊断意见卡（GeoBrief）契约与竞品高引用 URL 提取/去重/SSRF 校验工具（Issue #326 / #330 / #332）。
@@ -2226,4 +2231,18 @@ export type GeoBriefRecord = {
 export type GeoBriefListResponse = {
   items: GeoBriefRecord[];
   total: number;
+};
+
+export type GeoBriefObservationSubject = {
+  name: string;
+  aliases: string[];
+};
+
+export type GeoBriefObservationsResponse = {
+  briefId: string;
+  sourceRunId: string | null;
+  runDeleted: boolean;
+  brand: GeoBriefObservationSubject;
+  competitors: GeoBriefObservationSubject[];
+  items: VisibilityObservationRecord[];
 };

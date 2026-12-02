@@ -5,7 +5,7 @@ import type {
   VisibilityProfileRecord,
   VisibilityRunDetailRecord,
 } from '@geomix/shared';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RunWorkspace } from './run-workspace';
 
@@ -347,5 +347,36 @@ describe('RunWorkspace observation detail & fidelity (#191, #217)', () => {
     const { container } = renderWorkspace([obs]);
     const anchors = Array.from(container.querySelectorAll('.gm-run-ws-cite-list a'));
     expect(anchors.map((a) => a.getAttribute('href'))).toEqual(['https://valid.example.com/page']);
+  });
+
+  it('selects requestedObservationId on mount/update and allows user to switch to another observation without snapping back (#444)', () => {
+    const obs1 = makeObservation({ id: 'obs_first', engine: 'deepseek', promptText: '问题一' });
+    const obs2 = makeObservation({ id: 'obs_second', engine: 'doubao', promptText: '问题二' });
+    const onSelect = vi.fn();
+
+    render(
+      <RunWorkspace
+        run={makeRunDetail([obs1, obs2])}
+        profile={makeProfile()}
+        obsEngineFilter=""
+        onObsEngineFilterChange={vi.fn()}
+        obsMentionFilter="all"
+        onObsMentionFilterChange={vi.fn()}
+        obsSentimentFilter=""
+        onObsSentimentFilterChange={vi.fn()}
+        filteredObservations={[obs1, obs2]}
+        onResetFilters={vi.fn()}
+        requestedObservationId="obs_second"
+        onSelectedObservationChange={onSelect}
+      />,
+    );
+
+    expect(screen.getByTestId('observation-card-obs_second')).toBeTruthy();
+
+    // User clicks obs_first -> should switch and stay on obs_first
+    const options = within(screen.getByRole('listbox')).getAllByRole('option');
+    fireEvent.click(options[0]!);
+    expect(screen.getByTestId('observation-card-obs_first')).toBeTruthy();
+    expect(onSelect).toHaveBeenCalledWith('obs_first');
   });
 });

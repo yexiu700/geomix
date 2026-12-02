@@ -1942,4 +1942,138 @@ describe('VisibilityWorkspace 3-Tab dual-market UI', () => {
     expect(screen.getByTestId('citation-filter-OTHER').textContent).toContain('50.0%');
     expect(window.location.search).not.toContain('excludeDomains=');
   });
+
+  it('expands source AI reply inside GeoBriefDrawer and jumps in-page to runs tab targeting exact observationId (#444)', async () => {
+    window.history.replaceState({}, '', '/visibility');
+    useWorkspaceStore.setState({
+      brandsLoading: false,
+      brandsLoaded: true,
+      brandsError: null,
+      brands: [DUAL_BRAND],
+      activeBrandId: DUAL_BRAND.id,
+      activeMarket: 'CN',
+      contextEpoch: 1,
+    });
+
+    const obsFirst = {
+      ...SAMPLE_RUN_DETAIL.observations[0]!,
+      id: 'obs_cn_first',
+      runId: 'vrun_jump_1',
+      engine: 'deepseek',
+      promptText: '家用静音四盘位 NAS 推荐',
+      answerText: '首条观测回答：极光NAS表现不错。',
+      brandMentioned: true,
+      brandPosition: 1,
+      brandSentiment: 'positive' as const,
+    };
+    const obsSecond = {
+      ...SAMPLE_RUN_DETAIL.observations[0]!,
+      id: 'obs_cn_target',
+      runId: 'vrun_jump_1',
+      engine: 'doubao',
+      promptText: '家用静音四盘位 NAS 推荐',
+      answerText: '第二条观测回答：极光NAS售后评价分化 [1]。',
+      brandMentioned: true,
+      brandPosition: 3,
+      brandSentiment: 'negative' as const,
+      citations: [
+        {
+          id: 'cite_jump_1',
+          url: 'https://review.example/nas-support',
+          domain: 'review.example',
+          title: '售后实测报告',
+          snippet: '响应速度参差不齐',
+          sourceKind: 'AUTHORITY' as const,
+          position: 1,
+          createdAt: '2026-11-20T01:00:00.000Z',
+        },
+      ],
+    };
+
+    const runWithTwoObs: VisibilityRunDetailRecord = {
+      ...SAMPLE_RUN_DETAIL,
+      id: 'vrun_jump_1',
+      observations: [obsFirst, obsSecond],
+    };
+
+    const briefForJump: GeoBriefRecord = {
+      id: 'brief_jump_1',
+      brandId: DUAL_BRAND.id,
+      brandMarketId: DUAL_BRAND.markets[0]!.id,
+      market: 'CN',
+      sourceType: 'SENTIMENT_RISK',
+      sourceRunId: 'vrun_jump_1',
+      sourceObservationIds: ['obs_cn_first', 'obs_cn_target'],
+      sourceCitationUrl: null,
+      targetPrompt: '家用静音四盘位 NAS 推荐',
+      priorityScore: 88,
+      diagnosisSummary: '豆包出现负面售后评价，需针对性补充售后实测。',
+      recommendedRecipe: 'OBJECTION_FAQ',
+      targetFormat: 'CN_DEEP_REVIEW',
+      suggestedTitle: '家用静音四盘位 NAS 售后与实测答疑',
+      outlineH2: [{ heading: '一、售后响应实测', intent: '回应换新时效顾虑' }],
+      targetFanOuts: ['NAS售后时效'],
+      competitorFocus: ['群晖'],
+      matchedFactIds: [],
+      missingFactHints: [],
+      recommendedChannels: [{ channel: '知乎', reason: '高频答疑社区' }],
+      status: 'OPEN',
+      createdAt: '2026-11-20T01:00:00.000Z',
+      updatedAt: '2026-11-20T01:00:00.000Z',
+    };
+
+    vi.spyOn(visibilityApi, 'fetchVisibilityOverview').mockResolvedValue(CN_OVERVIEW_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityEngines').mockResolvedValue(CN_ENGINES_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityRuns').mockResolvedValue({
+      page: 1,
+      pageSize: 25,
+      total: 1,
+      items: [runWithTwoObs],
+    });
+    vi.spyOn(visibilityApi, 'fetchVisibilityRunDetail').mockResolvedValue(runWithTwoObs);
+    vi.spyOn(visibilityApi, 'fetchVisibilityCitations').mockResolvedValue(SAMPLE_CITATIONS_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityOpportunities').mockResolvedValue(SAMPLE_OPPS_RES);
+    vi.spyOn(briefsApi, 'fetchBriefs').mockResolvedValue({ total: 1, items: [briefForJump] });
+    vi.spyOn(brandsApi, 'getBrandFacts').mockResolvedValue({
+      brandId: DUAL_BRAND.id,
+      truthAgreementSignedAt: null,
+      totalChars: 0,
+      vectorIndexRequired: false,
+      vectorIndexed: false,
+      items: [],
+    });
+    vi.spyOn(briefsApi, 'fetchBriefObservations').mockResolvedValue({
+      briefId: briefForJump.id,
+      sourceRunId: 'vrun_jump_1',
+      runDeleted: false,
+      brand: { name: '极光NAS', aliases: [] },
+      competitors: [],
+      items: [obsFirst, obsSecond],
+    });
+
+    render(
+      <ConsoleProvider value={makeConsoleContext()}>
+        <VisibilityWorkspace />
+      </ConsoleProvider>,
+    );
+
+    // Open brief drawer from overview
+    const briefCard = await screen.findByTestId(`brief-card-${briefForJump.id}`);
+    fireEvent.click(within(briefCard).getByRole('button', { name: '查看意见' }));
+    const drawer = await screen.findByTestId('geo-brief-drawer');
+
+    // Expand source observations -> defaults to negative obs_cn_target
+    fireEvent.click(within(drawer).getByTestId('brief-source-observations-toggle'));
+    const jumpBtn = await within(drawer).findByTestId('brief-obs-jump-run-btn');
+    fireEvent.click(jumpBtn);
+
+    // Drawer closes, runs tab activates, and obs_cn_target is selected in RunWorkspace
+    await waitFor(() => {
+      expect(screen.queryByTestId('geo-brief-drawer')).toBeNull();
+      expect(screen.getByTestId('observation-card-obs_cn_target')).toBeTruthy();
+    });
+    expect(window.location.search).toContain('tab=runs');
+    expect(window.location.search).toContain('runId=vrun_jump_1');
+    expect(window.location.search).toContain('observationId=obs_cn_target');
+  });
 });
