@@ -12288,7 +12288,7 @@ input:not([class*='ant-']):hover {
 .gm-vis-rank-table th,
 .gm-vis-rank-table td {
   padding: 9px 10px;
-  border-bottom: 1px solid var(--gm-line-1);
+  box-shadow: inset 0 -1px 0 var(--gm-line-1);
   color: var(--gm-fg-1);
   vertical-align: middle;
 }
@@ -12348,7 +12348,7 @@ input:not([class*='ant-']):hover {
 }
 
 .gm-vis-rank-table tbody tr:last-child td {
-  border-bottom: none;
+  box-shadow: none;
 }
 
 .gm-roi-public-tooltip-th {
