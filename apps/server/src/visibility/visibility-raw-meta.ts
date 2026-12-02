@@ -1,5 +1,6 @@
 import {
   classifyCitationSource,
+  isNoiseCitationUrl,
   isPrivateOrReservedHostLiteral,
   normalizeVisibilityDomain,
   type CitationSourceKind,
@@ -125,6 +126,9 @@ export function normalizeRetrievedHttpUrl(raw: unknown): NormalizedRetrievedUrl 
     if (typeof raw !== 'string') return null;
     const trimmed = raw.trim();
     if (!trimmed || trimmed.length > 2048 || DISALLOWED_URL_CHARS_RE.test(trimmed)) {
+      return null;
+    }
+    if (isNoiseCitationUrl(trimmed)) {
       return null;
     }
 

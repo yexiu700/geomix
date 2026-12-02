@@ -30,7 +30,7 @@ export const STATIC_ROUTES: Record<WorkspacePath, StaticRoute> = {
 const QUERY_KEYS: Record<WorkspacePath, readonly string[]> = {
   '/home': ['brandId', 'market', 'productLineId'],
   '/brands': ['brandId', 'market', 'productLineId', 'section'],
-  '/visibility': ['brandId', 'market', 'productLineId', 'tab', 'runId'],
+  '/visibility': ['brandId', 'market', 'productLineId', 'tab', 'runId', 'excludeDomains'],
   '/studio': [
     'brandId',
     'market',
@@ -101,7 +101,7 @@ export function matchRoute(input: string): RouteMatch | null {
 
   const params = new URLSearchParams();
   for (const key of QUERY_KEYS[workspacePath]) {
-    const value = cleanParam(url.searchParams.get(key));
+    const value = cleanParam(url.searchParams.get(key), key === 'excludeDomains' ? 512 : 64);
     if (!value) continue;
     params.set(key, value);
   }
@@ -167,14 +167,14 @@ function parseLocal(input: string): URL | null {
   }
 }
 
-function cleanParam(value: string | null): string {
+function cleanParam(value: string | null, maxLen = 64): string {
   if (!value) return '';
   let next = '';
   for (const char of value.trim()) {
     const code = char.charCodeAt(0);
     if (code < 32 || code === 127) continue;
     next += char;
-    if (next.length >= 64) break;
+    if (next.length >= maxLen) break;
   }
   return next;
 }

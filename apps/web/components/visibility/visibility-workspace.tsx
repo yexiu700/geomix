@@ -21,7 +21,7 @@ import type {
   VisibilityRunDetailRecord,
   VisibilityRunRecord,
 } from '@geomix/shared';
-import { sanitizeEntityTitleSegment } from '@geomix/shared';
+import { isNonCounterableCitationUrl, sanitizeEntityTitleSegment } from '@geomix/shared';
 import { Button, Skeleton, Tabs, Tooltip } from 'antd';
 import type { JSX } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -73,6 +73,14 @@ import { useUxFeedback } from '../crud/ux-feedback';
 import { SignalError, SignalSkeleton } from '../geo/primitives';
 import { useConsoleContext } from '../shell/console-context';
 import { EmptyState, KpiStrip, PageHeader } from '../ui';
+import {
+  EXCLUDE_DOMAINS_QUERY_KEY,
+  mergeCitationDomainMeta,
+  normalizeExcludedDomainsList,
+  parseExcludedDomainsParam,
+  serializeExcludedDomainsParam,
+  type CitationDomainMeta,
+} from './visibility-citations-helpers';
 import { VisibilityCitationsTab, type RankedCitationRow } from './visibility-citations-tab';
 import {
   VisibilityNearMissPanel,
@@ -99,7 +107,17 @@ function readInitialRunId(): string | null {
   return raw || null;
 }
 
-function syncUrlParams(updates: { tab?: VisibilityTabKey; runId?: string | null }): void {
+function readInitialExcludedDomains(): string[] {
+  if (typeof window === 'undefined') return [];
+  const raw = new URLSearchParams(window.location.search).get(EXCLUDE_DOMAINS_QUERY_KEY);
+  return parseExcludedDomainsParam(raw);
+}
+
+function syncUrlParams(updates: {
+  tab?: VisibilityTabKey;
+  runId?: string | null;
+  excludeDomains?: readonly string[] | null;
+}): void {
   if (typeof window === 'undefined') return;
   try {
     const url = new URL(window.location.href);
@@ -109,6 +127,13 @@ function syncUrlParams(updates: { tab?: VisibilityTabKey; runId?: string | null 
     if (updates.runId !== undefined) {
       if (updates.runId) url.searchParams.set('runId', updates.runId);
       else url.searchParams.delete('runId');
+    }
+    if (updates.excludeDomains !== undefined) {
+      const serialized = updates.excludeDomains
+        ? serializeExcludedDomainsParam(updates.excludeDomains)
+        : null;
+      if (serialized) url.searchParams.set(EXCLUDE_DOMAINS_QUERY_KEY, serialized);
+      else url.searchParams.delete(EXCLUDE_DOMAINS_QUERY_KEY);
     }
     window.history.replaceState(
       window.history.state,
@@ -205,6 +230,12 @@ export function VisibilityWorkspace(): JSX.Element {
   const [citationsLoading, setCitationsLoading] = useState(false);
   const [citationsError, setCitationsError] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState<CitationSourceKind | undefined>(undefined);
+  const [excludedDomains, setExcludedDomains] = useState<string[]>(() =>
+    readInitialExcludedDomains(),
+  );
+  const [citationDomainMeta, setCitationDomainMeta] = useState<Map<string, CitationDomainMeta>>(
+    () => new Map(),
+  );
 
   const [opportunities, setOpportunities] = useState<VisibilityOpportunitiesResponse | null>(null);
   const [opportunitiesLoading, setOpportunitiesLoading] = useState(false);
@@ -452,6 +483,7 @@ export function VisibilityWorkspace(): JSX.Element {
           market,
           {
             days: windowDays,
+            pageSize: 50,
             ...(kind ? { sourceKind: kind } : {}),
             ...(productLineId ? { productLineId } : {}),
           },
@@ -459,6 +491,11 @@ export function VisibilityWorkspace(): JSX.Element {
         );
         if (ctrl.signal.aborted || seq !== contextSeqRef.current) return;
         setCitations(res);
+        setCitationDomainMeta((prev) =>
+          kind
+            ? mergeCitationDomainMeta(prev, res.items)
+            : mergeCitationDomainMeta(new Map(), res.items),
+        );
       } catch (err) {
         if (ctrl.signal.aborted || isAbortError(err) || seq !== contextSeqRef.current) return;
         setCitationsError(extractErrorMessage(err, '加载引用信源失败'));
@@ -636,7 +673,8 @@ export function VisibilityWorkspace(): JSX.Element {
 
     if (contextChanged) {
       setActiveRunState(null);
-      syncUrlParams({ runId: null });
+      setExcludedDomains([]);
+      syncUrlParams({ runId: null, excludeDomains: null });
     } else if (nextContextKey) {
       setActiveRunState((curr) =>
         curr && curr.contextKey === null ? { id: curr.id, contextKey: nextContextKey } : curr,
@@ -652,6 +690,7 @@ export function VisibilityWorkspace(): JSX.Element {
     setCitations(null);
     setCitationsError(null);
     setSourceFilter(undefined);
+    setCitationDomainMeta(new Map());
 
     setOpportunities(null);
     setOpportunitiesError(null);
@@ -836,6 +875,12 @@ export function VisibilityWorkspace(): JSX.Element {
     const seq = contextSeqRef.current;
     void loadCitations(activeBrandId, activeMarket, seq, days, nextKind, activeProductLineId);
   };
+
+  const handleExcludedDomainsChange = useCallback((nextDomains: string[]) => {
+    const normalized = normalizeExcludedDomainsList(nextDomains);
+    setExcludedDomains(normalized);
+    syncUrlParams({ excludeDomains: normalized });
+  }, []);
 
   const handleNearMissTierChange = (nextTier: NearMissTier | undefined) => {
     const currentOwnership = nearMissFilterRef.current.ownership;
@@ -1914,6 +1959,9 @@ export function VisibilityWorkspace(): JSX.Element {
               activeProductLineId,
             );
           }}
+          excludedDomains={excludedDomains}
+          onExcludedDomainsChange={handleExcludedDomainsChange}
+          domainMetaLookup={citationDomainMeta}
           runs={runs}
           traceRunId={activeRunId}
           onTraceRunChange={handleSelectRun}
@@ -1939,7 +1987,9 @@ export function VisibilityWorkspace(): JSX.Element {
           selectedFanOuts={selectedFanOuts}
           onSelectedFanOutsChange={setSelectedFanOuts}
           renderCitationAction={(row) =>
-            row.sourceKind !== 'OWNED' && isSafeHttpUrl(row.url) ? (
+            row.sourceKind !== 'OWNED' &&
+            isSafeHttpUrl(row.url) &&
+            !isNonCounterableCitationUrl(row.url) ? (
               <Button
                 size="small"
                 data-testid="citation-counter-btn"

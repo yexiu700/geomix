@@ -7,6 +7,7 @@ import {
   GEO_MARKET_DEFAULTS,
   VISIBILITY_ENGINE_LABELS,
   cleanCitationTitle,
+  isNoiseCitationUrl,
   isVisibilityEngine,
   normalizeCitationUrl,
   normalizeFanOutQueries,
@@ -1182,8 +1183,9 @@ function normalizeCollectedCitations(
 
   for (const item of rawItems) {
     const trimmedUrl = item.url.trim();
-    if (!trimmedUrl) continue;
+    if (!trimmedUrl || isNoiseCitationUrl(trimmedUrl)) continue;
     const cleanedUrl = normalizeCitationUrl(trimmedUrl);
+    if (!cleanedUrl || isNoiseCitationUrl(cleanedUrl)) continue;
     let parsedUrl: URL;
     try {
       parsedUrl = new URL(cleanedUrl);

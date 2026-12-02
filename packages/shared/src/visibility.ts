@@ -613,14 +613,24 @@ function isSafeRedirectUnwrapHost(hostname: string): boolean {
   return true;
 }
 
+function isGoogleMainHost(host: string): boolean {
+  return host === 'google.com' || /^google\.[a-z]{2,3}(?:\.[a-z]{2})?$/.test(host);
+}
+
+function isGoogleShoppingHost(host: string): boolean {
+  return (
+    host === 'shopping.google.com' || /^shopping\.google\.[a-z]{2,3}(?:\.[a-z]{2})?$/.test(host)
+  );
+}
+
 function extractRedirectTargetFromUrl(parsed: URL): string | null {
   const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
   const path = parsed.pathname.toLowerCase();
 
   let candidates: string[] = [];
   if (
-    (host === 'google.com' || /^google\.[a-z]{2,3}(?:\.[a-z]{2})?$/.test(host)) &&
-    (path === '/url' || path === '/imgres' || path === '/amp/s')
+    isGoogleMainHost(host) &&
+    (path === '/url' || path === '/goto' || path === '/imgres' || path === '/amp/s')
   ) {
     candidates = [
       parsed.searchParams.get('q') ?? '',
@@ -713,6 +723,184 @@ export function unwrapSearchRedirectUrl(rawUrl: string): string {
   } catch {
     return trimmed;
   }
+}
+
+function matchesPathSegmentPrefix(path: string, prefix: string): boolean {
+  return path === prefix || path.startsWith(`${prefix}/`);
+}
+
+/**
+ * 判定引文 URL 是否为非内容噪音链接（Issue #442）：
+ * - 先执行零外部请求的静态解包（unwrapSearchRedirectUrlObject），普通明文公网重定向还原为真实目标页后不被误杀；
+ * - 命中以下非内容/噪音模式返回 true：
+ *   1. Google Shopping 商品卡与搜索查询壳（google.* /search、/shopping、shopping.google.*、ibp=oshop、tbm=shop、prds=...）；
+ *   2. 静态解包后仍滞留在未还原中转壳（google.* /goto、/url、/imgres、/aclk、/pagead、vertexaisearch.cloud.google.com/grounding-api-redirect/... 等）；
+ *   3. 其他主流搜索引擎搜索结果页与未解包外链跳转壳（Bing / DuckDuckGo / Baidu 主搜索域 / Sogou / 360 / Quark / Yahoo / Yandex / 社区外链壳）。
+ * 注意：绝不误杀 baike.baidu.com、baijiahao.baidu.com、cloud.google.com、support.google.com、store.google.com 等真实内容站。
+ */
+export function isNoiseCitationUrl(rawUrl: string | null | undefined): boolean {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return false;
+  }
+
+  const unwrapped = unwrapSearchRedirectUrlObject(parsed);
+  const host = unwrapped.hostname.toLowerCase().replace(/^www\./, '');
+  const path = unwrapped.pathname.toLowerCase();
+  const params = unwrapped.searchParams;
+
+  // 1. Google Shopping host & Google main search/shopping/redirect shells
+  if (isGoogleShoppingHost(host)) {
+    return true;
+  }
+  if (isGoogleMainHost(host)) {
+    if (
+      matchesPathSegmentPrefix(path, '/search') ||
+      matchesPathSegmentPrefix(path, '/goto') ||
+      matchesPathSegmentPrefix(path, '/url') ||
+      matchesPathSegmentPrefix(path, '/shopping') ||
+      matchesPathSegmentPrefix(path, '/imgres') ||
+      matchesPathSegmentPrefix(path, '/aclk') ||
+      matchesPathSegmentPrefix(path, '/pagead')
+    ) {
+      return true;
+    }
+    const ibp = params.get('ibp')?.toLowerCase() ?? '';
+    const tbm = params.get('tbm')?.toLowerCase() ?? '';
+    if (ibp.includes('oshop') || tbm === 'shop' || params.has('prds')) {
+      return true;
+    }
+    return false;
+  }
+
+  // 2. Google Vertex AI / Gemini Grounding opaque redirect shell
+  if (
+    host === 'vertexaisearch.cloud.google.com' &&
+    matchesPathSegmentPrefix(path, '/grounding-api-redirect')
+  ) {
+    return true;
+  }
+
+  // 3. Bing search / shopping / opaque redirect shells
+  if (host === 'r.bing.com') {
+    return true;
+  }
+  if (host === 'bing.com' || host === 'm.bing.com' || host === 'cn.bing.com') {
+    return (
+      matchesPathSegmentPrefix(path, '/ck/a') ||
+      matchesPathSegmentPrefix(path, '/aclick') ||
+      matchesPathSegmentPrefix(path, '/search') ||
+      matchesPathSegmentPrefix(path, '/shop')
+    );
+  }
+
+  // 4. DuckDuckGo opaque redirect / search results shell
+  if (host === 'duckduckgo.com') {
+    return (
+      matchesPathSegmentPrefix(path, '/l') ||
+      path === '/y.js' ||
+      ((path === '/' || path === '') && params.has('q'))
+    );
+  }
+
+  // 5. CN search engines main-host search & redirect shells (never matching baike/baijiahao/tieba)
+  if (host === 'baidu.com' || host === 'm.baidu.com') {
+    return (
+      matchesPathSegmentPrefix(path, '/link') ||
+      matchesPathSegmentPrefix(path, '/s') ||
+      path.startsWith('/from=')
+    );
+  }
+  if (host === 'sogou.com' || host === 'm.sogou.com') {
+    return matchesPathSegmentPrefix(path, '/link') || matchesPathSegmentPrefix(path, '/web');
+  }
+  if (host === 'so.com' || host === 'm.so.com') {
+    return matchesPathSegmentPrefix(path, '/link') || matchesPathSegmentPrefix(path, '/s');
+  }
+  if (host === 'search.quark.cn') {
+    return matchesPathSegmentPrefix(path, '/s') || matchesPathSegmentPrefix(path, '/link');
+  }
+
+  // 6. Yahoo & Yandex search / click-redirect shells
+  if (
+    host === 'r.search.yahoo.com' ||
+    (host === 'search.yahoo.com' && matchesPathSegmentPrefix(path, '/search'))
+  ) {
+    return true;
+  }
+  if (host === 'yandex.com' || host === 'yandex.ru') {
+    return matchesPathSegmentPrefix(path, '/clck') || matchesPathSegmentPrefix(path, '/search');
+  }
+
+  // 7. Community / social redirect shells that failed static unwrapping
+  if (
+    host === 'link.zhihu.com' ||
+    host === 'link.juejin.cn' ||
+    host === 'link.csdn.net' ||
+    host === 'c.pc.qq.com' ||
+    host === 'out.reddit.com'
+  ) {
+    return true;
+  }
+  if (host === 'l.facebook.com' && matchesPathSegmentPrefix(path, '/l.php')) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * 判定引文 URL 是否不适合发起「反制重写」（搜索结果页、商品卡查询壳、未解包跳转壳及电商站内检索页）。
+ * 正常商品详情页、评测文章页与社区讨论页返回 false（允许反制）。
+ */
+export function isNonCounterableCitationUrl(rawUrl: string | null | undefined): boolean {
+  if (isNoiseCitationUrl(rawUrl)) return true;
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return true;
+  }
+
+  const unwrapped = unwrapSearchRedirectUrlObject(parsed);
+  const host = unwrapped.hostname.toLowerCase().replace(/^www\./, '');
+  const path = unwrapped.pathname.toLowerCase();
+
+  if (host === 'search.jd.com' || host === 's.taobao.com' || host === 'list.tmall.com') {
+    return true;
+  }
+  if (/^amazon\.[a-z]{2,3}(?:\.[a-z]{2})?$/.test(host) && matchesPathSegmentPrefix(path, '/s')) {
+    return true;
+  }
+  if (/^ebay\.[a-z]{2,3}(?:\.[a-z]{2})?$/.test(host) && matchesPathSegmentPrefix(path, '/sch')) {
+    return true;
+  }
+  if (
+    (host === 'walmart.com' || host === 'bestbuy.com' || host === 'target.com') &&
+    (matchesPathSegmentPrefix(path, '/search') ||
+      matchesPathSegmentPrefix(path, '/s') ||
+      path.includes('/searchpage'))
+  ) {
+    return true;
+  }
+  if (host === 'perplexity.ai' && matchesPathSegmentPrefix(path, '/search')) {
+    return true;
+  }
+  return false;
 }
 
 const NOISY_CITATION_HASH_RE =
@@ -3032,7 +3220,7 @@ export function recomputeRunMetrics(
   >();
 
   completed.forEach((obs, obsIdx) => {
-    const citations = obs.citations ?? [];
+    const citations = (obs.citations ?? []).filter((item) => !isNoiseCitationUrl(item.url));
     const citedUrls = citations.map((item) => item.url);
     const mentionOptions: SubjectMentionOptions | undefined = obs.promptText
       ? { promptText: obs.promptText }
@@ -3156,6 +3344,7 @@ export function recomputeRunMetrics(
     let hasOwnedInObs = false;
     for (const cite of citations) {
       const normalizedUrl = cite.url ? normalizeCitationUrl(cite.url) : '';
+      if (normalizedUrl && isNoiseCitationUrl(normalizedUrl)) continue;
       const domain = normalizeVisibilityDomain(normalizedUrl || cite.domain || '');
       if (!domain) continue;
       const sourceKind = classifyCitationSource(normalizedUrl || domain, {

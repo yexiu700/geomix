@@ -240,4 +240,145 @@ describe('VisibilityAnalyticsService multi-product-line "All" aggregation (#435)
     const compB10Cite = citations.items.find((item) => item.domain === 'lineb-comp-10.example.com');
     expect(compB10Cite?.sourceKind).toBe('COMPETITOR');
   });
+
+  it('excludes historical Google Shopping cards and opaque redirect shells from overview and citations aggregation while unwrapping plaintext redirects (#442)', async () => {
+    const now = new Date();
+    const observations = [
+      {
+        id: 'obs_aio_1',
+        brandMarketId: 'bm_cn',
+        engine: 'deepseek',
+        status: 'SUCCESS',
+        collectorKind: 'remote_scraper',
+        promptText: '旗舰降噪耳机推荐',
+        answerText: '声界旗舰Pro与评测媒体均给出高分。',
+        brandMentioned: true,
+        brandPosition: 1,
+        brandSentiment: 'positive',
+        competitorHits: [],
+        checkedAt: now,
+        createdAt: now,
+        citations: [
+          {
+            url: 'https://soundedge.cn/anc-pro',
+            domain: 'soundedge.cn',
+            sourceKind: 'OWNED',
+          },
+          {
+            url: 'https://www.google.com/search?q=SoundEdge+ANC&prds=cid:123&ibp=oshop',
+            domain: 'google.com',
+            sourceKind: 'OTHER',
+          },
+          {
+            url: 'https://www.google.com/goto?url=CAES_encoded_opaque_redirect',
+            domain: 'google.com',
+            sourceKind: 'OTHER',
+          },
+          {
+            url: 'https://www.google.com/url?sa=t&rct=j',
+            domain: 'google.com',
+            sourceKind: 'OTHER',
+          },
+          {
+            url: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/opaque-token',
+            domain: 'vertexaisearch.cloud.google.com',
+            sourceKind: 'OTHER',
+          },
+          {
+            url: 'https://www.google.com/url?q=https%3A%2F%2Fwww.rtings.com%2Fheadphones%2Freviews&sa=U',
+            domain: 'google.com',
+            sourceKind: 'OTHER',
+          },
+        ],
+      },
+    ];
+
+    const citationRows = [
+      {
+        id: 'cit_owned',
+        url: 'https://soundedge.cn/anc-pro',
+        domain: 'soundedge.cn',
+        title: '声界旗舰Pro 官方参数',
+        sourceKind: 'OWNED',
+        position: 1,
+        createdAt: now,
+        observation: { id: 'obs_aio_1', promptText: '旗舰降噪耳机推荐' },
+      },
+      {
+        id: 'cit_shop_1',
+        url: 'https://www.google.com/search?q=SoundEdge+ANC&prds=cid:123&ibp=oshop',
+        domain: 'google.com',
+        title: 'Google Shopping Card 1',
+        sourceKind: 'OTHER',
+        position: 2,
+        createdAt: now,
+        observation: { id: 'obs_aio_1', promptText: '旗舰降噪耳机推荐' },
+      },
+      {
+        id: 'cit_goto_opaque',
+        url: 'https://www.google.com/goto?url=CAES_encoded_opaque_redirect',
+        domain: 'google.com',
+        title: 'Opaque Redirect',
+        sourceKind: 'OTHER',
+        position: 3,
+        createdAt: now,
+        observation: { id: 'obs_aio_1', promptText: '旗舰降噪耳机推荐' },
+      },
+      {
+        id: 'cit_vertex',
+        url: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/opaque-token',
+        domain: 'vertexaisearch.cloud.google.com',
+        title: 'Vertex Redirect',
+        sourceKind: 'OTHER',
+        position: 4,
+        createdAt: now,
+        observation: { id: 'obs_aio_1', promptText: '旗舰降噪耳机推荐' },
+      },
+      {
+        id: 'cit_plain_redirect',
+        url: 'https://www.google.com/url?q=https%3A%2F%2Fwww.rtings.com%2Fheadphones%2Freviews&sa=U',
+        domain: 'google.com',
+        title: 'RTINGS Headphones Review',
+        sourceKind: 'OTHER',
+        position: 5,
+        createdAt: now,
+        observation: { id: 'obs_aio_1', promptText: '旗舰降噪耳机推荐' },
+      },
+    ];
+
+    const { service } = buildAnalyticsService({
+      productLines: [],
+      observations,
+      citationRows,
+    });
+
+    const overview = await runInTenant('tenant_a', () =>
+      service.overview('brand_1', { market: 'CN', days: 30 }),
+    );
+    expect(overview.metrics.totalCitations).toBe(2);
+    expect(overview.metrics.ownedCitations).toBe(1);
+    expect(overview.metrics.ownedCitationRatePct).toBe(50);
+    expect(overview.metrics.topDomains.map((d) => d.domain)).toEqual([
+      'rtings.com',
+      'soundedge.cn',
+    ]);
+
+    const citations = await runInTenant('tenant_a', () =>
+      service.listCitations('brand_1', { market: 'CN', days: 30, page: 1, pageSize: 25 }),
+    );
+    expect(citations.total).toBe(2);
+    expect(citations.totalCitations).toBe(2);
+    expect(citations.sourceBreakdown).toEqual({
+      OWNED: 1,
+      COMPETITOR: 0,
+      AUTHORITY: 1,
+      SOCIAL: 0,
+      ECOMMERCE: 0,
+      OTHER: 0,
+    });
+    expect(citations.items.map((item) => item.domain)).not.toContain('google.com');
+    expect(citations.items.map((item) => item.domain)).not.toContain(
+      'vertexaisearch.cloud.google.com',
+    );
+  });
 });

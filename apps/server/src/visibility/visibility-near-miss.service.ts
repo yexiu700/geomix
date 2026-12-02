@@ -5,6 +5,8 @@ import {
   CITATION_SOURCE_PRIORITY,
   classifyCitationSource,
   cleanCitationTitle,
+  isNoiseCitationUrl,
+  normalizeCitationUrl,
   normalizeVisibilityDomain,
   type CitationSourceKind,
   type NearMissItemDto,
@@ -90,6 +92,7 @@ const NON_CONTENT_PATH_PATTERNS: readonly RegExp[] = [
 export function isNonContentNearMissUrl(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return true;
+  if (isNoiseCitationUrl(trimmed)) return true;
   try {
     const parsed = new URL(trimmed);
     const pathname = parsed.pathname.replace(/\/+$/, '') || '/';
@@ -863,7 +866,10 @@ export class VisibilityNearMissService {
       }
 
       for (const cite of obs.citations ?? []) {
-        const resolvedKind = classifyCitationSource(cite.url || cite.domain, {
+        if (cite.url && isNoiseCitationUrl(cite.url)) continue;
+        const normalizedUrl = cite.url ? normalizeCitationUrl(cite.url) : '';
+        if (normalizedUrl && isNoiseCitationUrl(normalizedUrl)) continue;
+        const resolvedKind = classifyCitationSource(normalizedUrl || cite.domain, {
           ownedDomains,
           competitorDomains,
         });
@@ -871,11 +877,12 @@ export class VisibilityNearMissService {
           bucket.ownedCitationCount += 1;
           continue;
         }
-        const citeKey = canonicalizeNearMissUrl(cite.url) || cite.url;
-        const domain = normalizeVisibilityDomain(cite.domain || cite.url) || null;
+        const effectiveUrl = normalizedUrl || cite.url;
+        const citeKey = canonicalizeNearMissUrl(effectiveUrl) || effectiveUrl;
+        const domain = normalizeVisibilityDomain(effectiveUrl || cite.domain) || null;
         const pos = typeof cite.position === 'number' && cite.position > 0 ? cite.position : 999;
 
-        const citeDisplayUrl = cleanDisplayNearMissUrl(cite.url) || cite.url;
+        const citeDisplayUrl = cleanDisplayNearMissUrl(effectiveUrl) || effectiveUrl;
         const cleanedCiteTitle = cleanCitationTitle(cite.title);
         const existing = bucket.nonOwnedCitations.get(citeKey);
         if (!existing) {

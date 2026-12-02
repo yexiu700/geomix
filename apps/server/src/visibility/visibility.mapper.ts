@@ -10,6 +10,7 @@ import {
   computeVisibilityPct,
   containsCjk,
   isCitationSourceKind,
+  isNoiseCitationUrl,
   isVisibilityEngine,
   isVisibilitySentiment,
   normalizeCitationUrl,
@@ -552,7 +553,9 @@ export function presentObservationRecord(
     error: obs.error,
     checkedAt: obs.checkedAt ? obs.checkedAt.toISOString() : null,
     createdAt: obs.createdAt.toISOString(),
-    citations: obs.citations.map((cite) => presentCitationRecord(cite, options?.citationContext)),
+    citations: obs.citations
+      .filter((cite) => !isNoiseCitationUrl(cite.url))
+      .map((cite) => presentCitationRecord(cite, options?.citationContext)),
   };
 }
 
@@ -600,7 +603,9 @@ export function toMetricObservation(obs: OverviewObservationRow): RawObservation
     brandPosition: obs.brandPosition,
     brandSentiment: obs.brandSentiment,
     competitorHits: obs.competitorHits,
-    citations: obs.citations.map(({ url, domain, sourceKind }) => ({ url, domain, sourceKind })),
+    citations: obs.citations
+      .filter((cite) => !isNoiseCitationUrl(cite.url))
+      .map(({ url, domain, sourceKind }) => ({ url, domain, sourceKind })),
   };
 }
 

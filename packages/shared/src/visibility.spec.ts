@@ -32,6 +32,8 @@ import {
   hasMultipleDistinctProfileBrands,
   importQuestionsInputSchema,
   isCitationSourceKind,
+  isNoiseCitationUrl,
+  isNonCounterableCitationUrl,
   isVisibilityCollectorKind,
   isVisibilityEngine,
   isVisibilitySentiment,
@@ -1731,5 +1733,124 @@ describe('Issue #435 — citation URL/title cleaning, redirect unwrapping, long-
     expect(ranks.get('brand')?.structuredRank).toBe(1);
     expect(ranks.get('comp_a')?.structuredRank).toBe(2);
     expect(ranks.get('comp_b')?.structuredRank).toBe(3);
+  });
+});
+
+describe('Issue #442 — noise citation URL filtering (Google Shopping / opaque redirects) & metrics denominator restoration', () => {
+  it('identifies Google Shopping product cards, search shells, opaque /goto & /url redirects, and Vertex grounding redirects as noise', () => {
+    const noiseUrls = [
+      'https://www.google.com/search?q=DJI+Mini+4+Pro&prds=cid:12345,cs:1&ibp=oshop',
+      'https://www.google.com/search?q=best+4+bay+nas&tbm=shop',
+      'https://www.google.co.uk/search?q=best+drones+2026&udm=28',
+      'https://www.google.com/search?q=best+noise+cancelling+headphones',
+      'https://shopping.google.com/product/123456789',
+      'https://www.google.com/shopping/product/987654321?gl=us',
+      'https://www.google.com/goto?url=CAESX2h0dHBzOi8vd3d3LmV4YW1wbGUuY29tL3Jldmlldw',
+      'https://www.google.de/goto?url=CAES_opaque_payload_123',
+      'https://www.google.com/url?sa=t&rct=j&esrc=s',
+      'https://www.google.com/url?q=http%3A%2F%2F127.0.0.1%2Fadmin',
+      'https://www.google.com/aclk?sa=L&ai=DChcSEw',
+      'https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQE123456',
+      'https://www.bing.com/search?q=best+home+nas',
+      'https://www.bing.com/ck/a?u=opaque_not_base64_url',
+      'https://r.bing.com/rp/12345',
+      'https://duckduckgo.com/l/?kh=-1',
+      'https://www.baidu.com/link?url=opaqueEncodedBaiduHash',
+      'https://www.baidu.com/s?wd=%E9%99%8D%E5%99%AA%E8%80%B3%E6%9C%BA',
+      'https://link.zhihu.com/?target=not-a-valid-http-url',
+    ];
+    for (const url of noiseUrls) {
+      expect(isNoiseCitationUrl(url), `expected noise: ${url}`).toBe(true);
+      expect(isNonCounterableCitationUrl(url), `expected non-counterable: ${url}`).toBe(true);
+    }
+  });
+
+  it('keeps plaintext static-unwrappable redirects and legitimate content sites (including Google content subdomains & Baidu content sites)', () => {
+    // Plaintext redirects unwrap cleanly and are NOT noise
+    expect(
+      unwrapSearchRedirectUrl(
+        'https://www.google.com/goto?url=https%3A%2F%2Fwww.rtings.com%2Fnas%2Freview',
+      ),
+    ).toBe('https://www.rtings.com/nas/review');
+
+    const validUrls = [
+      'https://www.google.com/url?q=https%3A%2F%2Fwww.rtings.com%2Fnas%2Freviews&sa=U',
+      'https://www.google.com/goto?url=https%3A%2F%2Fwww.rtings.com%2Fnas%2Freview',
+      'https://link.zhihu.com/?target=https%3A%2F%2Fsspai.com%2Fpost%2F999',
+      'https://cloud.google.com/vertex-ai/docs/overview',
+      'https://support.google.com/pixelphone/answer/123456',
+      'https://store.google.com/product/pixel_9_pro',
+      'https://blog.google/technology/ai/gemini-overview/',
+      'https://baike.baidu.com/item/%E5%A4%A7%E7%96%86/12345',
+      'https://baijiahao.baidu.com/s?id=1812345678901234567',
+      'https://tieba.baidu.com/p/8912345678',
+      'https://www.amazon.com/dp/B0CFV9B123',
+      'https://www.rtings.com/headphones/reviews/best/by-feature/noise-cancelling',
+    ];
+    for (const url of validUrls) {
+      expect(isNoiseCitationUrl(url), `expected valid (not noise): ${url}`).toBe(false);
+      expect(isNonCounterableCitationUrl(url), `expected counterable: ${url}`).toBe(false);
+    }
+
+    // E-commerce search result pages are not Google noise, but ARE non-counterable
+    for (const searchUrl of [
+      'https://www.amazon.com/s?k=best+4+bay+nas',
+      'https://search.jd.com/Search?keyword=nas',
+      'https://www.ebay.com/sch/i.html?_nkw=dji+mini',
+      'https://www.walmart.com/search?q=drone',
+    ]) {
+      expect(isNoiseCitationUrl(searchUrl)).toBe(false);
+      expect(isNonCounterableCitationUrl(searchUrl)).toBe(true);
+    }
+  });
+
+  it('excludes noise citations from recomputeRunMetrics denominator so ownedCitationRatePct and topDomains stay accurate for historical observations', () => {
+    const metrics = recomputeRunMetrics(
+      [
+        {
+          status: 'SUCCESS',
+          brandMentioned: true,
+          brandPosition: 1,
+          brandSentiment: 'positive',
+          citations: [
+            { url: 'https://brand.example.com/guide', domain: 'brand.example.com' },
+            { url: 'https://www.rtings.com/reviews/best', domain: 'rtings.com' },
+            // 4 Google Shopping / opaque redirect noise citations that previously diluted owned rate from 50% down to 16.7%
+            {
+              url: 'https://www.google.com/search?q=brand+product&prds=cid:111&ibp=oshop',
+              domain: 'google.com',
+            },
+            {
+              url: 'https://www.google.com/search?q=brand+product&prds=cid:222&ibp=oshop',
+              domain: 'google.com',
+            },
+            {
+              url: 'https://www.google.com/goto?url=CAES_opaque_encoded_link',
+              domain: 'google.com',
+            },
+            {
+              url: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/opaque123',
+              domain: 'vertexaisearch.cloud.google.com',
+            },
+            // Plaintext redirect to owned domain should STILL unwrap and count as OWNED
+            {
+              url: 'https://www.google.com/url?q=https%3A%2F%2Fbrand.example.com%2Fspecs&sa=U',
+              domain: 'google.com',
+            },
+          ],
+        },
+      ],
+      {
+        brandName: 'BrandX',
+        ownedDomains: ['brand.example.com'],
+        competitors: [],
+      },
+    );
+
+    // 3 valid citations: 2 owned (direct + unwrapped redirect), 1 rtings.com -> 66.7% owned
+    expect(metrics.totalCitations).toBe(3);
+    expect(metrics.ownedCitations).toBe(2);
+    expect(metrics.ownedCitationRatePct).toBe(66.7);
+    expect(metrics.topDomains.map((d) => d.domain)).toEqual(['brand.example.com', 'rtings.com']);
   });
 });

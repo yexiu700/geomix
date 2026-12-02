@@ -103,5 +103,14 @@ describe('GeoMix minimalist 6-workspace routes', () => {
       selected: '/brands',
       parents: [],
     });
+    expect(
+      matchRoute(
+        '/visibility?brandId=b1&market=GLOBAL&tab=citations&excludeDomains=noise.example.com,spam.org',
+      ),
+    ).toEqual({
+      href: '/visibility?brandId=b1&market=GLOBAL&tab=citations&excludeDomains=noise.example.com%2Cspam.org',
+      path: '/visibility',
+      title: '诊断',
+    });
   });
 });

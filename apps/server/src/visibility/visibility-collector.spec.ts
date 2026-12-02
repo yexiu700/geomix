@@ -1145,4 +1145,67 @@ describe('VisibilityCollectorService - remote_scraper SSRF & contract guards', (
       }
     }
   });
+
+  it('drops Google Shopping product cards and opaque redirect shells during remote_scraper citation normalization (#442)', async () => {
+    const remoteCollector = VisibilityCollectorService.fromEnv(
+      {
+        VISIBILITY_COLLECTOR: 'remote_scraper',
+        VISIBILITY_REMOTE_URL: 'https://scraper.example.com/v1/collect',
+      },
+      {
+        resolver: {
+          async resolve() {
+            return [{ address: '192.0.2.11', family: 4 }];
+          },
+        },
+        transport: async () => ({
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: Buffer.from(
+            JSON.stringify({
+              answerText: 'AuroraNAS X4 Pro is recommended for quiet home setups.',
+              citations: [
+                {
+                  url: 'https://www.google.com/search?q=AuroraNAS&prds=cid:10&ibp=oshop',
+                  title: 'Shopping Card',
+                },
+                {
+                  url: 'https://www.google.com/goto?url=CAES_opaque_redirect',
+                  title: 'Encoded Goto',
+                },
+                {
+                  url: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/ABC123',
+                  title: 'Vertex Redirect',
+                },
+                {
+                  url: 'https://www.google.com/url?q=https%3A%2F%2Fwww.rtings.com%2Fnas%2Fbest&sa=U',
+                  title: 'RTINGS Best NAS',
+                },
+              ],
+            }),
+            'utf8',
+          ),
+        }),
+      },
+    );
+
+    const res = await remoteCollector.collect({
+      tenantId: 'tenant_demo',
+      engine: 'google_aio',
+      promptText: 'Best quiet 4-bay NAS 2026',
+      brandName: 'AuroraNAS',
+      ownedDomains: ['auroranas.example.com'],
+      market: 'GLOBAL',
+      locale: 'en-US',
+      region: 'US',
+    });
+
+    expect(res.citations).toEqual([
+      {
+        url: 'https://www.rtings.com/nas/best',
+        title: 'RTINGS Best NAS',
+        position: 1,
+      },
+    ]);
+  });
 });

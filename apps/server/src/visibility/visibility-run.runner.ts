@@ -4,6 +4,7 @@ import {
   QUEUE_TENANT_LIMIT,
   classifyCitationSource,
   cleanCitationTitle,
+  isNoiseCitationUrl,
   normalizeCitationUrl,
   normalizeFanOutQueries,
   normalizeVisibilityDomain,
@@ -358,8 +359,11 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
 
       const seenCitationUrls = new Set<string>();
       for (const item of collected.citations) {
+        if (isNoiseCitationUrl(item.url)) continue;
         const cleanedUrl = normalizeCitationUrl(item.url);
-        if (!cleanedUrl || seenCitationUrls.has(cleanedUrl)) continue;
+        if (!cleanedUrl || isNoiseCitationUrl(cleanedUrl) || seenCitationUrls.has(cleanedUrl)) {
+          continue;
+        }
         const domain = normalizeVisibilityDomain(cleanedUrl);
         if (!domain) continue;
         seenCitationUrls.add(cleanedUrl);
