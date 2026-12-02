@@ -9,10 +9,24 @@ import {
   type EmbeddingSettings,
 } from '@geomix/shared';
 import { z } from 'zod';
-import { requestOnce, type DnsResolver, type HttpTransport } from './guarded-request';
+import { createDnsResolver, requestOnce, type DnsResolver, type HttpTransport } from './guarded-request';
 import { ProviderError, PROVIDER_KIND } from './provider-error';
 
 const vectorSchema = z.array(z.number().finite()).length(DB_EMBEDDING_DIMENSIONS);
+
+const MATRYOSHKA_DIMENSION_MODEL_RE =
+  /(?:text-embedding-3|text-embedding-v[34]|doubao-embedding|qwen.*embedding)/i;
+
+function liveTransport(): HttpTransport {
+  return async (request) => {
+    const { createUndiciTransport } = await import('./undici-transport');
+    return createUndiciTransport()(request);
+  };
+}
+
+export function supportsEmbeddingDimensionsParam(model: string): boolean {
+  return MATRYOSHKA_DIMENSION_MODEL_RE.test(model.trim());
+}
 
 export type EmbeddingResult = {
   provider: 'fake' | 'openai';
@@ -47,7 +61,12 @@ export function fakeEmbedding(text: string): number[] {
 
 export function assertEmbeddingWidth(vector: number[]): void {
   if (!vectorSchema.safeParse(vector).success) {
-    throw new ProviderError(PROVIDER_KIND.CONTRACT, '向量必须是 1024 维', 'dimensions');
+    const actual = Array.isArray(vector) ? vector.length : 0;
+    throw new ProviderError(
+      PROVIDER_KIND.CONTRACT,
+      `向量维度不匹配（实际 ${actual} 维，需为 ${DB_EMBEDDING_DIMENSIONS} 维）`,
+      'dimensions',
+    );
   }
 }
 
@@ -71,12 +90,12 @@ export class EmbeddingService {
     env: Record<string, string | undefined>,
     overrides?: { transport?: HttpTransport; resolver?: DnsResolver },
   ): EmbeddingService {
-    return new EmbeddingService(
-      resolveEmbeddingSettings(env),
-      env,
-      overrides?.transport,
-      overrides?.resolver,
-    );
+    const settings = resolveEmbeddingSettings(env);
+    const transport =
+      overrides?.transport ?? (settings.provider === 'openai' ? liveTransport() : undefined);
+    const resolver =
+      overrides?.resolver ?? (settings.provider === 'openai' ? createDnsResolver() : undefined);
+    return new EmbeddingService(settings, env, transport, resolver);
   }
 
   async embed(input: { texts: string[]; signal?: AbortSignal }): Promise<EmbeddingResult> {
@@ -110,6 +129,13 @@ export class EmbeddingService {
     const root = this.settings.baseUrl.endsWith('/')
       ? this.settings.baseUrl
       : `${this.settings.baseUrl}/`;
+    const bodyPayload: Record<string, unknown> = {
+      model: this.settings.model,
+      input: texts,
+    };
+    if (supportsEmbeddingDimensionsParam(this.settings.model)) {
+      bodyPayload.dimensions = this.settings.dimensions;
+    }
     const response = await requestOnce({
       url: new URL('embeddings', root),
       method: 'POST',
@@ -118,7 +144,7 @@ export class EmbeddingService {
         'content-type': 'application/json',
         accept: 'application/json',
       },
-      body: JSON.stringify({ model: this.settings.model, input: texts }),
+      body: JSON.stringify(bodyPayload),
       timeoutMs: this.settings.timeoutMs,
       maxBytes: 8_000_000,
       signal,
@@ -126,20 +152,28 @@ export class EmbeddingService {
       transport: this.transport,
     });
     if (response.status === 401 || response.status === 403) {
-      throw new ProviderError(PROVIDER_KIND.AUTH, '外部服务拒绝了密钥', 'upstream_auth');
+      throw new ProviderError(PROVIDER_KIND.AUTH, '外部向量服务拒绝了密钥', 'upstream_auth');
     }
     if (response.status === 429)
-      throw new ProviderError(PROVIDER_KIND.RATE_LIMIT, '外部服务繁忙', 'rate_limit');
+      throw new ProviderError(PROVIDER_KIND.RATE_LIMIT, '外部向量服务限流繁忙', 'rate_limit');
     if (response.status >= 500)
-      throw new ProviderError(PROVIDER_KIND.UPSTREAM, '外部服务暂时不可用', 'upstream');
+      throw new ProviderError(
+        PROVIDER_KIND.UPSTREAM,
+        `外部向量服务暂时不可用（HTTP ${response.status}）`,
+        'upstream',
+      );
     if (response.status < 200 || response.status >= 300) {
-      throw new ProviderError(PROVIDER_KIND.CONTRACT, '外部服务返回了无法识别的结果', 'status');
+      throw new ProviderError(
+        PROVIDER_KIND.CONTRACT,
+        `外部向量服务返回异常状态（HTTP ${response.status}）`,
+        'status',
+      );
     }
     let json: unknown;
     try {
       json = JSON.parse(response.body.toString('utf8')) as unknown;
     } catch {
-      throw new ProviderError(PROVIDER_KIND.CONTRACT, '外部服务返回了无法识别的结果', 'json');
+      throw new ProviderError(PROVIDER_KIND.CONTRACT, '外部向量服务返回了无法解析的 JSON', 'json');
     }
     const parsed = z
       .object({
@@ -151,7 +185,11 @@ export class EmbeddingService {
       })
       .safeParse(json);
     if (!parsed.success || parsed.data.data.length !== texts.length) {
-      throw new ProviderError(PROVIDER_KIND.CONTRACT, '外部服务返回了无法识别的结果', 'schema');
+      throw new ProviderError(
+        PROVIDER_KIND.CONTRACT,
+        '外部向量服务返回结构与请求切片数量不匹配',
+        'schema',
+      );
     }
     const ordered = [...parsed.data.data].sort((left, right) => left.index - right.index);
     return {

@@ -2,7 +2,11 @@ import { DB_EMBEDDING_DIMENSIONS } from '@geomix/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { EmbeddingService, fakeEmbedding } from '../infra/embedding';
 import type { PrismaService } from '../prisma/prisma.service';
-import { BrandFactIndexRunner } from './brand-fact-index.runner';
+import {
+  BRAND_FACT_INDEX_FAILED_AUDIT_ACTION,
+  BrandFactIndexRunner,
+  buildDirectFallbackSnippets,
+} from './brand-fact-index.runner';
 
 describe('BrandFactIndexRunner', () => {
   it('chunks and embeds >6000-char facts into vector(1024) chunks with explicit tenantId+brandId and marks READY', async () => {
@@ -335,5 +339,70 @@ describe('BrandFactIndexRunner', () => {
     expect(sqlStrings).toContain('0.08');
     expect(vectorHits.map((h) => h.factId)).toEqual(['fact_lineA_doc', 'fact_general_cred']);
     expect(vectorHits.some((h) => h.content.includes('LINEB_VECTOR_SECRET'))).toBe(false);
+  });
+
+  it('records AuditLog failure reason when indexing fails and preserves all 4 core cards in 6,000-char safe fallback (#448)', async () => {
+    const auditCreate = vi.fn(async () => ({ id: 'al_1' }));
+    const failUpdateMany = vi.fn(async () => ({ count: 4 }));
+    const prisma = {
+      base: {
+        brand: {
+          findFirst: vi.fn(async () => ({
+            id: 'brand_dpf',
+            facts: [
+              { id: 'f1', slot: 'PRODUCT_SPECS', title: '产品参数', content: 'A'.repeat(3070) },
+              { id: 'f2', slot: 'DIFFERENTIATORS', title: '差异卖点', content: 'B'.repeat(1550) },
+              { id: 'f3', slot: 'CREDENTIALS', title: '资质背书', content: 'C'.repeat(1561) },
+              { id: 'f4', slot: 'CASE_STUDIES', title: '客户案例', content: 'D'.repeat(1625) },
+            ],
+          })),
+        },
+        brandFact: { updateMany: failUpdateMany },
+      },
+      scoped: {
+        auditLog: { create: auditCreate },
+      },
+    } as unknown as PrismaService;
+
+    const brokenEmbedding = {
+      embed: vi.fn(async () => {
+        throw new Error('向量维度不匹配（实际 1536 维，需为 1024 维）');
+      }),
+    } as unknown as EmbeddingService;
+
+    const runner = new BrandFactIndexRunner(prisma, brokenEmbedding);
+    await expect(runner.process({ tenantId: 'tenant_1', brandId: 'brand_dpf' })).rejects.toThrow(
+      /向量维度不匹配/,
+    );
+    expect(auditCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          tenantId: 'tenant_1',
+          action: BRAND_FACT_INDEX_FAILED_AUDIT_ACTION,
+          payload: expect.objectContaining({
+            brandId: 'brand_dpf',
+            reason: expect.stringContaining('向量维度不匹配'),
+          }),
+        }),
+      }),
+    );
+
+    // Exact 7,806-char repro (3070 + 1550 + 1561 + 1625): all 4 core cards stay represented within 6,000 chars
+    const snippets = buildDirectFallbackSnippets([
+      { id: 'f1', slot: 'PRODUCT_SPECS', title: '产品参数', content: 'A'.repeat(3070) },
+      { id: 'f2', slot: 'DIFFERENTIATORS', title: '差异卖点', content: 'B'.repeat(1550) },
+      { id: 'f3', slot: 'CREDENTIALS', title: '资质背书', content: 'C'.repeat(1561) },
+      { id: 'f4', slot: 'CASE_STUDIES', title: '客户案例', content: 'D'.repeat(1625) },
+    ]);
+    expect(snippets.map((s) => s.slot)).toEqual([
+      'PRODUCT_SPECS',
+      'DIFFERENTIATORS',
+      'CREDENTIALS',
+      'CASE_STUDIES',
+    ]);
+    const totalInjected = snippets.reduce((sum, s) => sum + s.content.length, 0);
+    expect(totalInjected).toBe(6000);
+    expect(snippets.every((s) => s.content.length >= 800)).toBe(true);
+    expect(snippets.every((s) => s.source === 'direct')).toBe(true);
   });
 });

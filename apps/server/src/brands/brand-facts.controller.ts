@@ -64,6 +64,15 @@ export class BrandFactsController {
     );
   }
 
+  @Post(':id/facts/reindex')
+  @HttpCode(200)
+  @UseGuards(TenantActiveGuard)
+  async reindex(@Req() request: unknown, @Param('id') id: string) {
+    const auth = requireAuth(request);
+    const brandId = parseBrandId(id);
+    return ok(await this.brandFacts.reindexFacts(auth.tenantId, brandId));
+  }
+
   @Post(':id/facts/extract')
   @HttpCode(200)
   @UseGuards(TenantActiveGuard)

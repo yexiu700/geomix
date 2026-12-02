@@ -1058,6 +1058,7 @@ export type BrandFactsResponse = {
   totalChars: number;
   vectorIndexRequired: boolean;
   vectorIndexed: boolean;
+  indexError?: string | null;
   items: BrandFactRecord[];
 };
 

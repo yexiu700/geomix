@@ -9948,7 +9948,51 @@ input:not([class*='ant-']):hover {
   }
 }
 
-/* /brands — Fact Card Scope Selector */
+/* /brands — Fact Card Scope Selector & Index Failure Diagnostic Banner */
+.gm-brand-fact-index-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--gm-sp-3);
+  padding: var(--gm-sp-3) var(--gm-sp-4);
+  margin-bottom: var(--gm-sp-3);
+  border: 0;
+  border-left: 2px solid var(--gm-danger);
+  border-radius: var(--gm-radius-sm);
+  background: rgba(240, 100, 110, 0.08);
+}
+
+.gm-brand-fact-index-banner-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.gm-brand-fact-index-banner-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--gm-sp-2);
+  font-size: var(--gm-fs-sm);
+  line-height: var(--gm-lh-sm);
+  font-weight: 600;
+  color: var(--gm-fg-1);
+}
+
+.gm-brand-fact-index-banner-reason {
+  font-weight: 400;
+  color: var(--gm-danger);
+  word-break: break-word;
+}
+
+.gm-brand-fact-index-banner-fallback {
+  margin: 0;
+  font-size: var(--gm-fs-xs);
+  line-height: var(--gm-lh-xs);
+  color: var(--gm-fg-2);
+}
+
 .gm-brand-fact-scope-bar {
   display: flex;
   flex-direction: column;

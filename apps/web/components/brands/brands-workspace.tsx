@@ -97,6 +97,7 @@ export function BrandsWorkspace() {
 
   const [factsLoading, setFactsLoading] = useState(false);
   const [factsError, setFactsError] = useState<string | null>(null);
+  const [factsIndexError, setFactsIndexError] = useState<string | null>(null);
   const [facts, setFacts] = useState<BrandFactRecord[]>([]);
   const [truthSignedAt, setTruthSignedAt] = useState<string | null>(null);
 
@@ -128,6 +129,7 @@ export function BrandsWorkspace() {
       setFactsLoading(true);
       setMediaLoading(true);
       setFactsError(null);
+      setFactsIndexError(null);
       setMediaError(null);
       setFacts([]);
       setTruthSignedAt(null);
@@ -145,6 +147,7 @@ export function BrandsWorkspace() {
       if (factsRes.status === 'fulfilled') {
         setFacts(factsRes.value.items);
         setTruthSignedAt(factsRes.value.truthAgreementSignedAt);
+        setFactsIndexError(factsRes.value.indexError ?? null);
         setFactsError(null);
       } else {
         const msg =
@@ -178,6 +181,7 @@ export function BrandsWorkspace() {
       setFacts([]);
       setTruthSignedAt(null);
       setFactsError(null);
+      setFactsIndexError(null);
       setFactsLoading(false);
       setMediaItems([]);
       setMediaStorage(null);
@@ -243,6 +247,7 @@ export function BrandsWorkspace() {
         if (pollSeq !== loadSeqRef.current) return;
         setFacts(latest.items);
         setTruthSignedAt(latest.truthAgreementSignedAt);
+        setFactsIndexError(latest.indexError ?? null);
       } catch {
         // Ignore transient poll errors
       }
@@ -435,6 +440,7 @@ export function BrandsWorkspace() {
     if (activeBrandIdRef.current !== callbackBrandId) return;
     setFacts(res.items);
     setTruthSignedAt(res.truthAgreementSignedAt);
+    setFactsIndexError(res.indexError ?? null);
   };
 
   return (
@@ -570,6 +576,7 @@ export function BrandsWorkspace() {
             facts={facts}
             loading={factsLoading}
             error={factsError}
+            indexError={factsIndexError}
             truthSignedAt={truthSignedAt ?? activeBrand.truthAgreementSignedAt}
             readOnly={readOnly}
             demotePrimary={identityDirty}
