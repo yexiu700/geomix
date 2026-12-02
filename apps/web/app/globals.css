@@ -5660,25 +5660,25 @@ input:not([class*='ant-']):hover {
   gap: 6px;
   padding: 4px 8px;
   border-radius: var(--gm-radius-sm);
-  border: 1px solid var(--gm-line-1);
+  border: 0;
   background: var(--gm-bg-elevated);
   color: var(--gm-fg-2);
   font-size: 12px;
   cursor: pointer;
   transition:
-    border-color 140ms ease,
+    box-shadow 140ms ease,
     background-color 140ms ease,
     color 140ms ease;
 }
 
 .gm-brief-obs-tab:hover {
-  border-color: var(--gm-line-2);
+  background: var(--gm-selected-bg);
   color: var(--gm-fg-1);
 }
 
 .gm-brief-obs-tab-active {
-  border-color: var(--gm-phosphor);
-  background: var(--gm-bg-surface);
+  background: var(--gm-phosphor-a08);
+  box-shadow: var(--gm-glow-active);
   color: var(--gm-fg-1);
 }
 
