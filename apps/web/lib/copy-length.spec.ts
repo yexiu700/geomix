@@ -26,6 +26,8 @@ describe('copyLength', () => {
     expect(copyLength('llms.txt')).toBe(1);
     expect(copyLength('Near-Miss')).toBe(1);
     expect(copyLength('T+0 基准')).toBe(3);
+    expect(copyLength('Top-1 首推率')).toBe(4);
+    expect(copyLength('Top-3 占比')).toBe(3);
     expect(copyLength('声量（SoV）')).toBe(5);
   });
 

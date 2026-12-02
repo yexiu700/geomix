@@ -42,6 +42,10 @@ function makePublicReport(overrides?: Partial<PublicGeoRoiReportDto>): PublicGeo
         citationRate: 0.4,
         ownedCitationHits: 3100,
         ownedCitationRate: 0.25,
+        avgPosition: 1.9,
+        top1RatePct: 38.5,
+        top3RatePct: 62,
+        mrrScore: 49.4,
         confidenceLevel: 'HIGH',
         did: {
           treatmentDelta: 0.28,
@@ -58,6 +62,9 @@ function makePublicReport(overrides?: Partial<PublicGeoRoiReportDto>): PublicGeo
           citationRate: 0.45,
           ownedCitationRate: 0.3,
           avgPosition: 1.8,
+          top1RatePct: 45,
+          top3RatePct: 68,
+          mrrScore: 55.2,
           mentionWilson: {
             hits: 4500,
             trials: 6000,
@@ -76,6 +83,9 @@ function makePublicReport(overrides?: Partial<PublicGeoRoiReportDto>): PublicGeo
           citationRate: 0.35,
           ownedCitationRate: 0.2,
           avgPosition: 2.3,
+          top1RatePct: 30,
+          top3RatePct: 54,
+          mrrScore: 42.1,
           mentionWilson: {
             hits: 2080,
             trials: 3200,
@@ -94,6 +104,9 @@ function makePublicReport(overrides?: Partial<PublicGeoRoiReportDto>): PublicGeo
           citationRate: 0.36,
           ownedCitationRate: 0.21,
           avgPosition: 2.5,
+          top1RatePct: 35,
+          top3RatePct: 58,
+          mrrScore: 45.8,
           mentionWilson: {
             hits: 2100,
             trials: 3200,
@@ -210,9 +223,16 @@ describe('PublicRoiReportView (#372 standalone unauthenticated share page)', () 
       '2026-10-01 ~ 2026-10-31',
     );
     expect(screen.getByTestId('public-roi-overview').textContent).toContain('12,400');
+    expect(screen.getByTestId('public-roi-kpi-top1').textContent).toContain('Top-1 Share');
+    expect(screen.getByTestId('public-roi-kpi-top1').textContent).toContain('38.5%');
+    expect(screen.getByTestId('public-roi-kpi-top1').textContent).toContain(
+      'Top-3 62.0% · Avg Rank #1.9 · Rank Score 49.4',
+    );
     expect(screen.getByTestId('public-roi-did-card').textContent).toContain('+24.0pp');
     expect(screen.getByTestId('public-roi-engines').textContent).toContain('Doubao');
     expect(screen.getByTestId('public-roi-engines').textContent).toContain('Qwen (Tongyi)');
+    expect(screen.getByTestId('public-roi-engines').textContent).toContain('Rank Score (0-100)');
+    expect(screen.getByTestId('public-roi-engines').textContent).toContain('55.2');
     expect(screen.getByTestId('public-roi-near-miss').textContent).toContain(
       'Opened, Not Cited (Tier 1)',
     );
@@ -262,7 +282,15 @@ describe('PublicRoiReportView (#372 standalone unauthenticated share page)', () 
       '由 GeoMix 提供支持',
     );
     expect(screen.getByTestId('public-roi-print-btn').textContent).toContain('打印 / 保存 PDF');
+    expect(screen.getByTestId('public-roi-kpi-top1').textContent).toContain('Top-1 首推率');
+    expect(screen.getByTestId('public-roi-kpi-top1').textContent).toContain(
+      'Top-3 占比 62.0% · 均位 #1.9 · 顺位加权分 49.4',
+    );
     expect(screen.getByTestId('public-roi-engines').textContent).toContain('豆包');
+    expect(screen.getByTestId('public-roi-engines').textContent).toContain('顺位加权分（0–100）');
+    expect(screen.getByTestId('public-roi-engines').textContent).toContain(
+      '#1=100、#2=50、#3=33、正文提及无名次=15、未提及=0',
+    );
     expect(screen.getByTestId('public-roi-near-miss').textContent).toContain(
       'AI 点开未引用（Tier 1）',
     );

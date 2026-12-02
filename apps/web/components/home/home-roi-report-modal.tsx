@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  MRR_SCORE_TOOLTIP_ZH,
   SUPPORTED_LOCALES,
   SUPPORTED_LOCALE_CODES,
   formatShanghaiDateTime,
@@ -712,6 +713,37 @@ export function HomeRoiReportModal({
                         {formatSafeCount(selectedReport.summary.overview.mentionWilson.trials)}
                       </div>
                     </div>
+
+                    {typeof selectedReport.summary.overview.top1RatePct === 'number' ? (
+                      <div className="gm-roi-kpi-tile" data-testid="roi-report-kpi-top1">
+                        <div className="gm-roi-kpi-label">
+                          Top-1 首推率{' '}
+                          <Explain text={MRR_SCORE_TOOLTIP_ZH} label="顺位加权分口径" />
+                        </div>
+                        <div className="gm-num gm-roi-kpi-value">
+                          {selectedReport.summary.overview.totalObservations > 0
+                            ? `${selectedReport.summary.overview.top1RatePct.toFixed(1)}%`
+                            : '—'}
+                        </div>
+                        <div className="gm-num gm-roi-kpi-sub">
+                          {selectedReport.summary.overview.totalObservations > 0
+                            ? `Top-3 占比 ${
+                                typeof selectedReport.summary.overview.top3RatePct === 'number'
+                                  ? `${selectedReport.summary.overview.top3RatePct.toFixed(1)}%`
+                                  : '—'
+                              } · 均位 ${
+                                typeof selectedReport.summary.overview.avgPosition === 'number'
+                                  ? `#${selectedReport.summary.overview.avgPosition.toFixed(1)}`
+                                  : '—'
+                              }${
+                                typeof selectedReport.summary.overview.mrrScore === 'number'
+                                  ? ` · 顺位分 ${selectedReport.summary.overview.mrrScore.toFixed(1)}`
+                                  : ''
+                              }`
+                            : '暂无有效观测'}
+                        </div>
+                      </div>
+                    ) : null}
 
                     <div className="gm-roi-kpi-tile">
                       <div className="gm-roi-kpi-label">对照组 DiD 净增益</div>

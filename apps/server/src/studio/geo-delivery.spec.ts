@@ -824,6 +824,9 @@ describe('GeoDeliveryService v2.1 auto-retest & ActionHome distributionSummary',
           visibilityPct: 45,
           shareOfVoice: { brandSharePct: 30 },
           avgPosition: 2.3,
+          top1RatePct: 20,
+          top3RatePct: 40,
+          mrrScore: 31.7,
           ownedCitationRatePct: 20,
           completedChecks: 10,
         },
@@ -832,6 +835,11 @@ describe('GeoDeliveryService v2.1 auto-retest & ActionHome distributionSummary',
 
     const service = new GeoDeliveryService(prisma, brands, visibility);
     const home = await service.getActionHome('brand_1', { market: 'GLOBAL', days: 14 });
+
+    expect(home.health.avgPosition).toBe(2.3);
+    expect(home.health.top1RatePct).toBe(20);
+    expect(home.health.top3RatePct).toBe(40);
+    expect(home.health.mrrScore).toBe(31.7);
 
     const alerts = home.distributionSummary!.crawlAlerts;
     expect(alerts).toHaveLength(5);

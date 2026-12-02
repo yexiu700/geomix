@@ -126,6 +126,9 @@ export type GeoRoiReportEngineMetric = {
   citationRate: number;
   ownedCitationRate: number;
   avgPosition: number | null;
+  top1RatePct?: number;
+  top3RatePct?: number;
+  mrrScore?: number;
   mentionWilson: WilsonInterval;
 };
 
@@ -190,6 +193,10 @@ export type GeoRoiReportSummaryDto = {
     citationRate: number;
     ownedCitationHits: number;
     ownedCitationRate: number;
+    avgPosition?: number | null;
+    top1RatePct?: number;
+    top3RatePct?: number;
+    mrrScore?: number;
     confidenceLevel: ConfidenceLevel;
     did: DifferenceInDifferencesResult | null;
     simulatedObservations?: number;
@@ -366,6 +373,16 @@ export function sanitizeSummaryForPublicReport(
       citationRate: summary.overview.citationRate,
       ownedCitationHits: summary.overview.ownedCitationHits,
       ownedCitationRate: summary.overview.ownedCitationRate,
+      ...(summary.overview.avgPosition !== undefined
+        ? { avgPosition: summary.overview.avgPosition }
+        : {}),
+      ...(summary.overview.top1RatePct !== undefined
+        ? { top1RatePct: summary.overview.top1RatePct }
+        : {}),
+      ...(summary.overview.top3RatePct !== undefined
+        ? { top3RatePct: summary.overview.top3RatePct }
+        : {}),
+      ...(summary.overview.mrrScore !== undefined ? { mrrScore: summary.overview.mrrScore } : {}),
       confidenceLevel: summary.overview.confidenceLevel,
       did: summary.overview.did ? pickDid(summary.overview.did) : null,
     },
@@ -376,6 +393,9 @@ export function sanitizeSummaryForPublicReport(
       citationRate: item.citationRate,
       ownedCitationRate: item.ownedCitationRate,
       avgPosition: item.avgPosition,
+      ...(item.top1RatePct !== undefined ? { top1RatePct: item.top1RatePct } : {}),
+      ...(item.top3RatePct !== undefined ? { top3RatePct: item.top3RatePct } : {}),
+      ...(item.mrrScore !== undefined ? { mrrScore: item.mrrScore } : {}),
       mentionWilson: pickWilsonInterval(item.mentionWilson),
     })),
     nearMiss: {

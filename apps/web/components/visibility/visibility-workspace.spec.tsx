@@ -192,6 +192,9 @@ const CN_OVERVIEW_RES: VisibilityOverviewResponse = {
     mentionedChecks: 3,
     visibilityPct: 75,
     avgPosition: 1.5,
+    top1RatePct: 50,
+    top3RatePct: 75,
+    mrrScore: 62.5,
     sentimentSummary: {
       positive: 2,
       neutral: 1,
@@ -240,8 +243,20 @@ const CN_OVERVIEW_RES: VisibilityOverviewResponse = {
       mentionedChecks: 2,
       visibilityPct: 100,
       avgPosition: 1,
+      top1RatePct: 100,
+      top3RatePct: 100,
+      mrrScore: 100,
     },
-    { engine: 'doubao', completedChecks: 2, mentionedChecks: 1, visibilityPct: 50, avgPosition: 2 },
+    {
+      engine: 'doubao',
+      completedChecks: 2,
+      mentionedChecks: 1,
+      visibilityPct: 50,
+      avgPosition: 2,
+      top1RatePct: 0,
+      top3RatePct: 50,
+      mrrScore: 25,
+    },
   ],
 };
 
@@ -2075,5 +2090,90 @@ describe('VisibilityWorkspace 3-Tab dual-market UI', () => {
     expect(window.location.search).toContain('tab=runs');
     expect(window.location.search).toContain('runId=vrun_jump_1');
     expect(window.location.search).toContain('observationId=obs_cn_target');
+  });
+
+  it('displays Top-1 首推率 primary KPI with Top-3/均位 caption and multi-engine / multi-product-line MRR rank score tables (#443)', async () => {
+    window.history.replaceState({}, '', '/visibility?brandId=brand_dual_1&market=CN');
+    useWorkspaceStore.setState({
+      brands: [DUAL_BRAND],
+      brandsLoading: false,
+      brandsLoaded: true,
+      brandsError: null,
+      activeBrandId: 'brand_dual_1',
+      activeMarket: 'CN',
+      contextEpoch: 1,
+    });
+
+    const overviewWithLines: VisibilityOverviewResponse = {
+      ...CN_OVERVIEW_RES,
+      metrics: {
+        ...CN_OVERVIEW_RES.metrics,
+        completedChecks: 20,
+        mentionedChecks: 10,
+        visibilityPct: 50,
+        avgPosition: 1.8,
+        top1RatePct: 25,
+        top3RatePct: 45,
+        mrrScore: 36,
+      },
+      byProductLine: [
+        {
+          productLineId: 'pl_a',
+          productLineName: '头戴降噪线',
+          completedChecks: 10,
+          mentionedChecks: 5,
+          visibilityPct: 50,
+          avgPosition: 1.8,
+          top1RatePct: 40,
+          top3RatePct: 40,
+          mrrScore: 42,
+        },
+        {
+          productLineId: 'pl_b',
+          productLineName: '开放运动线',
+          completedChecks: 10,
+          mentionedChecks: 5,
+          visibilityPct: 50,
+          avgPosition: 1.8,
+          top1RatePct: 10,
+          top3RatePct: 50,
+          mrrScore: 30,
+        },
+      ],
+    };
+
+    vi.spyOn(visibilityApi, 'fetchVisibilityOverview').mockResolvedValue(overviewWithLines);
+    vi.spyOn(visibilityApi, 'fetchVisibilityEngines').mockResolvedValue(CN_ENGINES_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityRuns').mockResolvedValue(SAMPLE_RUNS_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityRunDetail').mockResolvedValue(SAMPLE_RUN_DETAIL);
+    vi.spyOn(visibilityApi, 'fetchVisibilityCitations').mockResolvedValue(SAMPLE_CITATIONS_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityOpportunities').mockResolvedValue(SAMPLE_OPPS_RES);
+    vi.spyOn(briefsApi, 'fetchBriefs').mockResolvedValue({ total: 0, items: [] });
+
+    render(
+      <ConsoleProvider value={makeConsoleContext()}>
+        <VisibilityWorkspace />
+      </ConsoleProvider>,
+    );
+
+    const posCard = await screen.findByTestId('visibility-kpi-position');
+    expect(posCard.textContent).toContain('Top-1 首推率');
+    expect(posCard.textContent).toContain('25.0%');
+    expect(posCard.textContent).toContain('Top-3 占比 45.0% · 均位 #1.8');
+
+    const rankSection = screen.getByTestId('visibility-rank-comparison');
+    expect(rankSection.textContent).toContain('顺位加权分（0–100）');
+
+    const engineBlock = screen.getByTestId('visibility-rank-by-engine');
+    expect(engineBlock.textContent).toContain('DeepSeek');
+    expect(engineBlock.textContent).toContain('100.0');
+    expect(engineBlock.textContent).toContain('豆包');
+    expect(engineBlock.textContent).toContain('25.0');
+
+    const lineBlock = screen.getByTestId('visibility-rank-by-product-line');
+    expect(lineBlock.textContent).toContain('头戴降噪线');
+    expect(lineBlock.textContent).toContain('42.0');
+    expect(lineBlock.textContent).toContain('开放运动线');
+    expect(lineBlock.textContent).toContain('30.0');
   });
 });

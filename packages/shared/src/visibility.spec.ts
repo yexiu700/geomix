@@ -20,9 +20,14 @@ import {
   classifyCitationSource,
   cleanCitationTitle,
   computeAvgPosition,
+  computeMrrScore,
+  computePositionMetrics,
   computeSentimentSummary,
   computeShareOfVoice,
+  computeTop1RatePct,
+  computeTop3RatePct,
   computeVisibilityPct,
+  MRR_MENTIONED_NO_RANK_SCORE,
   extractEvidencePassages,
   extractStructuredRecommendationItems,
   filterKeywordsForVisibilityProfile,
@@ -1852,5 +1857,144 @@ describe('Issue #442 — noise citation URL filtering (Google Shopping / opaque 
     expect(metrics.ownedCitations).toBe(2);
     expect(metrics.ownedCitationRatePct).toBe(66.7);
     expect(metrics.topDomains.map((d) => d.domain)).toEqual(['brand.example.com', 'rtings.com']);
+  });
+});
+
+describe('Issue #443 — position metrics upgrade (top1RatePct, top3RatePct, mrrScore 0-100)', () => {
+  it('handles empty completedChecks = 0 cleanly without NaN', () => {
+    expect(computeTop1RatePct([])).toBe(0);
+    expect(computeTop3RatePct([])).toBe(0);
+    expect(computeMrrScore([])).toBe(0);
+    expect(computePositionMetrics([])).toEqual({
+      avgPosition: null,
+      top1RatePct: 0,
+      top3RatePct: 0,
+      mrrScore: 0,
+    });
+  });
+
+  it('scores #1..#5, mentioned-without-rank (0.15 -> 15), and unmentioned (0) accurately with 1-decimal rounding', () => {
+    expect(MRR_MENTIONED_NO_RANK_SCORE).toBe(0.15);
+
+    // Individual rank unit checks (#1=100, #2=50, #3=33.3, #4=25, #5=20, no-rank=15, !mentioned=0)
+    expect(computeMrrScore([{ mentioned: true, position: 1 }])).toBe(100);
+    expect(computeMrrScore([{ mentioned: true, position: 2 }])).toBe(50);
+    expect(computeMrrScore([{ mentioned: true, position: 3 }])).toBe(33.3);
+    expect(computeMrrScore([{ mentioned: true, position: 4 }])).toBe(25);
+    expect(computeMrrScore([{ mentioned: true, position: 5 }])).toBe(20);
+    expect(computeMrrScore([{ mentioned: true, position: null }])).toBe(15);
+    expect(computeMrrScore([{ mentioned: true, position: undefined }])).toBe(15);
+    expect(computeMrrScore([{ mentioned: false, position: null }])).toBe(0);
+    // Dirty row where !mentioned but position=1 MUST still score 0 and NOT count toward top1/top3
+    expect(computePositionMetrics([{ mentioned: false, position: 1 }])).toEqual({
+      avgPosition: null,
+      top1RatePct: 0,
+      top3RatePct: 0,
+      mrrScore: 0,
+    });
+
+    // Mixed batch across all 7 cases (N = 7):
+    // top1 = 1/7 = 14.2857% -> 14.3
+    // top3 = 3/7 = 42.8571% -> 42.9
+    // mrr sum = 1 + 0.5 + 1/3 + 0.25 + 0.2 + 0.15 + 0 = 2.433333... -> /7 * 100 = 34.7619 -> 34.8
+    // avgPosition (valid mentioned ranks #1..#5) = (1+2+3+4+5)/5 = 3.0
+    const mixed = [
+      { mentioned: true, position: 1 },
+      { mentioned: true, position: 2 },
+      { mentioned: true, position: 3 },
+      { mentioned: true, position: 4 },
+      { mentioned: true, position: 5 },
+      { mentioned: true, position: null },
+      { mentioned: false, position: null },
+    ];
+    expect(computePositionMetrics(mixed)).toEqual({
+      avgPosition: 3,
+      top1RatePct: 14.3,
+      top3RatePct: 42.9,
+      mrrScore: 34.8,
+    });
+  });
+
+  it('eliminates survivor bias when 1/40 hits #1 vs 32/40 hitting #1-#2 and matches PRD line A vs B example', () => {
+    const survivorBiasObs = [
+      { mentioned: true, position: 1 },
+      ...Array.from({ length: 39 }, () => ({ mentioned: false, position: null })),
+    ];
+    const survivor = computePositionMetrics(survivorBiasObs);
+    expect(survivor.avgPosition).toBe(1);
+    expect(survivor.top1RatePct).toBe(2.5);
+    expect(survivor.top3RatePct).toBe(2.5);
+    expect(survivor.mrrScore).toBe(2.5);
+
+    const strongObs = [
+      ...Array.from({ length: 16 }, () => ({ mentioned: true, position: 1 })),
+      ...Array.from({ length: 16 }, () => ({ mentioned: true, position: 2 })),
+      ...Array.from({ length: 8 }, () => ({ mentioned: false, position: null })),
+    ];
+    const strong = computePositionMetrics(strongObs);
+    expect(strong.avgPosition).toBe(1.5);
+    expect(strong.top1RatePct).toBe(40);
+    expect(strong.top3RatePct).toBe(80);
+    expect(strong.mrrScore).toBe(60); // (16*1 + 16*0.5)/40 * 100 = 60.0
+
+    // Line B: 38 checks, 5 at #1 -> 13.2% top1
+    const lineBObs = [
+      ...Array.from({ length: 5 }, () => ({ mentioned: true, position: 1 })),
+      ...Array.from({ length: 33 }, () => ({ mentioned: false, position: null })),
+    ];
+    expect(computeTop1RatePct(lineBObs)).toBe(13.2);
+  });
+
+  it('outputs top1RatePct, top3RatePct, and mrrScore in recomputeRunMetrics while keeping avgPosition backward-compatible', () => {
+    const metrics = recomputeRunMetrics(
+      [
+        {
+          status: 'SUCCESS',
+          brandMentioned: true,
+          brandPosition: 1,
+          brandSentiment: 'positive',
+          citations: [],
+        },
+        {
+          status: 'SUCCESS',
+          brandMentioned: true,
+          brandPosition: 3,
+          brandSentiment: 'neutral',
+          citations: [],
+        },
+        {
+          status: 'SUCCESS',
+          brandMentioned: true,
+          brandPosition: null,
+          brandSentiment: 'positive',
+          citations: [],
+        },
+        {
+          status: 'SUCCESS',
+          brandMentioned: false,
+          brandPosition: null,
+          brandSentiment: null,
+          citations: [],
+        },
+        {
+          status: 'FAILED',
+          brandMentioned: true,
+          brandPosition: 1,
+          brandSentiment: 'positive',
+          citations: [],
+        },
+      ],
+      { brandName: 'BrandX', ownedDomains: ['brandx.example'], competitors: [] },
+    );
+
+    // 4 completed checks: #1, #3, no-rank(0.15), unmentioned(0)
+    // avgPosition = (1 + 3) / 2 = 2.0
+    // top1 = 1/4 = 25.0%, top3 = 2/4 = 50.0%
+    // mrr = (1 + 1/3 + 0.15 + 0) / 4 * 100 = 37.0833 -> 37.1
+    expect(metrics.completedChecks).toBe(4);
+    expect(metrics.avgPosition).toBe(2);
+    expect(metrics.top1RatePct).toBe(25);
+    expect(metrics.top3RatePct).toBe(50);
+    expect(metrics.mrrScore).toBe(37.1);
   });
 });

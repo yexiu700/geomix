@@ -654,4 +654,59 @@ describe('RoiReportHtmlRenderer (#369)', () => {
     expect(enHtml).toContain('simulated collector observations');
     expect(enHtml).not.toMatch(/[\u4E00-\u9FFF]/);
   });
+
+  it('renders Top-1 primary KPI card and engine Top-1/Top-3/MRR columns with bilingual formula footnote (#443)', () => {
+    const base = buildRichSummary();
+    const upgraded: GeoRoiReportSummaryDto = {
+      ...base,
+      overview: {
+        ...base.overview,
+        avgPosition: 1.8,
+        top1RatePct: 40,
+        top3RatePct: 60,
+        mrrScore: 48.5,
+      },
+      byEngine: [
+        {
+          ...base.byEngine[0]!,
+          top1RatePct: 50,
+          top3RatePct: 70,
+          mrrScore: 56.5,
+        },
+        {
+          ...base.byEngine[1]!,
+          top1RatePct: 30,
+          top3RatePct: 50,
+          mrrScore: 40.5,
+        },
+      ],
+    };
+
+    const zhHtml = renderRoiReportHtml(
+      makeInput({
+        locale: 'zh-CN',
+        market: 'CN',
+        title: '星辰存储顺位升级月报',
+        brandName: '星辰存储',
+        category: '家用 NAS 存储',
+        summary: upgraded,
+      }),
+    );
+    expect(zhHtml).toContain('Top-1 首推率');
+    expect(zhHtml).toContain('40.0%');
+    expect(zhHtml).toContain('Top-3 占比 60.0% · 均位 #1.8 · 顺位加权分 48.5');
+    expect(zhHtml).toContain('顺位加权分（0–100）');
+    expect(zhHtml).toContain('56.5');
+    expect(zhHtml).toContain('#1=100、#2=50、#3=33、正文提及无名次=15、未提及=0');
+
+    const enHtml = renderRoiReportHtml(
+      makeInput({ locale: 'en-US', market: 'GLOBAL', summary: upgraded }),
+    );
+    expect(enHtml).toContain('Top-1 Share');
+    expect(enHtml).toContain('40.0%');
+    expect(enHtml).toContain('Top-3 60.0% · Avg Rank #1.8 · Rank Score 48.5');
+    expect(enHtml).toContain('Rank Score (0-100)');
+    expect(enHtml).toContain('56.5');
+    expect(enHtml).not.toMatch(/[\u4E00-\u9FFF]/);
+  });
 });

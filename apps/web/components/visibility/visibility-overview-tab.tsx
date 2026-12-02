@@ -9,6 +9,7 @@ import type {
   VisibilitySentiment,
 } from '@geomix/shared';
 import {
+  MRR_SCORE_TOOLTIP_ZH,
   VISIBILITY_ENGINE_LABELS,
   VISIBILITY_SENTIMENT_LABELS,
   VISIBILITY_SENTIMENTS,
@@ -90,6 +91,23 @@ export function VisibilityOverviewTab({
     totalMarketEngines > 0 && availableMarketEngines < totalMarketEngines;
   const hasSimulatedObservations = Boolean(metrics?.hasSimulatedObservations);
 
+  const rankEngineRows = (overview?.byEngine ?? [])
+    .filter((item) => item.completedChecks > 0)
+    .slice()
+    .sort(
+      (a, b) =>
+        (b.mrrScore ?? -1) - (a.mrrScore ?? -1) ||
+        (b.top1RatePct ?? -1) - (a.top1RatePct ?? -1) ||
+        b.visibilityPct - a.visibilityPct,
+    );
+  const rankProductLineRows = (overview?.byProductLine ?? []).filter(
+    (item) => item.completedChecks > 0,
+  );
+  const posAvgText =
+    metrics?.avgPosition !== null && metrics?.avgPosition !== undefined
+      ? `#${metrics.avgPosition.toFixed(1)}`
+      : '—';
+
   const kpiItems: KpiStripItem[] = [
     {
       key: 'mention',
@@ -118,13 +136,14 @@ export function VisibilityOverviewTab({
     {
       key: 'position',
       testId: 'visibility-kpi-position',
-      label: '平均顺位',
-      value:
-        metrics?.avgPosition !== null && metrics?.avgPosition !== undefined
-          ? `#${metrics.avgPosition.toFixed(1)}`
-          : '—',
-      tone: metrics?.avgPosition != null ? 'warning' : 'neutral',
-      caption: '结构化推荐清单平均位次',
+      label: 'Top-1 首推率',
+      value: completedChecks > 0 ? formatPct(metrics?.top1RatePct) : '—',
+      progressPct: completedChecks > 0 ? (metrics?.top1RatePct ?? 0) : undefined,
+      tone: completedChecks > 0 ? 'warning' : 'neutral',
+      caption:
+        completedChecks > 0
+          ? `Top-3 占比 ${formatPct(metrics?.top3RatePct)} · 均位 ${posAvgText}`
+          : '暂无有效观测',
     },
     {
       key: 'owned',
@@ -362,6 +381,133 @@ export function VisibilityOverviewTab({
           </Section>
         ) : null}
       </div>
+
+      {/* Multi-engine & multi-product-line MRR rank score comparison (#443) */}
+      {rankEngineRows.length > 0 || rankProductLineRows.length > 0 ? (
+        <Section
+          variant="card"
+          data-testid="visibility-rank-comparison"
+          title="顺位对比"
+          actions={
+            <div className="gm-vis-chart-meta">
+              <span className="gm-vis-chart-unit">顺位加权分（0–100）</span>
+              <span className="gm-vis-chart-range gm-num">近 {days} 天</span>
+              <Explain text={MRR_SCORE_TOOLTIP_ZH} label="顺位加权分说明" />
+            </div>
+          }
+        >
+          <div className="gm-vis-rank-stack">
+            {rankEngineRows.length > 0 ? (
+              <div className="gm-vis-rank-group" data-testid="visibility-rank-by-engine">
+                {rankProductLineRows.length > 0 ? (
+                  <div className="gm-vis-rank-subtitle">多引擎顺位对比</div>
+                ) : null}
+                <div className="gm-vis-rank-table-wrap">
+                  <table className="gm-vis-rank-table">
+                    <thead>
+                      <tr>
+                        <th className="gm-vis-rank-col-name">引擎</th>
+                        <th className="gm-vis-rank-col-num">提及率</th>
+                        <th className="gm-vis-rank-col-num">Top-1 首推率</th>
+                        <th className="gm-vis-rank-col-num">Top-3 占比</th>
+                        <th className="gm-vis-rank-col-score">
+                          <span className="gm-vis-rank-th-inline">
+                            <span>顺位加权分（0–100）</span>
+                            <Explain text={MRR_SCORE_TOOLTIP_ZH} label="顺位加权分口径" />
+                          </span>
+                        </th>
+                        <th className="gm-vis-rank-col-num">均位</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rankEngineRows.map((row) => {
+                        const isSelected = selectedEngine === row.engine;
+                        return (
+                          <tr
+                            key={row.engine}
+                            className={isSelected ? 'gm-vis-rank-row--active' : undefined}
+                          >
+                            <td className="gm-vis-rank-name">
+                              <TruncText
+                                text={VISIBILITY_ENGINE_LABELS[row.engine] ?? row.engine}
+                                lines={1}
+                              />
+                            </td>
+                            <td className="gm-num gm-vis-rank-num">
+                              {formatPct(row.visibilityPct)}
+                            </td>
+                            <td className="gm-num gm-vis-rank-num gm-vis-rank-top1">
+                              {typeof row.top1RatePct === 'number'
+                                ? formatPct(row.top1RatePct)
+                                : '—'}
+                            </td>
+                            <td className="gm-num gm-vis-rank-num">
+                              {typeof row.top3RatePct === 'number'
+                                ? formatPct(row.top3RatePct)
+                                : '—'}
+                            </td>
+                            <td className="gm-num gm-vis-rank-num gm-vis-rank-mrr">
+                              {typeof row.mrrScore === 'number' ? row.mrrScore.toFixed(1) : '—'}
+                            </td>
+                            <td className="gm-num gm-vis-rank-num">
+                              {row.avgPosition !== null ? `#${row.avgPosition.toFixed(1)}` : '—'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : null}
+
+            {rankProductLineRows.length > 0 ? (
+              <div className="gm-vis-rank-group" data-testid="visibility-rank-by-product-line">
+                <div className="gm-vis-rank-subtitle">多产品线顺位对比</div>
+                <div className="gm-vis-rank-table-wrap">
+                  <table className="gm-vis-rank-table">
+                    <thead>
+                      <tr>
+                        <th className="gm-vis-rank-col-name">产品线</th>
+                        <th className="gm-vis-rank-col-num">提及率</th>
+                        <th className="gm-vis-rank-col-num">Top-1 首推率</th>
+                        <th className="gm-vis-rank-col-num">Top-3 占比</th>
+                        <th className="gm-vis-rank-col-score">
+                          <span className="gm-vis-rank-th-inline">
+                            <span>顺位加权分（0–100）</span>
+                            <Explain text={MRR_SCORE_TOOLTIP_ZH} label="顺位加权分口径" />
+                          </span>
+                        </th>
+                        <th className="gm-vis-rank-col-num">均位</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rankProductLineRows.map((row) => (
+                        <tr key={row.productLineId ?? '__general__'}>
+                          <td className="gm-vis-rank-name">
+                            <TruncText text={row.productLineName} lines={1} />
+                          </td>
+                          <td className="gm-num gm-vis-rank-num">{formatPct(row.visibilityPct)}</td>
+                          <td className="gm-num gm-vis-rank-num gm-vis-rank-top1">
+                            {formatPct(row.top1RatePct)}
+                          </td>
+                          <td className="gm-num gm-vis-rank-num">{formatPct(row.top3RatePct)}</td>
+                          <td className="gm-num gm-vis-rank-num gm-vis-rank-mrr">
+                            {row.mrrScore.toFixed(1)}
+                          </td>
+                          <td className="gm-num gm-vis-rank-num">
+                            {row.avgPosition !== null ? `#${row.avgPosition.toFixed(1)}` : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </Section>
+      ) : null}
 
       {/* GEO Writing Briefs Slot (M3 Ready) */}
       <Section

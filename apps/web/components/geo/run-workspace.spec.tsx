@@ -99,6 +99,9 @@ function makeRunDetail(observations: VisibilityObservationRecord[]): VisibilityR
         entries: [{ name: 'ARZOPA', isBrand: true, mentions: 1, sharePct: 100 }],
       },
       avgPosition: 1,
+      top1RatePct: 100,
+      top3RatePct: 100,
+      mrrScore: 100,
       sentimentSummary: {
         positive: 1,
         neutral: 0,
@@ -378,5 +381,13 @@ describe('RunWorkspace observation detail & fidelity (#191, #217)', () => {
     fireEvent.click(options[0]!);
     expect(screen.getByTestId('observation-card-obs_first')).toBeTruthy();
     expect(onSelect).toHaveBeenCalledWith('obs_first');
+  });
+
+  it('displays Top-1 首推率 primary with Top-3 占比, 均位, and MRR rank score caption (#443)', () => {
+    const obs = makeObservation({ id: 'obs_pos_1', brandPosition: 1 });
+    renderWorkspace([obs]);
+
+    expect(screen.getByText('Top-1 首推率')).toBeTruthy();
+    expect(document.body.textContent).toContain('Top-3 占比 100.0% · 均位 #1.0 · 顺位分 100.0');
   });
 });

@@ -381,4 +381,123 @@ describe('VisibilityAnalyticsService multi-product-line "All" aggregation (#435)
       'vertexaisearch.cloud.google.com',
     );
   });
+
+  it('returns top1RatePct, top3RatePct, mrrScore across metrics, byEngine, and multi-product-line byProductLine (#443)', async () => {
+    const now = new Date();
+    const observations = [
+      {
+        id: 'obs_1',
+        brandMarketId: 'bm_cn',
+        engine: 'deepseek',
+        status: 'SUCCESS',
+        collectorKind: 'llm_api',
+        promptText: '旗舰降噪耳机推荐',
+        answerText: '声界旗舰Pro 排名第一。',
+        brandMentioned: true,
+        brandPosition: 1,
+        brandSentiment: 'positive',
+        competitorHits: [],
+        checkedAt: now,
+        createdAt: now,
+        citations: [],
+        run: { productLineId: 'pl_a' },
+      },
+      {
+        id: 'obs_2',
+        brandMarketId: 'bm_cn',
+        engine: 'deepseek',
+        status: 'SUCCESS',
+        collectorKind: 'llm_api',
+        promptText: '蓝牙耳机降噪实测',
+        answerText: '文中提及声界但未给出名次。',
+        brandMentioned: true,
+        brandPosition: null,
+        brandSentiment: 'neutral',
+        competitorHits: [],
+        checkedAt: now,
+        createdAt: now,
+        citations: [],
+        run: { productLineId: 'pl_a' },
+      },
+      {
+        id: 'obs_3',
+        brandMarketId: 'bm_cn',
+        engine: 'doubao',
+        status: 'SUCCESS',
+        collectorKind: 'llm_api',
+        promptText: '开放式运动耳机推荐',
+        answerText: '1. 竞品通用 2. 声界开放式运动线',
+        brandMentioned: true,
+        brandPosition: 2,
+        brandSentiment: 'positive',
+        competitorHits: [],
+        checkedAt: now,
+        createdAt: now,
+        citations: [],
+        run: { productLineId: 'pl_b' },
+      },
+      {
+        id: 'obs_4',
+        brandMarketId: 'bm_cn',
+        engine: 'doubao',
+        status: 'SUCCESS',
+        collectorKind: 'llm_api',
+        promptText: '跑步耳机横评',
+        answerText: '仅推荐竞品通用。',
+        brandMentioned: false,
+        brandPosition: null,
+        brandSentiment: null,
+        competitorHits: [],
+        checkedAt: now,
+        createdAt: now,
+        citations: [],
+        run: { productLineId: 'pl_b' },
+      },
+    ];
+
+    const { service } = buildAnalyticsService({
+      productLines: [
+        { id: 'pl_a', name: '头戴降噪线' },
+        { id: 'pl_b', name: '开放式运动线' },
+      ],
+      observations,
+    });
+
+    const overview = await runInTenant('tenant_a', () =>
+      service.overview('brand_1', { market: 'CN', days: 30 }),
+    );
+    // Overall: 4 checks -> #1 (1.0), mentioned no-rank (0.15), #2 (0.5), unmentioned (0) -> MRR = 1.65/4*100 = 41.3
+    expect(overview.metrics.avgPosition).toBe(1.5);
+    expect(overview.metrics.top1RatePct).toBe(25);
+    expect(overview.metrics.top3RatePct).toBe(50);
+    expect(overview.metrics.mrrScore).toBe(41.3);
+
+    const deepseek = overview.byEngine?.find((e) => e.engine === 'deepseek');
+    const doubao = overview.byEngine?.find((e) => e.engine === 'doubao');
+    expect(deepseek).toMatchObject({ top1RatePct: 50, top3RatePct: 50, mrrScore: 57.5 });
+    expect(doubao).toMatchObject({ top1RatePct: 0, top3RatePct: 50, mrrScore: 25 });
+
+    // Multi-product-line breakdown present in "All lines" view
+    expect(overview.byProductLine).toHaveLength(2);
+    expect(overview.byProductLine?.[0]).toMatchObject({
+      productLineId: 'pl_a',
+      productLineName: '头戴降噪线',
+      top1RatePct: 50,
+      top3RatePct: 50,
+      mrrScore: 57.5,
+    });
+    expect(overview.byProductLine?.[1]).toMatchObject({
+      productLineId: 'pl_b',
+      productLineName: '开放式运动线',
+      top1RatePct: 0,
+      top3RatePct: 50,
+      mrrScore: 25,
+    });
+
+    // When scoped to a single productLineId, byProductLine is omitted
+    const singleLine = await runInTenant('tenant_a', () =>
+      service.overview('brand_1', { market: 'CN', days: 30, productLineId: 'pl_a' }),
+    );
+    expect(singleLine.byProductLine).toBeUndefined();
+  });
 });

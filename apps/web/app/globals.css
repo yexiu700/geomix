@@ -12249,3 +12249,116 @@ input:not([class*='ant-']):hover {
   color: var(--gm-fg-3);
   font-size: 12px;
 }
+
+/* Issue #443: Multi-engine & multi-product-line MRR rank comparison table (isolated from .gm-vis-table-wrap) */
+.gm-vis-rank-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.gm-vis-rank-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gm-vis-rank-subtitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--gm-fg-2);
+}
+
+.gm-vis-rank-table-wrap {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.gm-vis-rank-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.gm-vis-rank-table th,
+.gm-vis-rank-table td {
+  padding: 9px 10px;
+  box-shadow: inset 0 -1px 0 var(--gm-line-1);
+  color: var(--gm-fg-1);
+  vertical-align: middle;
+}
+
+.gm-vis-rank-table th {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--gm-fg-3);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.gm-vis-rank-col-name {
+  width: 22%;
+}
+
+.gm-vis-rank-col-num {
+  width: 14%;
+  text-align: right !important;
+}
+
+.gm-vis-rank-col-score {
+  width: 22%;
+  text-align: right !important;
+}
+
+.gm-vis-rank-th-inline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.gm-vis-rank-name {
+  font-weight: 500;
+  color: var(--gm-fg-1);
+}
+
+.gm-vis-rank-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--gm-fg-2);
+}
+
+.gm-vis-rank-top1 {
+  color: var(--gm-fg-1);
+  font-weight: 600;
+}
+
+.gm-vis-rank-mrr {
+  color: var(--gm-sig-cited);
+  font-weight: 600;
+}
+
+.gm-vis-rank-row--active td {
+  background: var(--gm-bg-hover);
+}
+
+.gm-vis-rank-table tbody tr:last-child td {
+  box-shadow: none;
+}
+
+.gm-roi-public-tooltip-th {
+  border-bottom: 1px dashed var(--gm-line-2);
+  cursor: help;
+}
+
+.gm-roi-public-table-footnote {
+  margin: 10px 0 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--gm-fg-3);
+}

@@ -12,6 +12,7 @@ import {
   DAY_MS,
   buildDailyTrend,
   buildEngineBreakdown,
+  buildProductLineBreakdown,
   computeOverviewMetricsAndGroups,
   dedupeStringsCaseInsensitive,
   deriveVisibilityRunId,
@@ -762,6 +763,9 @@ describe('visibility.mapper', () => {
           mentionedChecks: 1,
           visibilityPct: 100,
           avgPosition: 1,
+          top1RatePct: 100,
+          top3RatePct: 100,
+          mrrScore: 100,
         },
         {
           engine: 'deepseek',
@@ -769,8 +773,82 @@ describe('visibility.mapper', () => {
           mentionedChecks: 1,
           visibilityPct: 50,
           avgPosition: 1,
+          top1RatePct: 50,
+          top3RatePct: 50,
+          mrrScore: 50,
         },
       ]);
+    });
+
+    it('computes top1RatePct, top3RatePct, and mrrScore in overview metrics and product-line breakdown (#443)', () => {
+      const now = new Date('2026-11-20T08:00:00.000Z');
+      // Product Line A: 10 checks -> 4x #1, 1x #5, 5x not mentioned -> avgPos=1.8, top1=40%, top3=40%, mrr=42.0
+      // Product Line B: 10 checks -> 1x #1, 4x #2, 5x not mentioned -> avgPos=1.8, top1=10%, top3=50%, mrr=30.0
+      const makeLineObs = (
+        id: string,
+        productLineId: string,
+        mentioned: boolean,
+        position: number | null,
+      ): OverviewObservationRow => ({
+        id,
+        brandMarketId: 'bm_cn',
+        engine: 'deepseek',
+        status: 'SUCCESS',
+        promptText: '无线耳机推荐',
+        answerText: mentioned ? '推荐声界蓝牙耳机，综合表现优秀。' : '推荐其他品牌。',
+        brandMentioned: mentioned,
+        brandPosition: position,
+        brandSentiment: mentioned ? 'positive' : null,
+        competitorHits: [],
+        checkedAt: now,
+        createdAt: now,
+        citations: [],
+        run: { productLineId },
+      });
+
+      const observations: OverviewObservationRow[] = [
+        ...Array.from({ length: 4 }, (_, i) => makeLineObs(`a1_${i}`, 'pl_a', true, 1)),
+        makeLineObs('a5_0', 'pl_a', true, 5),
+        ...Array.from({ length: 5 }, (_, i) => makeLineObs(`a0_${i}`, 'pl_a', false, null)),
+        makeLineObs('b1_0', 'pl_b', true, 1),
+        ...Array.from({ length: 4 }, (_, i) => makeLineObs(`b2_${i}`, 'pl_b', true, 2)),
+        ...Array.from({ length: 5 }, (_, i) => makeLineObs(`b0_${i}`, 'pl_b', false, null)),
+      ];
+
+      const lines = [
+        { id: 'pl_a', name: '头戴降噪线', localNamesJson: { CN: '头戴降噪线' } },
+        { id: 'pl_b', name: '开放运动线', localNamesJson: { CN: '开放运动线' } },
+      ];
+      const byLine = buildProductLineBreakdown(observations, lines, 'CN', {
+        localBrandName: '声界',
+        aliases: [],
+        competitors: [],
+      });
+
+      expect(byLine).toHaveLength(2);
+      // Sorted by mrrScore descending: Line A (42.0) > Line B (30.0), despite identical avgPosition = 1.8!
+      expect(byLine[0]).toMatchObject({
+        productLineId: 'pl_a',
+        productLineName: '头戴降噪线',
+        completedChecks: 10,
+        mentionedChecks: 5,
+        visibilityPct: 50,
+        avgPosition: 1.8,
+        top1RatePct: 40,
+        top3RatePct: 40,
+        mrrScore: 42,
+      });
+      expect(byLine[1]).toMatchObject({
+        productLineId: 'pl_b',
+        productLineName: '开放运动线',
+        completedChecks: 10,
+        mentionedChecks: 5,
+        visibilityPct: 50,
+        avgPosition: 1.8,
+        top1RatePct: 10,
+        top3RatePct: 50,
+        mrrScore: 30,
+      });
     });
   });
 
