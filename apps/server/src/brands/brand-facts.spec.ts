@@ -52,6 +52,13 @@ function createFactsStore(getTenantId: () => string | undefined) {
   const brands: StoredBrand[] = [];
   const facts: StoredFact[] = [];
   const chunks: Array<{ brandId: string; tenantId: string }> = [];
+  const auditLogs: Array<{
+    id: string;
+    tenantId: string | null;
+    action: string;
+    payload: unknown;
+    createdAt: Date;
+  }> = [];
   let seq = 1;
 
   const makeDelegates = () => ({
@@ -135,6 +142,33 @@ function createFactsStore(getTenantId: () => string | undefined) {
         return { count };
       }),
     },
+    auditLog: {
+      create: vi.fn(
+        async (args: { data: { tenantId?: string | null; action: string; payload?: unknown } }) => {
+          const row = {
+            id: `al_${seq++}`,
+            tenantId: args.data.tenantId ?? null,
+            action: args.data.action,
+            payload: args.data.payload ?? null,
+            createdAt: new Date(Date.now() + seq),
+          };
+          auditLogs.push(row);
+          return row;
+        },
+      ),
+      findMany: vi.fn(
+        async (args: { where: { tenantId?: string; action?: string }; take?: number }) => {
+          return auditLogs
+            .filter(
+              (row) =>
+                (!args.where.tenantId || row.tenantId === args.where.tenantId) &&
+                (!args.where.action || row.action === args.where.action),
+            )
+            .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+            .slice(0, args.take ?? 20);
+        },
+      ),
+    },
   });
 
   const delegates = makeDelegates();
@@ -148,11 +182,13 @@ function createFactsStore(getTenantId: () => string | undefined) {
     brands,
     facts,
     chunks,
+    auditLogs,
     seedBrand: (b: StoredBrand) => brands.push(b),
     clear: () => {
       brands.splice(0, brands.length);
       facts.splice(0, facts.length);
       chunks.splice(0, chunks.length);
+      auditLogs.splice(0, auditLogs.length);
     },
   };
 }
@@ -1103,5 +1139,80 @@ describe('BrandFactsController & BrandFactsService (F7 HTTP & Unit)', () => {
       fetchSpy.mockRestore();
       llmSpy.mockRestore();
     }
+  });
+
+  it('exposes latest indexError on FAILED facts and supports manual POST /api/v2/brands/:id/facts/reindex (#448)', async () => {
+    const tokenA = makeToken('u_a', 'tenant_a');
+    const tokenExp = makeToken('u_exp', 'tenant_exp');
+    const jsonHeaders = {
+      authorization: `Bearer ${tokenA}`,
+      'content-type': 'application/json',
+    };
+
+    // 1. Save > 6,000 chars while enqueue fails -> status FAILED + diagnostic indexError returned
+    enqueueMock.mockRejectedValueOnce(new Error('ECONNREFUSED redis 6379'));
+    const saveRes = await fetch(`${baseUrl}/api/v2/brands/brand_a1/facts`, {
+      method: 'PUT',
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        truthAgreed: true,
+        facts: [
+          { slot: 'PRODUCT_SPECS', content: 'A'.repeat(3070) },
+          { slot: 'DIFFERENTIATORS', content: 'B'.repeat(1550) },
+          { slot: 'CREDENTIALS', content: 'C'.repeat(1561) },
+          { slot: 'CASE_STUDIES', content: 'D'.repeat(1625) },
+        ],
+      }),
+    });
+    expect(saveRes.status).toBe(200);
+    const saveBody = (await saveRes.json()) as {
+      code: number;
+      data: {
+        totalChars: number;
+        indexError?: string | null;
+        items: Array<{ indexStatus: string }>;
+      };
+    };
+    expect(saveBody.code).toBe(0);
+    expect(saveBody.data.totalChars).toBe(7806);
+    expect(saveBody.data.items.every((item) => item.indexStatus === 'FAILED')).toBe(true);
+    expect(saveBody.data.indexError).toContain('连接异常');
+
+    // 2. Subsequent GET /facts preserves indexError while FAILED
+    const getRes = await fetch(`${baseUrl}/api/v2/brands/brand_a1/facts`, {
+      headers: { authorization: `Bearer ${tokenA}` },
+    });
+    expect(getRes.status).toBe(200);
+    const getBody = (await getRes.json()) as {
+      data: { indexError?: string | null };
+    };
+    expect(getBody.data.indexError).toContain('连接异常');
+
+    // 3. POST /facts/reindex re-marks non-empty facts as INDEXING, re-enqueues job, and clears indexError
+    const reindexRes = await fetch(`${baseUrl}/api/v2/brands/brand_a1/facts/reindex`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${tokenA}` },
+    });
+    expect(reindexRes.status).toBe(200);
+    const reindexBody = (await reindexRes.json()) as {
+      code: number;
+      data: {
+        indexError?: string | null;
+        items: Array<{ indexStatus: string }>;
+      };
+    };
+    expect(reindexBody.code).toBe(0);
+    expect(reindexBody.data.items.every((item) => item.indexStatus === 'INDEXING')).toBe(true);
+    expect(reindexBody.data.indexError).toBeUndefined();
+    expect(enqueueMock).toHaveBeenLastCalledWith({ tenantId: 'tenant_a', brandId: 'brand_a1' });
+
+    // 4. Expired tenant is rejected by TenantActiveGuard (403 / 40301)
+    const expRes = await fetch(`${baseUrl}/api/v2/brands/brand_a1/facts/reindex`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${tokenExp}` },
+    });
+    expect(expRes.status).toBe(403);
+    const expBody = (await expRes.json()) as { code: number };
+    expect(expBody.code).toBe(API_ERROR.TENANT_EXPIRED);
   });
 });

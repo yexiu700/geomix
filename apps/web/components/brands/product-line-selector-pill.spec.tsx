@@ -122,27 +122,36 @@ describe('ProductLineSelectorPill (#387)', () => {
     expect(new URLSearchParams(window.location.search).get('productLineId')).toBeNull();
   });
 
-  it('displays localized English labels on GLOBAL market instead of raw Chinese names', () => {
-    const brand = makeBrand('b-dji');
+  it('prefers explicit GLOBAL local name and falls back to primary line name instead of multi-category string (#449)', () => {
+    const brand = makeBrand('b-arzopa');
     useWorkspaceStore.getState().upsertBrand(brand, {
       activate: true,
       market: 'GLOBAL',
       persistStorage: window.localStorage,
     });
     useWorkspaceStore.getState().upsertProductLine({
-      ...makeLine('pl-drone', 'b-dji', '消费级航拍无人机', 0),
-      localNamesJson: { GLOBAL: 'Consumer Drones' },
+      ...makeLine('pl-monitor', 'b-arzopa', '便携显示器', 0),
+      localNamesJson: { GLOBAL: 'Portable Monitor' },
+      category: 'Portable Monitor',
     });
     useWorkspaceStore.getState().upsertProductLine({
-      ...makeLine('pl-gimbal', 'b-dji', '手持云台摄影', 1),
-      category: '手持云台摄影',
+      ...makeLine('pl-defense', 'b-arzopa', '防守词监控', 1),
+      localNamesJson: {},
+      category: 'Portable Monitor, Digital Photo Frame, Smart Calendar',
+      localCategoriesJson: {
+        GLOBAL: 'Portable Monitor, Digital Photo Frame, Smart Calendar',
+      },
     });
 
     render(<ProductLineSelectorPill />);
 
-    expect(screen.getByTestId('product-line-option-pl-drone').textContent).toBe('Consumer Drones');
-    expect(screen.getByTestId('product-line-option-pl-gimbal').textContent).toBe(
-      'Handheld Gimbal Camera',
-    );
+    const monitorPill = screen.getByTestId('product-line-option-pl-monitor');
+    const defensePill = screen.getByTestId('product-line-option-pl-defense');
+
+    expect(monitorPill.textContent).toBe('Portable Monitor');
+    expect(monitorPill.getAttribute('title')).toBe('Portable Monitor');
+    expect(defensePill.textContent).toBe('防守词监控');
+    expect(defensePill.getAttribute('title')).toBe('防守词监控');
+    expect(defensePill.textContent).not.toContain('Smart Calendar');
   });
 });

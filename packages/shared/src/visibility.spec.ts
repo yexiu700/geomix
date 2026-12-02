@@ -27,8 +27,10 @@ import {
   computeTop1RatePct,
   computeTop3RatePct,
   computeVisibilityPct,
+  decodeGoogleGotoProtobufUrl,
   MRR_MENTIONED_NO_RANK_SCORE,
   extractEvidencePassages,
+  extractGoogleShoppingCardInfo,
   extractStructuredRecommendationItems,
   filterKeywordsForVisibilityProfile,
   findQuestionEchoIntroEnd,
@@ -1750,7 +1752,7 @@ describe('Issue #442 — noise citation URL filtering (Google Shopping / opaque 
       'https://www.google.com/search?q=best+noise+cancelling+headphones',
       'https://shopping.google.com/product/123456789',
       'https://www.google.com/shopping/product/987654321?gl=us',
-      'https://www.google.com/goto?url=CAESX2h0dHBzOi8vd3d3LmV4YW1wbGUuY29tL3Jldmlldw',
+      'https://www.google.com/goto?url=CAESW29wYXF1ZV9lbmNyeXB0ZWRfdG9rZW5fMTIzNDU',
       'https://www.google.de/goto?url=CAES_opaque_payload_123',
       'https://www.google.com/url?sa=t&rct=j&esrc=s',
       'https://www.google.com/url?q=http%3A%2F%2F127.0.0.1%2Fadmin',
@@ -1996,5 +1998,102 @@ describe('Issue #443 — position metrics upgrade (top1RatePct, top3RatePct, mrr
     expect(metrics.top1RatePct).toBe(25);
     expect(metrics.top3RatePct).toBe(50);
     expect(metrics.mrrScore).toBe(37.1);
+  });
+});
+
+describe('Issue #450 — Google /goto Protobuf URL decoding & Google Shopping card extraction', () => {
+  function encodeVarint(value: number): number[] {
+    const out: number[] = [];
+    let v = value;
+    while (v >= 0x80) {
+      out.push((v & 0x7f) | 0x80);
+      v = Math.floor(v / 128);
+    }
+    out.push(v);
+    return out;
+  }
+
+  function encodeProtobufGotoToken(targetUrl: string, nested = false): string {
+    const urlBytes = Array.from(new TextEncoder().encode(targetUrl));
+    // field 1 = varint 1 (0x08 0x01), field 2 = length-delimited string (0x12 <len> <bytes>)
+    const inner = [0x08, 0x01, 0x12, ...encodeVarint(urlBytes.length), ...urlBytes];
+    const payload = nested ? [0x08, 0x01, 0x12, ...encodeVarint(inner.length), ...inner] : inner;
+    return Buffer.from(payload).toString('base64url');
+  }
+
+  it('decodes top-level and nested Protobuf CAES... google.com/goto redirect links back to true landing URLs & domains', () => {
+    const auraToken = encodeProtobufGotoToken('https://auraframes.com/collections/frames');
+    expect(auraToken.startsWith('CAES')).toBe(true);
+    expect(decodeGoogleGotoProtobufUrl(auraToken)).toBe(
+      'https://auraframes.com/collections/frames',
+    );
+
+    const auraGotoUrl = `https://google.com/goto?url=${auraToken}`;
+    expect(unwrapSearchRedirectUrl(auraGotoUrl)).toBe('https://auraframes.com/collections/frames');
+    expect(normalizeCitationUrl(auraGotoUrl)).toBe('https://auraframes.com/collections/frames');
+    expect(normalizeVisibilityDomain(auraGotoUrl)).toBe('auraframes.com');
+    expect(isNoiseCitationUrl(auraGotoUrl)).toBe(false);
+
+    const nestedToken = encodeProtobufGotoToken(
+      'https://www.pregnantchicken.com/best-digital-photo-frames/',
+      true,
+    );
+    const nestedGotoUrl = `https://www.google.com/goto?url=${nestedToken}`;
+    expect(unwrapSearchRedirectUrl(nestedGotoUrl)).toBe(
+      'https://www.pregnantchicken.com/best-digital-photo-frames/',
+    );
+    expect(normalizeVisibilityDomain(nestedGotoUrl)).toBe('pregnantchicken.com');
+    expect(isNoiseCitationUrl(nestedGotoUrl)).toBe(false);
+  });
+
+  it('rejects private/SSRF hosts, Google redirect loops, and truly opaque CAES tokens safely', () => {
+    const ssrfToken = encodeProtobufGotoToken('http://127.0.0.1/internal');
+    expect(decodeGoogleGotoProtobufUrl(ssrfToken)).toBeNull();
+    expect(isNoiseCitationUrl(`https://google.com/goto?url=${ssrfToken}`)).toBe(true);
+
+    const shopLoopToken = encodeProtobufGotoToken(
+      'https://www.google.com/search?q=frame&prds=productid:123&ibp=oshop',
+    );
+    expect(decodeGoogleGotoProtobufUrl(shopLoopToken)).toBeNull();
+    expect(isNoiseCitationUrl(`https://google.com/goto?url=${shopLoopToken}`)).toBe(true);
+
+    expect(decodeGoogleGotoProtobufUrl('CAES_opaque_payload_123')).toBeNull();
+    expect(isNoiseCitationUrl('https://google.com/goto?url=CAES_opaque_payload_123')).toBe(true);
+  });
+
+  it('extracts deduplication keys from Google Shopping ibp=oshop, prds, and /shopping/product URLs without matching organic search', () => {
+    const cardA = extractGoogleShoppingCardInfo(
+      'https://www.google.com/search?q=Aura+Carver+Frame&prds=headlineOfferDocid:111,productid:99887766,pvt:hg&ibp=oshop',
+    );
+    expect(cardA).toEqual({
+      productKey: 'productid:99887766',
+      productId: '99887766',
+      query: 'Aura Carver Frame',
+      url: expect.stringContaining('productid:99887766'),
+    });
+
+    const cardCid = extractGoogleShoppingCardInfo(
+      'https://www.google.com/search?q=Arzopa+Z1FC&prds=cid:554433&ibp=oshop',
+    );
+    expect(cardCid?.productKey).toBe('productid:554433');
+    expect(cardCid?.productId).toBe('554433');
+
+    const cardPath = extractGoogleShoppingCardInfo(
+      'https://shopping.google.com/product/1234567890?q=Digital+Photo+Frame',
+    );
+    expect(cardPath?.productKey).toBe('productid:1234567890');
+    expect(cardPath?.query).toBe('Digital Photo Frame');
+
+    const cardQueryFallback = extractGoogleShoppingCardInfo(
+      'https://www.google.com/search?q=Aura+Frame&ibp=oshop',
+    );
+    expect(cardQueryFallback?.productKey).toBe('q:aura frame');
+    expect(cardQueryFallback?.productId).toBeNull();
+
+    // Non-shopping organic Google search & normal pages return null
+    expect(
+      extractGoogleShoppingCardInfo('https://www.google.com/search?q=best+digital+photo+frame'),
+    ).toBeNull();
+    expect(extractGoogleShoppingCardInfo('https://auraframes.com/collections/frames')).toBeNull();
   });
 });

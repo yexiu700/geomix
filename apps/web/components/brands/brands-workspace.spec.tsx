@@ -10,6 +10,7 @@ import { BrandsWorkspace } from './brands-workspace';
 
 const getBrandFactsMock = vi.fn();
 const saveBrandFactsMock = vi.fn();
+const reindexBrandFactsMock = vi.fn();
 const extractBrandFactsMock = vi.fn();
 const listBrandMediaMock = vi.fn();
 const uploadBrandMediaMock = vi.fn();
@@ -37,6 +38,7 @@ vi.mock('../../lib/brands', () => ({
   deleteBrandProductLine: vi.fn(),
   getBrandFacts: (...args: unknown[]) => getBrandFactsMock(...args),
   saveBrandFacts: (...args: unknown[]) => saveBrandFactsMock(...args),
+  reindexBrandFacts: (...args: unknown[]) => reindexBrandFactsMock(...args),
   extractBrandFacts: (...args: unknown[]) => extractBrandFactsMock(...args),
   listBrandMedia: (...args: unknown[]) => listBrandMediaMock(...args),
   uploadBrandMedia: (...args: unknown[]) => uploadBrandMediaMock(...args),
@@ -1205,5 +1207,101 @@ describe('BrandsWorkspace (/brands full 3-section UI)', () => {
       expect(getBrandFactsMock).toHaveBeenCalledWith('b-dup-2', expect.anything());
     });
     expect(listBrandProductLinesMock).not.toHaveBeenCalled();
+  });
+
+  it('displays diagnostic reason, safe fallback notice, and retry button when fact vector indexing fails (#448)', async () => {
+    const now = '2026-12-01T08:00:00.000Z';
+    const b1 = makeBrand('b-fail-1', 'Arzopa');
+    const failedItems: BrandFactsResponse['items'] = [
+      {
+        id: 'f-1',
+        brandId: 'b-fail-1',
+        slot: 'PRODUCT_SPECS',
+        title: '产品参数',
+        content: 'A'.repeat(3070),
+        sourceType: 'MANUAL',
+        sourceUrl: null,
+        indexStatus: 'FAILED',
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'f-2',
+        brandId: 'b-fail-1',
+        slot: 'DIFFERENTIATORS',
+        title: '差异卖点',
+        content: 'B'.repeat(1550),
+        sourceType: 'MANUAL',
+        sourceUrl: null,
+        indexStatus: 'FAILED',
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'f-3',
+        brandId: 'b-fail-1',
+        slot: 'CREDENTIALS',
+        title: '资质背书',
+        content: 'C'.repeat(1561),
+        sourceType: 'MANUAL',
+        sourceUrl: null,
+        indexStatus: 'FAILED',
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: 'f-4',
+        brandId: 'b-fail-1',
+        slot: 'CASE_STUDIES',
+        title: '客户案例',
+        content: 'D'.repeat(1625),
+        sourceType: 'MANUAL',
+        sourceUrl: null,
+        indexStatus: 'FAILED',
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+
+    getBrandFactsMock.mockResolvedValue({
+      brandId: 'b-fail-1',
+      truthAgreementSignedAt: now,
+      totalChars: 7806,
+      vectorIndexRequired: true,
+      vectorIndexed: false,
+      indexError: '向量维度不匹配（实际 1536 维，需为 1024 维）',
+      items: failedItems,
+    });
+    listBrandMediaMock.mockResolvedValue(makeMediaResponse('b-fail-1'));
+    reindexBrandFactsMock.mockResolvedValueOnce({
+      brandId: 'b-fail-1',
+      truthAgreementSignedAt: now,
+      totalChars: 7806,
+      vectorIndexRequired: true,
+      vectorIndexed: false,
+      indexError: null,
+      items: failedItems.map((item) => ({ ...item, indexStatus: 'INDEXING' as const })),
+    });
+
+    useWorkspaceStore
+      .getState()
+      .upsertBrand(b1, { activate: true, persistStorage: window.localStorage });
+
+    renderWorkspace();
+
+    const banner = await screen.findByTestId('fact-index-failed-banner');
+    expect(within(banner).getByTestId('fact-index-error-reason').textContent).toContain(
+      '向量维度不匹配（实际 1536 维，需为 1024 维）',
+    );
+    expect(banner.textContent).toContain('写作安全降级中');
+    expect(banner.textContent).toContain('6,000');
+
+    fireEvent.click(within(banner).getByTestId('fact-reindex-btn'));
+
+    await waitFor(() => {
+      expect(reindexBrandFactsMock).toHaveBeenCalledWith('b-fail-1', expect.anything());
+      expect(screen.queryByTestId('fact-index-failed-banner')).toBeNull();
+    });
+    expect(notifySuccessMock).toHaveBeenCalledWith('已重新触发检索索引构建');
   });
 });

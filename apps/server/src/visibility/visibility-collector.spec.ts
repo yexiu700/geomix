@@ -1207,5 +1207,94 @@ describe('VisibilityCollectorService - remote_scraper SSRF & contract guards', (
         position: 1,
       },
     ]);
+    expect(res.rawMeta?.shoppingCards).toEqual([
+      expect.objectContaining({
+        productKey: 'productid:10',
+        productId: '10',
+        title: 'Shopping Card',
+        rawAppearances: 1,
+      }),
+    ]);
+  });
+
+  it('decodes Protobuf google.com/goto?url=CAES... into true landing URLs and deduplicates ibp=oshop by productid into rawMeta.shoppingCards (#450)', async () => {
+    const auraBytes = Array.from(
+      new TextEncoder().encode('https://auraframes.com/collections/frames'),
+    );
+    const auraToken = Buffer.from([0x08, 0x01, 0x12, auraBytes.length, ...auraBytes]).toString(
+      'base64url',
+    );
+
+    const remoteCollector = VisibilityCollectorService.fromEnv(
+      {
+        VISIBILITY_COLLECTOR: 'remote_scraper',
+        VISIBILITY_REMOTE_URL: 'https://scraper.example.com/v1/collect',
+      },
+      {
+        resolver: {
+          async resolve() {
+            return [{ address: '192.0.2.12', family: 4 }];
+          },
+        },
+        transport: async () => ({
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: Buffer.from(
+            JSON.stringify({
+              answerText: 'Aura Carver and Arzopa D10 are popular digital photo frames.',
+              citations: [
+                {
+                  url: `https://google.com/goto?url=${auraToken}`,
+                  title: 'Aura Frames Official',
+                },
+                {
+                  url: 'https://www.google.com/search?q=Aura+Carver&prds=productid:888111,pvt:hg&ibp=oshop',
+                  title: 'Aura Carver 10.1"',
+                },
+                {
+                  url: 'https://www.google.com/search?q=Aura+Carver+Frame&prds=productid:888111,pvt:a&ibp=oshop',
+                  title: 'Aura Carver 10.1"',
+                },
+                {
+                  url: 'https://www.google.com/search?q=Aura+Carver&prds=productid:888111,pvt:b&ibp=oshop',
+                  title: 'Google',
+                },
+              ],
+            }),
+            'utf8',
+          ),
+        }),
+      },
+    );
+
+    const res = await remoteCollector.collect({
+      tenantId: 'tenant_demo',
+      engine: 'google_aio',
+      promptText: 'Best digital photo frame 2026',
+      brandName: 'Arzopa',
+      ownedDomains: ['arzopa.com'],
+      market: 'GLOBAL',
+      locale: 'en-US',
+      region: 'US',
+    });
+
+    // Protobuf goto unwrapped cleanly to auraframes.com; all 3 duplicate ibp=oshop links excluded from content citations
+    expect(res.citations).toEqual([
+      {
+        url: 'https://auraframes.com/collections/frames',
+        title: 'Aura Frames Official',
+        position: 1,
+      },
+    ]);
+
+    // 3 duplicate ibp=oshop cards collapsed by productid:888111 into 1 card with rawAppearances=3
+    expect(res.rawMeta?.shoppingCards).toEqual([
+      expect.objectContaining({
+        productKey: 'productid:888111',
+        productId: '888111',
+        title: 'Aura Carver 10.1"',
+        rawAppearances: 3,
+      }),
+    ]);
   });
 });

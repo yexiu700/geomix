@@ -2,7 +2,12 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DB_EMBEDDING_DIMENSIONS, FAKE_MARK } from '@geomix/shared';
 import type { HttpTransport } from './guarded-request';
-import { EmbeddingService, embeddingColumnIs1024, fakeEmbedding } from './embedding';
+import {
+  EmbeddingService,
+  embeddingColumnIs1024,
+  fakeEmbedding,
+  supportsEmbeddingDimensionsParam,
+} from './embedding';
 
 describe('embedding', () => {
   it('stays on 1024 dimensions for the existing vector column', async () => {
@@ -67,5 +72,64 @@ describe('embedding', () => {
     });
     expect(calls).toBe(1);
     expect(() => EmbeddingService.fromEnv({ EMBEDDING_DIMENSIONS: '512' })).toThrow(/1024/);
+  });
+
+  it('wires default live transport/resolver in openai mode and passes dimensions=1024 for Matryoshka models (#448)', async () => {
+    // Without overrides, fromEnv should wire default transport & DNS resolver rather than throwing "embedding 传输未配置"
+    const wired = EmbeddingService.fromEnv({
+      EMBEDDING_PROVIDER: 'openai',
+      EMBEDDING_BASE_URL: 'https://192.0.2.10/v1',
+    });
+    await expect(wired.embed({ texts: ['GeoMix'] })).rejects.toMatchObject({
+      reason: 'missing_key',
+    });
+
+    expect(supportsEmbeddingDimensionsParam('text-embedding-3-small')).toBe(true);
+    expect(supportsEmbeddingDimensionsParam('text-embedding-v3')).toBe(true);
+    expect(supportsEmbeddingDimensionsParam('BAAI/bge-m3')).toBe(false);
+
+    const seenBodies: Array<Record<string, unknown>> = [];
+    const okVector = Array.from({ length: DB_EMBEDDING_DIMENSIONS }, () => 0.01);
+    const captureTransport: HttpTransport = async (req) => {
+      seenBodies.push(JSON.parse(String(req.body)) as Record<string, unknown>);
+      return {
+        status: 200,
+        headers: {},
+        body: Buffer.from(JSON.stringify({ data: [{ index: 0, embedding: okVector }] })),
+      };
+    };
+    const resolver = {
+      async resolve() {
+        return [{ address: '192.0.2.10', family: 4 as const }];
+      },
+    };
+
+    const openai3 = EmbeddingService.fromEnv(
+      {
+        EMBEDDING_PROVIDER: 'openai',
+        EMBEDDING_BASE_URL: 'https://192.0.2.10/v1',
+        EMBEDDING_API_KEY: 'test-key',
+        EMBEDDING_MODEL: 'text-embedding-3-small',
+      },
+      { transport: captureTransport, resolver },
+    );
+    await openai3.embed({ texts: ['Digital Photo Frame specs'] });
+    expect(seenBodies[0]).toMatchObject({
+      model: 'text-embedding-3-small',
+      dimensions: DB_EMBEDDING_DIMENSIONS,
+    });
+
+    const bge = EmbeddingService.fromEnv(
+      {
+        EMBEDDING_PROVIDER: 'openai',
+        EMBEDDING_BASE_URL: 'https://192.0.2.10/v1',
+        EMBEDDING_API_KEY: 'test-key',
+        EMBEDDING_MODEL: 'BAAI/bge-m3',
+      },
+      { transport: captureTransport, resolver },
+    );
+    await bge.embed({ texts: ['Digital Photo Frame specs'] });
+    expect(seenBodies[1]).toMatchObject({ model: 'BAAI/bge-m3' });
+    expect('dimensions' in (seenBodies[1] ?? {})).toBe(false);
   });
 });

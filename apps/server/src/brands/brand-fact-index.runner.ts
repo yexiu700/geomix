@@ -17,6 +17,24 @@ import { PrismaService } from '../prisma/prisma.service';
 
 export const FACT_INDEX_HANDLER = Symbol('FACT_INDEX_HANDLER');
 export const FACT_INDEX_ENQUEUER = Symbol('FACT_INDEX_ENQUEUER');
+export const BRAND_FACT_INDEX_FAILED_AUDIT_ACTION = 'brand_fact_index_failed' as const;
+
+export function formatFactIndexErrorMessage(error: unknown): string {
+  const raw =
+    error instanceof Error && error.message.trim()
+      ? error.message.replace(/[\r\n\t]+/g, ' ').trim()
+      : '后台向量检索索引构建失败';
+  if (/timeout|timed out|abort/i.test(raw)) {
+    return '向量服务请求超时，请稍后重试建索引';
+  }
+  if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|fetch failed|socket/i.test(raw)) {
+    return '向量服务或队列连接异常，请稍后重试建索引';
+  }
+  if (/vector|pgvector/i.test(raw) && !/维度/.test(raw)) {
+    return '数据库向量索引写入失败，请联系管理员检查 pgvector 配置';
+  }
+  return raw.slice(0, 180);
+}
 
 export type FactIndexJobData = {
   tenantId: string;
@@ -194,13 +212,25 @@ export class BrandFactIndexRunner implements FactIndexHandler {
 
       return { chunkCount: chunkItems.length };
     } catch (error) {
-      this.logger.warn(
-        `fact-index failed for brand=${brandId}: ${error instanceof Error ? error.message : 'unknown'}`,
-      );
+      const reason = formatFactIndexErrorMessage(error);
+      this.logger.warn(`fact-index failed for brand=${brandId}: ${reason}`);
       await this.prisma.base.brandFact
         .updateMany({
           where: { tenantId, brandId, indexStatus: 'INDEXING' },
           data: { indexStatus: 'FAILED' },
+        })
+        .catch(() => undefined);
+      await this.prisma.scoped?.auditLog
+        ?.create?.({
+          data: {
+            tenantId,
+            action: BRAND_FACT_INDEX_FAILED_AUDIT_ACTION,
+            payload: {
+              brandId,
+              reason,
+              failedAt: new Date().toISOString(),
+            },
+          },
         })
         .catch(() => undefined);
       throw error;
@@ -347,7 +377,16 @@ export class BrandFactIndexRunner implements FactIndexHandler {
   }
 }
 
-function buildDirectFallbackSnippets(
+const DIRECT_FALLBACK_PER_CARD_FLOOR = 800;
+
+/**
+ * 安全降级直注裁剪（上限 BRAND_FACT_FULL_INJECT_MAX = 6,000 字）：
+ * - 总字数 ≤ 6,000 字时全量直注；
+ * - 超过 6,000 字（如索引构建中或失败降级）时，先为每张非空事实卡保留保底预算，
+ *   再按槽位优先级（产线专属优先、参数 > 卖点 > 资质 > 案例 > 补充）补足剩余额度，
+ *   确保所有核心事实卡均有有效内容注入，不因单卡过长饿死后续卡片（Issue #448）。
+ */
+export function buildDirectFallbackSnippets(
   facts: ReadonlyArray<{
     id: string;
     slot: string;
@@ -355,15 +394,48 @@ function buildDirectFallbackSnippets(
     content: string;
     productLineId?: string | null;
   }>,
+  maxTotalChars: number = BRAND_FACT_FULL_INJECT_MAX,
 ): RetrievedBrandFactSnippet[] {
-  const out: RetrievedBrandFactSnippet[] = [];
-  let remaining = BRAND_FACT_FULL_INJECT_MAX;
+  const nonEmpty = facts
+    .map((fact) => ({ fact, text: fact.content.trim() }))
+    .filter((entry) => entry.text.length > 0);
+  if (nonEmpty.length === 0 || maxTotalChars <= 0) {
+    return [];
+  }
 
-  for (const fact of facts) {
-    if (remaining <= 0) break;
-    const text = fact.content.trim();
-    if (!text) continue;
-    const clipped = text.length > remaining ? text.slice(0, remaining).trim() : text;
+  const totalLength = nonEmpty.reduce((sum, entry) => sum + entry.text.length, 0);
+  if (totalLength <= maxTotalChars) {
+    return nonEmpty.map(({ fact, text }) => ({
+      factId: fact.id,
+      slot: toBrandFactSlot(fact.slot),
+      title: fact.title,
+      content: text,
+      productLineId: fact.productLineId ?? null,
+      source: 'direct' as const,
+    }));
+  }
+
+  const floorPerCard = Math.max(
+    1,
+    Math.min(DIRECT_FALLBACK_PER_CARD_FLOOR, Math.floor(maxTotalChars / nonEmpty.length)),
+  );
+  const allocations = nonEmpty.map((entry) => Math.min(entry.text.length, floorPerCard));
+  let remaining = maxTotalChars - allocations.reduce((sum, len) => sum + len, 0);
+
+  for (let idx = 0; idx < nonEmpty.length && remaining > 0; idx += 1) {
+    const capacity = nonEmpty[idx]!.text.length - allocations[idx]!;
+    if (capacity <= 0) continue;
+    const extra = Math.min(capacity, remaining);
+    allocations[idx]! += extra;
+    remaining -= extra;
+  }
+
+  const out: RetrievedBrandFactSnippet[] = [];
+  for (let idx = 0; idx < nonEmpty.length; idx += 1) {
+    const budget = allocations[idx]!;
+    if (budget <= 0) continue;
+    const { fact, text } = nonEmpty[idx]!;
+    const clipped = text.length > budget ? text.slice(0, budget).trim() : text;
     if (!clipped) continue;
     out.push({
       factId: fact.id,
@@ -373,7 +445,6 @@ function buildDirectFallbackSnippets(
       productLineId: fact.productLineId ?? null,
       source: 'direct',
     });
-    remaining -= clipped.length;
   }
 
   return out;

@@ -505,7 +505,7 @@ export function BrandProductLinesSection({
                 maxLength={BRAND_NAME_MAX}
                 value={localNameGlobal}
                 disabled={readOnly || submitting}
-                placeholder="建议纯英文，例如：Power Station Series"
+                placeholder="留空则筛选标签默认展示主名称（建议填英文如 Power Station Series）"
                 onChange={(event) => setLocalNameGlobal(event.target.value)}
               />
             </FormField>

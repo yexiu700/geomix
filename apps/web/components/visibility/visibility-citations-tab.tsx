@@ -610,6 +610,74 @@ export function VisibilityCitationsTab({
         )}
       </Section>
 
+      {/* 3.5 Separate Google Shopping Card Exposure dimension (deduped by productid, #450) */}
+      {citations?.shoppingExposure && citations.shoppingExposure.uniqueProducts > 0 ? (
+        <Section
+          variant="card"
+          title="商品卡"
+          data-testid="citations-shopping-exposure"
+          actions={
+            <div className="gm-vis-fanout-bar">
+              <span className="gm-num gm-vis-count-muted" data-testid="shopping-exposure-summary">
+                去重商品 {citations.shoppingExposure.uniqueProducts} · 独立曝光{' '}
+                {citations.shoppingExposure.dedupedExposures} 次
+                {citations.shoppingExposure.rawCardCount >
+                citations.shoppingExposure.dedupedExposures
+                  ? `（原 ${citations.shoppingExposure.rawCardCount} 次）`
+                  : ''}
+              </span>
+              <Explain text="Google Shopping 内嵌商品卡已从内容信源分母剔除，并按 productid 在单条回答内去重统计独立商品曝光（不支持反制重写）。" />
+            </div>
+          }
+        >
+          <div className="gm-vis-shopping-list">
+            <div className="gm-vis-shopping-head">
+              <span>商品</span>
+              <span>覆盖观测</span>
+              <span>问题数</span>
+              <span>操作</span>
+            </div>
+            {citations.shoppingExposure.items.map((item) => (
+              <div
+                key={item.productKey}
+                className="gm-vis-shopping-row"
+                data-testid={`shopping-exposure-item-${item.productId ?? item.productKey}`}
+              >
+                <div className="gm-vis-shopping-main">
+                  <span className="gm-clamp-1 gm-vis-shopping-title" title={item.title}>
+                    {item.title}
+                  </span>
+                  {item.productId ? (
+                    <span className="gm-mono gm-vis-shopping-pid">ID {item.productId}</span>
+                  ) : null}
+                </div>
+                <span className="gm-num gm-vis-shopping-metric">
+                  {item.observationCount}
+                  {item.rawAppearances > item.observationCount ? (
+                    <span className="gm-vis-shopping-raw">（原 {item.rawAppearances}）</span>
+                  ) : null}
+                </span>
+                <span className="gm-num gm-vis-shopping-metric">{item.questionCount}</span>
+                <div className="gm-vis-shopping-actions">
+                  {isSafeHttpUrl(item.url) ? (
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="gm-vis-ext-link"
+                    >
+                      查看商品
+                    </a>
+                  ) : (
+                    <span className="gm-vis-cite-link-muted">—</span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </Section>
+      ) : null}
+
       {/* 4. Deduplicated Query Fan-Out Leaderboard (Y32 collapsed by default) */}
       <Section
         variant="card"

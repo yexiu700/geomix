@@ -251,22 +251,13 @@ export function resolveProductLineLocalName(
   return baseName;
 }
 
-function titleCaseEnglishLabel(label: string): string {
-  return label
-    .split(/\s+/)
-    .map((word) => {
-      if (!word) return word;
-      if (/[A-Z]{2,}/.test(word) || word.includes('-')) return word;
-      return word[0]!.toUpperCase() + word.slice(1);
-    })
-    .join(' ');
-}
-
 /**
  * 解析产品线在当前市场下的前端展示名称（胶囊/标签/下拉框）：
- * - CN：优先 localNamesJson.CN → name
- * - GLOBAL：优先非中文 localNamesJson.GLOBAL → 非中文 name → 非中文 localCategoriesJson.GLOBAL →
- *   非中文 category → resolveGlobalCategoryLabel 英文映射（非泛化 'product'）→ 兜底 name
+ * - 优先使用对应市场的显式本地名（localNamesJson[market]）；
+ * - 未填写海外名或国内名时，优先回退展示产品线主名称（如「防守词监控」），
+ *   避免误将超长多品类拼接串（如 "Portable Monitor, Digital Photo Frame, Smart Calendar"）当作筛选标签；
+ * - 仅当主名称本身为空时才兜底品类字段。
+ * 注：海外 AI 提示词与文章生成请使用 resolveProductLineLocalName / resolveEffectiveCategory（严格过滤中文）。
  */
 export function resolveProductLineDisplayLabel(
   productLine: {
@@ -277,30 +268,18 @@ export function resolveProductLineDisplayLabel(
   },
   market: GeoMarket,
 ): string {
-  const localizedName = resolveProductLineLocalName(productLine, market);
-  if (localizedName) return localizedName;
+  const localized = readProductLineMarketString(productLine.localNamesJson, market);
+  if (localized) {
+    return localized;
+  }
 
-  if (market === 'GLOBAL') {
-    const lineLocalCat = readProductLineMarketString(productLine.localCategoriesJson, 'GLOBAL');
-    if (lineLocalCat && !containsCjk(lineLocalCat)) {
-      return lineLocalCat;
-    }
-    const lineBaseCat = typeof productLine.category === 'string' ? productLine.category.trim() : '';
-    if (lineBaseCat && !containsCjk(lineBaseCat)) {
-      return lineBaseCat;
-    }
-    const mapped = resolveGlobalCategoryLabel(
-      lineBaseCat || productLine.name?.trim() || '',
-      lineLocalCat,
-    );
-    if (mapped && mapped !== 'product' && !containsCjk(mapped)) {
-      return titleCaseEnglishLabel(mapped);
-    }
+  const baseName = typeof productLine.name === 'string' ? productLine.name.trim() : '';
+  if (baseName) {
+    return baseName;
   }
 
   return (
-    readProductLineMarketString(productLine.localNamesJson, market) ||
-    productLine.name?.trim() ||
+    readProductLineMarketString(productLine.localCategoriesJson, market) ||
     productLine.category?.trim() ||
     ''
   );

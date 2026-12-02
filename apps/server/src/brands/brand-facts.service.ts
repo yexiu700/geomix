@@ -34,9 +34,12 @@ import { LlmService, assertCompletionAllowed } from '../infra/llm';
 import { PdfExtractError, extractTextFromPdf } from '../infra/pdf-extract';
 import { PROVIDER_KIND, ProviderError } from '../infra/provider-error';
 import { PrismaService } from '../prisma/prisma.service';
+import { currentTenantId } from '../tenant/tenant-context';
 import {
+  BRAND_FACT_INDEX_FAILED_AUDIT_ACTION,
   BrandFactIndexRunner,
   FACT_INDEX_ENQUEUER,
+  formatFactIndexErrorMessage,
   type FactIndexEnqueuer,
   type RetrievedBrandFactSnippet,
 } from './brand-fact-index.runner';
@@ -150,7 +153,10 @@ export class BrandFactsService {
         )
       : rows;
 
-    return buildFactsResponse(brand.id, brand.truthAgreementSignedAt, filteredRows);
+    const hasFailed = filteredRows.some((row) => row.indexStatus === 'FAILED');
+    const indexError = hasFailed ? await this.findLatestFactIndexError(brandId) : null;
+
+    return buildFactsResponse(brand.id, brand.truthAgreementSignedAt, filteredRows, indexError);
   }
 
   async upsertFacts(
@@ -321,17 +327,151 @@ export class BrandFactsService {
       try {
         await this.factIndexEnqueuer.enqueueFactIndex({ tenantId, brandId });
       } catch (error) {
-        this.logger.warn(
-          `enqueue fact-index failed for brand=${brandId}: ${error instanceof Error ? error.message : 'unknown'}`,
-        );
+        const reason = formatFactIndexErrorMessage(error);
+        this.logger.warn(`enqueue fact-index failed for brand=${brandId}: ${reason}`);
         await this.prisma.scoped.brandFact.updateMany({
           where: { brandId, indexStatus: 'INDEXING' },
           data: { indexStatus: 'FAILED' },
         });
+        await this.recordFactIndexFailure(tenantId, brandId, reason);
       }
     }
 
     return this.getFacts(brandId);
+  }
+
+  async reindexFacts(tenantId: string, brandId: string): Promise<BrandFactsResponse> {
+    const brand = await this.prisma.scoped.brand.findFirst({
+      where: { id: brandId },
+      select: { id: true, truthAgreementSignedAt: true },
+    });
+    if (!brand) {
+      throw new ApiError(404, AUTH_ERROR.NOT_FOUND, '品牌不存在');
+    }
+
+    let needsIndex = false;
+    await this.prisma.scoped.$transaction(async (tx) => {
+      const allFacts = await tx.brandFact.findMany({
+        where: { brandId },
+        select: { id: true, content: true },
+      });
+
+      const totalChars = allFacts.reduce((sum, item) => sum + item.content.length, 0);
+      const maxSingleChars = allFacts.reduce((max, item) => Math.max(max, item.content.length), 0);
+      needsIndex =
+        requiresBrandFactVectorIndex(totalChars) || requiresBrandFactVectorIndex(maxSingleChars);
+
+      if (needsIndex) {
+        const nonEmptyIds = allFacts
+          .filter((item) => item.content.trim().length > 0)
+          .map((item) => item.id);
+        const emptyIds = allFacts
+          .filter((item) => item.content.trim().length === 0)
+          .map((item) => item.id);
+
+        if (nonEmptyIds.length > 0) {
+          await tx.brandFact.updateMany({
+            where: { brandId, id: { in: nonEmptyIds } },
+            data: { indexStatus: 'INDEXING' },
+          });
+        }
+        if (emptyIds.length > 0) {
+          await tx.brandFact.updateMany({
+            where: { brandId, id: { in: emptyIds } },
+            data: { indexStatus: 'NONE' },
+          });
+        }
+      } else {
+        await tx.brandFact.updateMany({
+          where: { brandId },
+          data: { indexStatus: 'NONE' },
+        });
+        await tx.brandFactChunk.deleteMany({ where: { brandId } });
+      }
+    });
+
+    if (needsIndex) {
+      if (!this.factIndexEnqueuer) {
+        const reason = '后台索引队列未就绪，请检查 Worker 与 Redis 配置后重试';
+        await this.prisma.scoped.brandFact.updateMany({
+          where: { brandId, indexStatus: 'INDEXING' },
+          data: { indexStatus: 'FAILED' },
+        });
+        await this.recordFactIndexFailure(tenantId, brandId, reason);
+      } else {
+        try {
+          await this.factIndexEnqueuer.enqueueFactIndex({ tenantId, brandId });
+        } catch (error) {
+          const reason = formatFactIndexErrorMessage(error);
+          this.logger.warn(`reindex fact-index failed for brand=${brandId}: ${reason}`);
+          await this.prisma.scoped.brandFact.updateMany({
+            where: { brandId, indexStatus: 'INDEXING' },
+            data: { indexStatus: 'FAILED' },
+          });
+          await this.recordFactIndexFailure(tenantId, brandId, reason);
+        }
+      }
+    }
+
+    return this.getFacts(brandId);
+  }
+
+  private async recordFactIndexFailure(
+    tenantId: string,
+    brandId: string,
+    reason: string,
+  ): Promise<void> {
+    const delegate = this.prisma.scoped.auditLog;
+    if (typeof delegate?.create !== 'function') return;
+    await delegate
+      .create({
+        data: {
+          tenantId,
+          action: BRAND_FACT_INDEX_FAILED_AUDIT_ACTION,
+          payload: {
+            brandId,
+            reason,
+            failedAt: new Date().toISOString(),
+          },
+        },
+      })
+      .catch(() => undefined);
+  }
+
+  private async findLatestFactIndexError(brandId: string): Promise<string | null> {
+    const tenantId = currentTenantId();
+    const delegate = this.prisma.scoped.auditLog;
+    if (!tenantId || typeof delegate?.findMany !== 'function') {
+      return null;
+    }
+    try {
+      const logs = await delegate.findMany({
+        where: {
+          tenantId,
+          action: BRAND_FACT_INDEX_FAILED_AUDIT_ACTION,
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+        select: { payload: true },
+      });
+      for (const log of logs) {
+        const payload = log.payload;
+        if (
+          payload &&
+          typeof payload === 'object' &&
+          !Array.isArray(payload) &&
+          (payload as Record<string, unknown>).brandId === brandId
+        ) {
+          const reason = (payload as Record<string, unknown>).reason;
+          if (typeof reason === 'string' && reason.trim().length > 0) {
+            return reason.trim();
+          }
+        }
+      }
+    } catch {
+      // Ignore diagnostic lookup failure so brand facts remain accessible
+    }
+    return null;
   }
 
   async extractFacts(
@@ -1008,6 +1148,7 @@ function buildFactsResponse(
   brandId: string,
   truthAgreementSignedAt: Date | null,
   rows: readonly BrandFactRow[],
+  indexError?: string | null,
 ): BrandFactsResponse {
   const items = rows.map(presentFact).sort((a, b) => {
     const slotDiff = SLOT_ORDER[a.slot] - SLOT_ORDER[b.slot];
@@ -1026,6 +1167,7 @@ function buildFactsResponse(
     totalChars,
     vectorIndexRequired,
     vectorIndexed,
+    ...(indexError ? { indexError } : {}),
     items,
   };
 }

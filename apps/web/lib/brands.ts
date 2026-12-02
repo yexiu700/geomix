@@ -73,6 +73,7 @@ function normalizeFactsResponse(brandId: string, raw: BrandFactsResponse): Brand
     totalChars,
     vectorIndexRequired,
     vectorIndexed,
+    ...(raw.indexError !== undefined ? { indexError: raw.indexError } : {}),
     items,
   };
 }
@@ -273,6 +274,21 @@ export async function saveBrandFacts(
     {
       method: 'PUT',
       body: input,
+      storage: options?.storage,
+      signal: options?.signal,
+    },
+  );
+  return normalizeFactsResponse(brandId, res);
+}
+
+export async function reindexBrandFacts(
+  brandId: string,
+  options?: BrandClientOptions,
+): Promise<BrandFactsResponse> {
+  const res = await authorizedV2Request<BrandFactsResponse>(
+    `/brands/${encodeURIComponent(brandId)}/facts/reindex`,
+    {
+      method: 'POST',
       storage: options?.storage,
       signal: options?.signal,
     },

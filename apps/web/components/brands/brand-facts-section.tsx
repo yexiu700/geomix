@@ -21,7 +21,12 @@ import {
 } from '@geomix/shared';
 import { Alert, Button, Checkbox, Input, Select } from 'antd';
 import { useEffect, useMemo, useState } from 'react';
-import { extractBrandFacts, saveBrandFacts, type ExtractBrandFactsRequest } from '../../lib/brands';
+import {
+  extractBrandFacts,
+  reindexBrandFacts,
+  saveBrandFacts,
+  type ExtractBrandFactsRequest,
+} from '../../lib/brands';
 import { BRAND_FACT_SLOT_SHORT, FACT_INDEX_STATUS_SHORT } from '../../lib/short-labels';
 import { useUxFeedback } from '../crud/ux-feedback';
 import { SignalError, SignalSkeleton } from '../geo/primitives';
@@ -57,6 +62,7 @@ export type BrandFactsSectionProps = {
   facts: readonly BrandFactRecord[];
   loading: boolean;
   error: string | null;
+  indexError?: string | null;
   truthSignedAt: string | null;
   readOnly: boolean;
   demotePrimary?: boolean;
@@ -107,6 +113,7 @@ export function BrandFactsSection({
   facts,
   loading,
   error,
+  indexError = null,
   truthSignedAt,
   readOnly,
   demotePrimary = false,
@@ -121,6 +128,7 @@ export function BrandFactsSection({
   const [extraDocOpen, setExtraDocOpen] = useState(false);
   const [truthAgreed, setTruthAgreed] = useState(Boolean(truthSignedAt));
   const [saving, setSaving] = useState(false);
+  const [reindexing, setReindexing] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [termsOpen, setTermsOpen] = useState(false);
 
@@ -198,12 +206,44 @@ export function BrandFactsSection({
 
   const allSlots: readonly BrandFactSlot[] = [...CORE_FACT_SLOTS, 'EXTRA_DOC'];
   const totalChars = computeTotalFactChars(allSlots.map((slot) => drafts[slot]));
-  const anyIndexing = allSlots.some((slot) => drafts[slot].indexStatus === 'INDEXING');
-  const anyReady = allSlots.some((slot) => drafts[slot].indexStatus === 'READY');
-  const anyFailed = allSlots.some((slot) => drafts[slot].indexStatus === 'FAILED');
+  const brandTotalChars = useMemo(
+    () => facts.reduce((sum, item) => sum + item.content.length, 0),
+    [facts],
+  );
+  const anyIndexing =
+    allSlots.some((slot) => drafts[slot].indexStatus === 'INDEXING') ||
+    facts.some((item) => item.indexStatus === 'INDEXING');
+  const anyReady =
+    allSlots.some((slot) => drafts[slot].indexStatus === 'READY') ||
+    facts.some((item) => item.indexStatus === 'READY');
+  const anyFailed =
+    allSlots.some((slot) => drafts[slot].indexStatus === 'FAILED') ||
+    facts.some((item) => item.indexStatus === 'FAILED');
   const needsVectorIndex =
     requiresBrandFactVectorIndex(totalChars) ||
+    requiresBrandFactVectorIndex(brandTotalChars) ||
     allSlots.some((slot) => requiresBrandFactVectorIndex(drafts[slot].content.length));
+
+  const handleReindexFacts = async () => {
+    setReindexing(true);
+    try {
+      const updated = await reindexBrandFacts(brand.id, {
+        storage: window.sessionStorage,
+      });
+      onFactsSaved(updated);
+      if (updated.items.some((item) => item.indexStatus === 'FAILED')) {
+        feedback.notifyError(updated.indexError || '重试构建检索索引失败，请稍后重试');
+      } else {
+        feedback.notifySuccess('已重新触发检索索引构建');
+      }
+    } catch (reason: unknown) {
+      feedback.notifyError(
+        reason instanceof Error && reason.message ? reason.message : '重试构建检索索引失败',
+      );
+    } finally {
+      setReindexing(false);
+    }
+  };
 
   const updateSlotField = (
     slot: BrandFactSlot,
@@ -461,6 +501,42 @@ export function BrandFactsSection({
         <SignalError message={error} onRetry={onRetry} />
       ) : (
         <>
+          {anyFailed && !anyIndexing ? (
+            <div
+              className="gm-brand-fact-index-banner"
+              role="status"
+              data-testid="fact-index-failed-banner"
+            >
+              <div className="gm-brand-fact-index-banner-body">
+                <div className="gm-brand-fact-index-banner-title">
+                  <span>检索索引构建失败</span>
+                  <span
+                    className="gm-brand-fact-index-banner-reason"
+                    data-testid="fact-index-error-reason"
+                  >
+                    {indexError || '后台向量检索服务异常，请检查配置后重试'}
+                  </span>
+                </div>
+                <p className="gm-brand-fact-index-banner-fallback">
+                  写作安全降级中：系统已按槽位优先级保底截断直注（上限{' '}
+                  {BRAND_FACT_FULL_INJECT_MAX.toLocaleString()}{' '}
+                  字），写作任务不会跳过品牌事实或中断。
+                </p>
+              </div>
+              <Button
+                size="small"
+                autoInsertSpace={false}
+                data-testid="fact-reindex-btn"
+                className="gm-brand-btn-nowrap"
+                loading={reindexing}
+                disabled={readOnly || saving}
+                onClick={() => void handleReindexFacts()}
+              >
+                重试索引
+              </Button>
+            </div>
+          ) : null}
+
           {hasProductLines ? (
             <div className="gm-brand-fact-scope-bar" data-testid="brand-facts-scope-selector">
               <div
@@ -484,12 +560,14 @@ export function BrandFactsSection({
                   const lineFactCount = facts.filter(
                     (f) => f.productLineId === line.id && f.content.trim().length > 0,
                   ).length;
+                  const tabLabel = lineNameById.get(line.id) ?? line.name;
                   return (
                     <button
                       key={line.id}
                       type="button"
                       role="tab"
                       aria-selected={effectiveScopeId === line.id}
+                      title={tabLabel}
                       data-testid={`fact-scope-tab-${line.id}`}
                       className={
                         effectiveScopeId === line.id
@@ -498,7 +576,7 @@ export function BrandFactsSection({
                       }
                       onClick={() => setSelectedScopeId(line.id)}
                     >
-                      <span>{lineNameById.get(line.id) ?? line.name}</span>
+                      <span className="gm-brand-fact-scope-label">{tabLabel}</span>
                       {lineFactCount > 0 ? (
                         <span className="gm-brand-fact-scope-count gm-num">({lineFactCount})</span>
                       ) : null}

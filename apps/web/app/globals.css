@@ -5321,6 +5321,80 @@ input:not([class*='ant-']):hover {
   color: var(--gm-fg-1);
 }
 
+/* /visibility Citations — Google Shopping Card Exposure (#450) */
+.gm-vis-shopping-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.gm-vis-shopping-head,
+.gm-vis-shopping-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px 76px 88px;
+  align-items: center;
+  gap: var(--gm-sp-3);
+  padding: 8px 4px;
+  box-shadow: inset 0 -1px 0 var(--gm-line-1);
+}
+
+.gm-vis-shopping-head {
+  font-size: var(--gm-fs-xs);
+  line-height: var(--gm-lh-xs);
+  color: var(--gm-fg-3);
+}
+
+.gm-vis-shopping-row:last-child {
+  box-shadow: none;
+}
+
+.gm-vis-shopping-main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gm-vis-shopping-title {
+  font-size: var(--gm-fs-sm);
+  line-height: var(--gm-lh-sm);
+  color: var(--gm-fg-1);
+  min-width: 0;
+}
+
+.gm-vis-shopping-pid {
+  flex: none;
+  font-size: var(--gm-fs-xs);
+  line-height: var(--gm-lh-xs);
+  color: var(--gm-fg-3);
+}
+
+.gm-vis-shopping-metric {
+  font-size: var(--gm-fs-sm);
+  color: var(--gm-fg-2);
+}
+
+.gm-vis-shopping-raw {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-3);
+}
+
+.gm-vis-shopping-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+@media (max-width: 640px) {
+  .gm-vis-shopping-head,
+  .gm-vis-shopping-row {
+    grid-template-columns: minmax(0, 1fr) 88px 72px;
+  }
+
+  .gm-vis-shopping-head > span:nth-child(3),
+  .gm-vis-shopping-row > .gm-vis-shopping-metric:nth-child(3) {
+    display: none;
+  }
+}
+
 .gm-vis-trace-box {
   min-width: 0;
   max-width: 100%;
@@ -9824,6 +9898,14 @@ input:not([class*='ant-']):hover {
     color var(--gm-dur-fast) var(--gm-ease-out);
 }
 
+.gm-product-line-pill > span {
+  display: inline-block;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .gm-product-line-switcher--compact .gm-product-line-pill {
   padding: 3px 10px;
   font-size: var(--gm-fs-xs);
@@ -9948,7 +10030,51 @@ input:not([class*='ant-']):hover {
   }
 }
 
-/* /brands — Fact Card Scope Selector */
+/* /brands — Fact Card Scope Selector & Index Failure Diagnostic Banner */
+.gm-brand-fact-index-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--gm-sp-3);
+  padding: var(--gm-sp-3) var(--gm-sp-4);
+  margin-bottom: var(--gm-sp-3);
+  border: 0;
+  border-left: 2px solid var(--gm-danger);
+  border-radius: var(--gm-radius-sm);
+  background: rgba(240, 100, 110, 0.08);
+}
+
+.gm-brand-fact-index-banner-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.gm-brand-fact-index-banner-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--gm-sp-2);
+  font-size: var(--gm-fs-sm);
+  line-height: var(--gm-lh-sm);
+  font-weight: 600;
+  color: var(--gm-fg-1);
+}
+
+.gm-brand-fact-index-banner-reason {
+  font-weight: 400;
+  color: var(--gm-danger);
+  word-break: break-word;
+}
+
+.gm-brand-fact-index-banner-fallback {
+  margin: 0;
+  font-size: var(--gm-fs-xs);
+  line-height: var(--gm-lh-xs);
+  color: var(--gm-fg-2);
+}
+
 .gm-brand-fact-scope-bar {
   display: flex;
   flex-direction: column;
@@ -9961,7 +10087,20 @@ input:not([class*='ant-']):hover {
   margin-bottom: 0;
 }
 
+.gm-brand-fact-scope-tabs .gm-brand-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  max-width: 220px;
+}
+
+.gm-brand-fact-scope-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .gm-brand-fact-scope-count {
+  flex: none;
   margin-left: 4px;
   color: var(--gm-fg-3);
 }

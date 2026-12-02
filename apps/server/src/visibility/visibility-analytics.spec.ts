@@ -500,4 +500,152 @@ describe('VisibilityAnalyticsService multi-product-line "All" aggregation (#435)
     );
     expect(singleLine.byProductLine).toBeUndefined();
   });
+
+  it('unwraps historical Protobuf google.com/goto redirects to true domains and separates deduplicated Google Shopping exposure (#450)', async () => {
+    const auraBytes = Array.from(
+      new TextEncoder().encode('https://auraframes.com/collections/frames'),
+    );
+    const auraToken = Buffer.from([0x08, 0x01, 0x12, auraBytes.length, ...auraBytes]).toString(
+      'base64url',
+    );
+    const pcBytes = Array.from(
+      new TextEncoder().encode('https://pregnantchicken.com/best-digital-photo-frames/'),
+    );
+    const pcToken = Buffer.from([0x08, 0x01, 0x12, pcBytes.length, ...pcBytes]).toString(
+      'base64url',
+    );
+
+    const { service } = buildAnalyticsService({
+      marketCompetitors: [{ name: 'Aura Frames', domains: ['auraframes.com'] }],
+      productLines: [],
+      citationRows: [
+        // Historical Protobuf goto -> competitor domain (auraframes.com)
+        {
+          id: 'c_goto_1',
+          url: `https://google.com/goto?url=${auraToken}`,
+          domain: 'google.com',
+          title: 'Aura Digital Frames',
+          sourceKind: 'OTHER',
+          observation: { id: 'obs_1', promptText: 'best digital photo frame' },
+        },
+        // Historical Protobuf goto -> third-party review site (pregnantchicken.com)
+        {
+          id: 'c_goto_2',
+          url: `https://www.google.com/goto?url=${pcToken}`,
+          domain: 'google.com',
+          title: 'Best Digital Photo Frames',
+          sourceKind: 'OTHER',
+          observation: { id: 'obs_1', promptText: 'best digital photo frame' },
+        },
+        // Owned citation
+        {
+          id: 'c_owned_1',
+          url: 'https://soundedge.cn/frame-guide',
+          domain: 'soundedge.cn',
+          title: 'Official Guide',
+          sourceKind: 'OWNED',
+          observation: { id: 'obs_1', promptText: 'best digital photo frame' },
+        },
+        // Historical duplicate ibp=oshop shopping cards (3x same productid in obs_1 -> collapsed to 1 exposure)
+        {
+          id: 'c_shop_1',
+          url: 'https://www.google.com/search?q=Aura+Carver&prds=productid:99001,pvt:hg&ibp=oshop',
+          domain: 'google.com',
+          title: 'Aura Carver 10.1"',
+          sourceKind: 'OTHER',
+          observation: { id: 'obs_1', promptText: 'best digital photo frame' },
+        },
+        {
+          id: 'c_shop_2',
+          url: 'https://www.google.com/search?q=Aura+Carver&prds=productid:99001,pvt:a&ibp=oshop',
+          domain: 'google.com',
+          title: 'Google',
+          sourceKind: 'OTHER',
+          observation: { id: 'obs_1', promptText: 'best digital photo frame' },
+        },
+        {
+          id: 'c_shop_3',
+          url: 'https://www.google.com/search?q=Aura+Carver&prds=productid:99001,pvt:b&ibp=oshop',
+          domain: 'google.com',
+          title: 'Google Shopping',
+          sourceKind: 'OTHER',
+          observation: { id: 'obs_1', promptText: 'best digital photo frame' },
+        },
+      ],
+      observations: [
+        // Newly collected observation with Shopping cards stored in rawMetaJson.shoppingCards
+        {
+          id: 'obs_2',
+          promptText: 'digital photo frame for grandparents',
+          rawMetaJson: {
+            provider: 'dataforseo',
+            shoppingCards: [
+              {
+                productKey: 'productid:99001',
+                productId: '99001',
+                title: 'Aura Carver 10.1"',
+                query: 'Aura Carver',
+                url: 'https://www.google.com/search?q=Aura+Carver&prds=productid:99001&ibp=oshop',
+                rawAppearances: 2,
+              },
+              {
+                productKey: 'productid:99002',
+                productId: '99002',
+                title: 'Skylight Frame 10"',
+                query: 'Skylight Frame',
+                url: 'https://www.google.com/search?q=Skylight+Frame&prds=productid:99002&ibp=oshop',
+                rawAppearances: 1,
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    const res = await runInTenant('tenant_a', () =>
+      service.listCitations('brand_1', { market: 'CN', days: 30, page: 1, pageSize: 25 }),
+    );
+
+    // Content citations denominator = 3 (owned + unwrapped auraframes.com + unwrapped pregnantchicken.com), ZERO google.com!
+    expect(res.totalCitations).toBe(3);
+    expect(res.sourceBreakdown).toEqual({
+      OWNED: 1,
+      COMPETITOR: 1,
+      AUTHORITY: 0,
+      SOCIAL: 0,
+      ECOMMERCE: 0,
+      OTHER: 1,
+    });
+    expect(res.items.map((i) => i.domain).sort()).toEqual([
+      'auraframes.com',
+      'pregnantchicken.com',
+      'soundedge.cn',
+    ]);
+    expect(res.items.some((i) => i.domain === 'google.com')).toBe(false);
+
+    // Separate Google Shopping Card Exposure dimension:
+    // uniqueProducts = 2 (99001 & 99002), dedupedExposures = 3 (obs_1:1 + obs_2:2), rawCardCount = 6 (3+2+1), observationCount = 2
+    expect(res.shoppingExposure).toEqual({
+      uniqueProducts: 2,
+      dedupedExposures: 3,
+      rawCardCount: 6,
+      observationCount: 2,
+      items: [
+        expect.objectContaining({
+          productId: '99001',
+          title: 'Aura Carver 10.1"',
+          observationCount: 2,
+          rawAppearances: 5,
+          questionCount: 2,
+        }),
+        expect.objectContaining({
+          productId: '99002',
+          title: 'Skylight Frame 10"',
+          observationCount: 1,
+          rawAppearances: 1,
+          questionCount: 1,
+        }),
+      ],
+    });
+  });
 });
