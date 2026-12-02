@@ -42,6 +42,7 @@ import {
 import {
   buildDailyTrend,
   buildEngineBreakdown,
+  buildProductLineBreakdown,
   computeOverviewMetricsAndGroups,
   higherPrioritySourceKind,
   isEffectiveBrandMention,
@@ -148,6 +149,7 @@ export class VisibilityAnalyticsService {
   ): Promise<{
     competitors: ReturnType<typeof resolveEffectiveVisibilityCompetitors>;
     aliases: string[];
+    productLines: ProductLineVisibilityContext[];
   }> {
     const delegate = this.prisma.scoped.brandProductLine;
     if (productLineId) {
@@ -165,6 +167,7 @@ export class VisibilityAnalyticsService {
           market.market,
         ),
         aliases: mergeProductLineBrandAliases(market.aliases ?? [], productLine, market.market),
+        productLines: productLine ? [productLine] : [],
       };
     }
 
@@ -183,6 +186,7 @@ export class VisibilityAnalyticsService {
         market.market,
       ),
       aliases: mergeAllProductLinesBrandAliases(market.aliases ?? [], allLines, market.market),
+      productLines: allLines,
     };
   }
 
@@ -229,6 +233,11 @@ export class VisibilityAnalyticsService {
         citations: {
           orderBy: { position: 'asc' },
         },
+        run: {
+          select: {
+            productLineId: true,
+          },
+        },
       },
     });
 
@@ -242,6 +251,14 @@ export class VisibilityAnalyticsService {
     metrics.hasSimulatedObservations = simulatedChecks > 0;
     const trend = buildDailyTrend(observations, window.keys, overviewCtx, query.engine);
     const byEngine = buildEngineBreakdown(observations, overviewCtx);
+    const byProductLine =
+      !query.productLineId && scope.productLines.length > 0
+        ? buildProductLineBreakdown(observations, scope.productLines, market.market, {
+            localBrandName: market.localBrandName,
+            aliases: market.aliases ?? [],
+            competitors: market.competitors,
+          })
+        : [];
 
     return {
       profileId: market.id,
@@ -252,6 +269,7 @@ export class VisibilityAnalyticsService {
       metrics,
       trend,
       byEngine,
+      ...(byProductLine.length > 0 ? { byProductLine } : {}),
       brandGroups,
     };
   }

@@ -350,4 +350,74 @@ describe('roi-report.ts — Near-Miss tiers, ROI report schemas & public sanitiz
     expect(sanitized.funnel.publishedTotal).toBe(1);
     expect(sanitized.milestoneTrend[0]?.did?.netLift).toBe(0.25);
   });
+
+  it('preserves whitelisted top1RatePct, top3RatePct, mrrScore, and avgPosition in public ROI report summary (#443)', () => {
+    const summary: GeoRoiReportSummaryDto = {
+      version: 1,
+      overview: {
+        totalObservations: 10,
+        mentionHits: 6,
+        mentionRate: 0.6,
+        mentionWilson: computeWilsonInterval(6, 10),
+        citationHits: 5,
+        citationRate: 0.5,
+        ownedCitationHits: 3,
+        ownedCitationRate: 0.3,
+        avgPosition: 1.5,
+        top1RatePct: 40,
+        top3RatePct: 60,
+        mrrScore: 50,
+        confidenceLevel: 'MEDIUM',
+        did: null,
+      },
+      byEngine: [
+        {
+          engine: 'chatgpt',
+          observations: 10,
+          mentionRate: 0.6,
+          citationRate: 0.5,
+          ownedCitationRate: 0.3,
+          avgPosition: 1.5,
+          top1RatePct: 40,
+          top3RatePct: 60,
+          mrrScore: 50,
+          mentionWilson: computeWilsonInterval(6, 10),
+        },
+      ],
+      nearMiss: {
+        totalOpportunities: 0,
+        boostBriefsCreated: 0,
+        convertedToCited: 0,
+        tierCounts: {
+          OPENED_NOT_CITED: 0,
+          RETRIEVED_NOT_CITED: 0,
+          CRAWLED_NOT_CITED: 0,
+          MENTIONED_NOT_OWNED: 0,
+        },
+      },
+      funnel: {
+        publishedTotal: 0,
+        l1Count: 0,
+        l2Count: 0,
+        l3Count: 0,
+        crawlCheckedCount: 0,
+        crawlOkCount: 0,
+        crawlOkRate: null,
+        indexNowAttemptedCount: 0,
+        indexNowSuccessCount: 0,
+        indexNowRate: null,
+      },
+      channelRanking: [],
+      milestoneTrend: [],
+    };
+
+    const sanitized = sanitizeSummaryForPublicReport(summary);
+    expect(sanitized.overview.avgPosition).toBe(1.5);
+    expect(sanitized.overview.top1RatePct).toBe(40);
+    expect(sanitized.overview.top3RatePct).toBe(60);
+    expect(sanitized.overview.mrrScore).toBe(50);
+    expect(sanitized.byEngine[0]?.top1RatePct).toBe(40);
+    expect(sanitized.byEngine[0]?.top3RatePct).toBe(60);
+    expect(sanitized.byEngine[0]?.mrrScore).toBe(50);
+  });
 });

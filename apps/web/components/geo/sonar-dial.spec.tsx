@@ -16,6 +16,9 @@ const SAMPLE_BY_ENGINE: VisibilityEngineBreakdownItem[] = [
     mentionedChecks: 5,
     visibilityPct: 50,
     avgPosition: 1.8,
+    top1RatePct: 40,
+    top3RatePct: 40,
+    mrrScore: 42,
   },
   {
     engine: 'google_aio',
@@ -23,6 +26,9 @@ const SAMPLE_BY_ENGINE: VisibilityEngineBreakdownItem[] = [
     mentionedChecks: 2,
     visibilityPct: 25,
     avgPosition: null,
+    top1RatePct: 0,
+    top3RatePct: 0,
+    mrrScore: 3.8,
   },
 ];
 
@@ -75,7 +81,7 @@ describe('SonarDial', () => {
     expect(onSelectEngine).toHaveBeenLastCalledWith(undefined);
   });
 
-  it('renders accessible 9-row gm-sr-only table with "—" for unobserved avgPosition (#411)', () => {
+  it('renders accessible 9-row gm-sr-only table with Top-1, Top-3, MRR, and "—" for unobserved avgPosition (#411, #443)', () => {
     render(<SonarDial byEngine={SAMPLE_BY_ENGINE} overallPct={38.9} onSelectEngine={vi.fn()} />);
 
     const table = document.querySelector('table.gm-sr-only');
@@ -85,6 +91,8 @@ describe('SonarDial', () => {
 
     expect(rows[0]!.textContent).toContain('DeepSeek');
     expect(rows[0]!.textContent).toContain('50.0%');
+    expect(rows[0]!.textContent).toContain('40.0%');
+    expect(rows[0]!.textContent).toContain('42.0');
     expect(rows[0]!.textContent).toContain('#1.8');
 
     // Unobserved engine (e.g. doubao at index 1) shows "—" for visibilityPct and avgPosition
@@ -92,7 +100,7 @@ describe('SonarDial', () => {
     expect(rows[1]!.textContent).toContain('—');
   });
 
-  it('abbreviates long engine label on dial and shows full name in HTML tooltip on hover', () => {
+  it('abbreviates long engine label on dial and shows full name and MRR score in HTML tooltip on hover', () => {
     render(<SonarDial byEngine={SAMPLE_BY_ENGINE} overallPct={38.9} onSelectEngine={vi.fn()} />);
 
     expect(screen.getByText('Google AIO')).toBeTruthy();
@@ -103,6 +111,9 @@ describe('SonarDial', () => {
     const tooltip = screen.getByRole('tooltip');
     expect(tooltip.textContent).toContain('Google AI Overviews');
     expect(tooltip.textContent).toContain('25.0%');
+    expect(tooltip.textContent).toContain('Top-1 首推率');
+    expect(tooltip.textContent).toContain('顺位加权分（0–100）');
+    expect(tooltip.textContent).toContain('3.8');
     expect(tooltip.textContent).toContain('提及 2 / 观测 8');
     expect(tooltip.textContent).toContain('—');
   });

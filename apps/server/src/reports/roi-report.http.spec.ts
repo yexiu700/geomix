@@ -25,6 +25,7 @@ import {
   buildSafeRoiReportExportFilename,
   formatUtcDate,
   normalizePercentToRate01,
+  parseStoredSummaryJson,
 } from './roi-report-aggregator';
 import { RoiReportPublicService } from './roi-report-public.service';
 
@@ -711,6 +712,129 @@ describe('buildGeoRoiReportSummary pure aggregation (#369)', () => {
     // Neither noise-only observation nor noise retrieved source inflates Near-Miss
     expect(summary.nearMiss.tierCounts.MENTIONED_NOT_OWNED).toBe(0);
     expect(summary.nearMiss.tierCounts.OPENED_NOT_CITED).toBe(0);
+  });
+
+  it('computes overview & byEngine top1RatePct, top3RatePct, mrrScore and preserves backward compatibility in parseStoredSummaryJson (#443)', () => {
+    const summary = buildGeoRoiReportSummary({
+      brandMarket: {
+        localBrandName: 'AstraVault',
+        aliases: [],
+        ownedDomains: ['astravault.example'],
+        competitors: [],
+      },
+      observations: [
+        {
+          id: 'obs_1',
+          engine: 'chatgpt',
+          promptText: 'Best quiet 4-bay NAS',
+          status: 'SUCCESS',
+          collectorKind: 'llm_api',
+          answerText: '1. AstraVault X4 Pro is the quietest 4-bay NAS.',
+          brandMentioned: true,
+          brandPosition: 1,
+          createdAt: new Date('2026-10-10T00:00:00Z'),
+          citations: [],
+        },
+        {
+          id: 'obs_2',
+          engine: 'chatgpt',
+          promptText: 'Quiet NAS for bedroom',
+          status: 'SUCCESS',
+          collectorKind: 'llm_api',
+          answerText: 'AstraVault is also worth considering.',
+          brandMentioned: true,
+          brandPosition: null,
+          createdAt: new Date('2026-10-11T00:00:00Z'),
+          citations: [],
+        },
+        {
+          id: 'obs_3',
+          engine: 'perplexity',
+          promptText: '4-bay NAS ranking',
+          status: 'SUCCESS',
+          collectorKind: 'llm_api',
+          answerText: '1. Rival 2. AstraVault 3. Other',
+          brandMentioned: true,
+          brandPosition: 2,
+          createdAt: new Date('2026-10-12T00:00:00Z'),
+          citations: [],
+        },
+        {
+          id: 'obs_4',
+          engine: 'perplexity',
+          promptText: 'Home server guide',
+          status: 'SUCCESS',
+          collectorKind: 'llm_api',
+          answerText: 'Only Rival is recommended here.',
+          brandMentioned: false,
+          brandPosition: null,
+          createdAt: new Date('2026-10-13T00:00:00Z'),
+          citations: [],
+        },
+      ],
+      uncitedRetrievedSources: [],
+      nearMissBoostBriefs: [],
+      periodPublishRecords: [],
+      periodCompletedSchedules: [],
+      pointLogs: [],
+    });
+
+    // Overall: 4 obs -> #1 (1.0), mentioned no-rank (0.15), #2 (0.5), unmentioned (0) -> MRR = 41.3
+    expect(summary.overview.avgPosition).toBe(1.5);
+    expect(summary.overview.top1RatePct).toBe(25);
+    expect(summary.overview.top3RatePct).toBe(50);
+    expect(summary.overview.mrrScore).toBe(41.3);
+
+    const chatgpt = summary.byEngine.find((e) => e.engine === 'chatgpt');
+    const perplexity = summary.byEngine.find((e) => e.engine === 'perplexity');
+    expect(chatgpt).toMatchObject({
+      avgPosition: 1,
+      top1RatePct: 50,
+      top3RatePct: 50,
+      mrrScore: 57.5,
+    });
+    expect(perplexity).toMatchObject({
+      avgPosition: 2,
+      top1RatePct: 0,
+      top3RatePct: 50,
+      mrrScore: 25,
+    });
+
+    // Round-trip through parseStoredSummaryJson preserves all new fields
+    const reparsed = parseStoredSummaryJson(JSON.parse(JSON.stringify(summary)));
+    expect(reparsed.overview.avgPosition).toBe(1.5);
+    expect(reparsed.overview.top1RatePct).toBe(25);
+    expect(reparsed.overview.top3RatePct).toBe(50);
+    expect(reparsed.overview.mrrScore).toBe(41.3);
+    expect(reparsed.byEngine.find((e) => e.engine === 'chatgpt')?.mrrScore).toBe(57.5);
+
+    // Legacy stored snapshot without top1RatePct/top3RatePct/mrrScore keeps them undefined
+    const legacy = parseStoredSummaryJson({
+      version: 1,
+      overview: {
+        totalObservations: 2,
+        mentionHits: 1,
+        mentionRate: 0.5,
+        citationHits: 0,
+        citationRate: 0,
+        ownedCitationHits: 0,
+        ownedCitationRate: 0,
+      },
+      byEngine: [
+        {
+          engine: 'chatgpt',
+          observations: 2,
+          mentionRate: 0.5,
+          citationRate: 0,
+          ownedCitationRate: 0,
+          avgPosition: 2,
+        },
+      ],
+    });
+    expect(legacy.overview.top1RatePct).toBeUndefined();
+    expect(legacy.overview.mrrScore).toBeUndefined();
+    expect(legacy.byEngine[0]?.top1RatePct).toBeUndefined();
+    expect(legacy.byEngine[0]?.mrrScore).toBeUndefined();
   });
 
   it("sanitizes export filenames per RFC 5987 (encodes !'()*, strips .. and DEL) and formats UTC calendar dates without off-by-one shift (#369 iter2)", () => {

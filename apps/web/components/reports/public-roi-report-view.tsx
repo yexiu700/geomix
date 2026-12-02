@@ -1,6 +1,8 @@
 'use client';
 
 import {
+  MRR_SCORE_TOOLTIP_EN,
+  MRR_SCORE_TOOLTIP_ZH,
   NEAR_MISS_TIERS,
   NEAR_MISS_TIER_EN_LABELS,
   NEAR_MISS_TIER_LABELS,
@@ -13,7 +15,7 @@ import {
   type GeoMarket,
   type PublicGeoRoiReportDto,
 } from '@geomix/shared';
-import { App, Button, ConfigProvider, Skeleton } from 'antd';
+import { App, Button, ConfigProvider, Skeleton, Tooltip } from 'antd';
 import enUS from 'antd/locale/en_US';
 import zhCN from 'antd/locale/zh_CN';
 import type { JSX } from 'react';
@@ -46,6 +48,10 @@ type CopyDict = {
   modeLabels: Record<DistributionMode, string>;
   overviewTitle: string;
   kpiMentionRate: string;
+  kpiTop1Rate: string;
+  kpiTop3Prefix: string;
+  kpiAvgPosPrefix: string;
+  kpiMrrPrefix: string;
   kpiCitationRate: string;
   kpiOwnedCitationRate: string;
   kpiObservations: string;
@@ -59,10 +65,15 @@ type CopyDict = {
   engineColName: string;
   engineColObs: string;
   engineColMentionWilson: string;
+  engineColTop1: string;
+  engineColTop3: string;
+  engineColMrr: string;
   engineColCitation: string;
   engineColOwnedCitation: string;
   engineColPosition: string;
   engineEmpty: string;
+  mrrTooltip: string;
+  mrrFootnote: string;
   nearMissSectionTitle: string;
   nearMissTotal: string;
   nearMissBriefs: string;
@@ -128,6 +139,10 @@ const EN_COPY: CopyDict = {
   },
   overviewTitle: 'Executive Overview & Statistical Confidence',
   kpiMentionRate: 'Brand Mention Rate',
+  kpiTop1Rate: 'Top-1 Share',
+  kpiTop3Prefix: 'Top-3',
+  kpiAvgPosPrefix: 'Avg Rank',
+  kpiMrrPrefix: 'Rank Score',
   kpiCitationRate: 'Citation Rate',
   kpiOwnedCitationRate: 'Owned Citation Rate',
   kpiObservations: 'Total Observations',
@@ -141,10 +156,15 @@ const EN_COPY: CopyDict = {
   engineColName: 'AI Engine',
   engineColObs: 'Observations',
   engineColMentionWilson: 'Mention Rate (Wilson 95% CI)',
+  engineColTop1: 'Top-1 Share',
+  engineColTop3: 'Top-3 Share',
+  engineColMrr: 'Rank Score (0-100)',
   engineColCitation: 'Citation Rate',
   engineColOwnedCitation: 'Owned Citation Rate',
   engineColPosition: 'Avg Rank',
   engineEmpty: 'No AI engine observations recorded in this period.',
+  mrrTooltip: MRR_SCORE_TOOLTIP_EN,
+  mrrFootnote: `Rank Score (0-100): ${MRR_SCORE_TOOLTIP_EN}`,
   nearMissSectionTitle: 'Near-Miss Opportunity Conversion',
   nearMissTotal: 'Total Opportunities',
   nearMissBriefs: 'Boost Briefs Created',
@@ -210,6 +230,10 @@ const ZH_COPY: CopyDict = {
   },
   overviewTitle: '核心表现总览与统计置信度',
   kpiMentionRate: '品牌提及率',
+  kpiTop1Rate: 'Top-1 首推率',
+  kpiTop3Prefix: 'Top-3 占比',
+  kpiAvgPosPrefix: '均位',
+  kpiMrrPrefix: '顺位加权分',
   kpiCitationRate: '引文命中率',
   kpiOwnedCitationRate: '自有官网引用率',
   kpiObservations: '累计监测观测数',
@@ -223,10 +247,15 @@ const ZH_COPY: CopyDict = {
   engineColName: 'AI 引擎',
   engineColObs: '观测数',
   engineColMentionWilson: '提及率（Wilson 95% CI）',
+  engineColTop1: 'Top-1 首推率',
+  engineColTop3: 'Top-3 占比',
+  engineColMrr: '顺位加权分（0–100）',
   engineColCitation: '引文命中率',
   engineColOwnedCitation: '官网引用率',
   engineColPosition: '平均顺位',
   engineEmpty: '当前统计周期暂无 AI 引擎观测记录。',
+  mrrTooltip: MRR_SCORE_TOOLTIP_ZH,
+  mrrFootnote: `顺位加权分（0–100）口径：${MRR_SCORE_TOOLTIP_ZH}`,
   nearMissSectionTitle: '差一步被引用（Near-Miss）转化漏斗',
   nearMissTotal: '识别机会总数',
   nearMissBriefs: '已生成补强意见卡',
@@ -304,6 +333,18 @@ function formatInt(value: number | null | undefined, isZh: boolean, na: string):
 function formatPctRatio(value: number | null | undefined, na: string): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) return na;
   return `${(value * 100).toFixed(1)}%`;
+}
+
+function formatPct100(value: number | null | undefined, na: string): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return na;
+  const clamped = Math.min(100, Math.max(0, value));
+  return `${clamped.toFixed(1)}%`;
+}
+
+function formatScore100(value: number | null | undefined, na: string): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return na;
+  const clamped = Math.min(100, Math.max(0, value));
+  return clamped.toFixed(1);
 }
 
 function formatSignedPpRatio(value: number | null | undefined, na: string): string {
@@ -555,6 +596,33 @@ export function PublicRoiReportView({ token }: PublicRoiReportViewProps): JSX.El
                       </div>
                     </div>
 
+                    {typeof report.summary.overview.top1RatePct === 'number' ? (
+                      <div
+                        className="gm-roi-print-card gm-roi-public-kpi-card"
+                        data-testid="public-roi-kpi-top1"
+                      >
+                        <div className="gm-roi-public-kpi-label">{copy.kpiTop1Rate}</div>
+                        <div className="gm-num gm-roi-public-kpi-val">
+                          {report.summary.overview.totalObservations > 0
+                            ? formatPct100(report.summary.overview.top1RatePct, copy.na)
+                            : copy.na}
+                        </div>
+                        <div className="gm-num gm-roi-public-kpi-sub">
+                          {report.summary.overview.totalObservations > 0
+                            ? [
+                                `${copy.kpiTop3Prefix} ${formatPct100(report.summary.overview.top3RatePct, copy.na)}`,
+                                `${copy.kpiAvgPosPrefix} ${formatPosition(report.summary.overview.avgPosition, copy.na)}`,
+                                typeof report.summary.overview.mrrScore === 'number'
+                                  ? `${copy.kpiMrrPrefix} ${formatScore100(report.summary.overview.mrrScore, copy.na)}`
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')
+                            : copy.na}
+                        </div>
+                      </div>
+                    ) : null}
+
                     <div className="gm-roi-print-card gm-roi-public-kpi-card">
                       <div className="gm-roi-public-kpi-label">{copy.kpiCitationRate}</div>
                       <div className="gm-num gm-roi-public-kpi-val gm-roi-public-kpi-val--cited">
@@ -650,46 +718,71 @@ export function PublicRoiReportView({ token }: PublicRoiReportViewProps): JSX.El
                   {report.summary.byEngine.length === 0 ? (
                     <div className="gm-roi-public-empty">{copy.engineEmpty}</div>
                   ) : (
-                    <div className="gm-roi-table-wrap">
-                      <table className="gm-roi-public-table">
-                        <thead>
-                          <tr>
-                            <th>{copy.engineColName}</th>
-                            <th className="gm-roi-public-num-col">{copy.engineColObs}</th>
-                            <th className="gm-roi-public-num-col">{copy.engineColMentionWilson}</th>
-                            <th className="gm-roi-public-num-col">{copy.engineColCitation}</th>
-                            <th className="gm-roi-public-num-col">{copy.engineColOwnedCitation}</th>
-                            <th className="gm-roi-public-num-col">{copy.engineColPosition}</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {report.summary.byEngine.map((row) => (
-                            <tr key={row.engine}>
-                              <td className="gm-roi-public-td-primary">
-                                {resolveEngineLabel(row.engine, isZh)}
-                              </td>
-                              <td className="gm-num gm-roi-public-num-col">
-                                {formatInt(row.observations, isZh, copy.na)}
-                              </td>
-                              <td className="gm-num gm-roi-public-num-col">
-                                {formatPctRatio(row.mentionRate, copy.na)} [
-                                {formatPctRatio(row.mentionWilson.lower, copy.na)},{' '}
-                                {formatPctRatio(row.mentionWilson.upper, copy.na)}]
-                              </td>
-                              <td className="gm-num gm-roi-public-num-col">
-                                {formatPctRatio(row.citationRate, copy.na)}
-                              </td>
-                              <td className="gm-num gm-roi-public-num-col">
-                                {formatPctRatio(row.ownedCitationRate, copy.na)}
-                              </td>
-                              <td className="gm-num gm-roi-public-num-col">
-                                {formatPosition(row.avgPosition, copy.na)}
-                              </td>
+                    <>
+                      <div className="gm-roi-table-wrap">
+                        <table className="gm-roi-public-table">
+                          <thead>
+                            <tr>
+                              <th>{copy.engineColName}</th>
+                              <th className="gm-roi-public-num-col">{copy.engineColObs}</th>
+                              <th className="gm-roi-public-num-col">
+                                {copy.engineColMentionWilson}
+                              </th>
+                              <th className="gm-roi-public-num-col">{copy.engineColTop1}</th>
+                              <th className="gm-roi-public-num-col">{copy.engineColTop3}</th>
+                              <th className="gm-roi-public-num-col" title={copy.mrrTooltip}>
+                                <Tooltip title={copy.mrrTooltip}>
+                                  <span className="gm-roi-public-tooltip-th">
+                                    {copy.engineColMrr}
+                                  </span>
+                                </Tooltip>
+                              </th>
+                              <th className="gm-roi-public-num-col">{copy.engineColPosition}</th>
+                              <th className="gm-roi-public-num-col">{copy.engineColCitation}</th>
+                              <th className="gm-roi-public-num-col">
+                                {copy.engineColOwnedCitation}
+                              </th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
+                          </thead>
+                          <tbody>
+                            {report.summary.byEngine.map((row) => (
+                              <tr key={row.engine}>
+                                <td className="gm-roi-public-td-primary">
+                                  {resolveEngineLabel(row.engine, isZh)}
+                                </td>
+                                <td className="gm-num gm-roi-public-num-col">
+                                  {formatInt(row.observations, isZh, copy.na)}
+                                </td>
+                                <td className="gm-num gm-roi-public-num-col">
+                                  {formatPctRatio(row.mentionRate, copy.na)} [
+                                  {formatPctRatio(row.mentionWilson.lower, copy.na)},{' '}
+                                  {formatPctRatio(row.mentionWilson.upper, copy.na)}]
+                                </td>
+                                <td className="gm-num gm-roi-public-num-col">
+                                  {formatPct100(row.top1RatePct, copy.na)}
+                                </td>
+                                <td className="gm-num gm-roi-public-num-col">
+                                  {formatPct100(row.top3RatePct, copy.na)}
+                                </td>
+                                <td className="gm-num gm-roi-public-num-col">
+                                  {formatScore100(row.mrrScore, copy.na)}
+                                </td>
+                                <td className="gm-num gm-roi-public-num-col">
+                                  {formatPosition(row.avgPosition, copy.na)}
+                                </td>
+                                <td className="gm-num gm-roi-public-num-col">
+                                  {formatPctRatio(row.citationRate, copy.na)}
+                                </td>
+                                <td className="gm-num gm-roi-public-num-col">
+                                  {formatPctRatio(row.ownedCitationRate, copy.na)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      <p className="gm-roi-public-table-footnote">{copy.mrrFootnote}</p>
+                    </>
                   )}
                 </section>
 

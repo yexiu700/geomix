@@ -7,6 +7,7 @@ import {
   FAKE_MARK,
   classifyCitationSource,
   computeDifferenceInDifferences,
+  computePositionMetrics,
   computeWilsonInterval,
   defaultDistributionModeForProvider,
   differenceInDifferencesSchema,
@@ -32,6 +33,7 @@ import {
   type GeoRoiReportRecordDto,
   type GeoRoiReportSummaryDto,
   type NearMissTier,
+  type PositionMetricObservation,
   type SupportedLocale,
   type WilsonInterval,
 } from '@geomix/shared';
@@ -593,8 +595,10 @@ export function buildGeoRoiReportSummary(
     citationHits: number;
     ownedCitationHits: number;
     positions: number[];
+    positionObs: PositionMetricObservation[];
   };
   const engineBuckets = new Map<string, EngineBucket>();
+  const overviewPositionObs: PositionMetricObservation[] = [];
 
   // For Near-Miss Tier 3B & Boost conversion lookup
   type PromptAgg = {
@@ -623,6 +627,10 @@ export function buildGeoRoiReportSummary(
       brandName: input.brandMarket.localBrandName,
       brandAliases: input.brandMarket.aliases,
       competitorNames,
+    });
+    overviewPositionObs.push({
+      mentioned: effectiveMention,
+      position: effectiveMention ? obs.brandPosition : null,
     });
     const rawCitations = Array.isArray(obs.citations) ? obs.citations : [];
     const citations = rawCitations.filter((cite) => !isNoiseCitationUrl(cite.url));
@@ -686,10 +694,15 @@ export function buildGeoRoiReportSummary(
           citationHits: 0,
           ownedCitationHits: 0,
           positions: [],
+          positionObs: [],
         };
         engineBuckets.set(engineKey, bucket);
       }
       bucket.observations += 1;
+      bucket.positionObs.push({
+        mentioned: effectiveMention,
+        position: effectiveMention ? obs.brandPosition : null,
+      });
       if (effectiveMention) {
         bucket.mentionHits += 1;
         if (
@@ -706,6 +719,7 @@ export function buildGeoRoiReportSummary(
   }
 
   const totalObservations = observations.length;
+  const overviewPosMetrics = computePositionMetrics(overviewPositionObs);
   const mentionWilson = computeWilsonInterval(mentionHits, totalObservations);
   const mentionRate = mentionWilson.rate;
   const citationRate = totalObservations > 0 ? round4(citationHits / totalObservations) : 0;
@@ -715,6 +729,7 @@ export function buildGeoRoiReportSummary(
   const byEngine: GeoRoiReportEngineMetric[] = [...engineBuckets.values()]
     .map((bucket) => {
       const wilson = computeWilsonInterval(bucket.mentionHits, bucket.observations);
+      const posMetrics = computePositionMetrics(bucket.positionObs);
       const avgPosition =
         bucket.positions.length > 0
           ? round2(bucket.positions.reduce((acc, v) => acc + v, 0) / bucket.positions.length)
@@ -726,6 +741,9 @@ export function buildGeoRoiReportSummary(
         citationRate: round4(bucket.citationHits / bucket.observations),
         ownedCitationRate: round4(bucket.ownedCitationHits / bucket.observations),
         avgPosition,
+        top1RatePct: posMetrics.top1RatePct,
+        top3RatePct: posMetrics.top3RatePct,
+        mrrScore: posMetrics.mrrScore,
         mentionWilson: wilson,
       };
     })
@@ -1284,6 +1302,10 @@ export function buildGeoRoiReportSummary(
       citationRate,
       ownedCitationHits,
       ownedCitationRate,
+      avgPosition: overviewPosMetrics.avgPosition,
+      top1RatePct: overviewPosMetrics.top1RatePct,
+      top3RatePct: overviewPosMetrics.top3RatePct,
+      mrrScore: overviewPosMetrics.mrrScore,
       confidenceLevel: mentionWilson.confidenceLevel,
       did: overviewDid,
       ...(simulatedObservations > 0
@@ -1315,6 +1337,12 @@ function safeNullableRate01(value: unknown): number | null {
 
 function safeNullableNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function safeOptionalPct100(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  const clamped = Math.min(100, Math.max(0, value));
+  return Math.round(clamped * 10) / 10;
 }
 
 function parseWilsonOrFallback(raw: unknown, hits: number, trials: number): WilsonInterval {
@@ -1352,6 +1380,9 @@ export function parseStoredSummaryJson(raw: unknown): GeoRoiReportSummaryDto {
   const simulatedObservations = safeInt(rawOverview.simulatedObservations);
   const hasSimulatedObservations =
     rawOverview.hasSimulatedObservations === true || simulatedObservations > 0;
+  const overviewTop1RatePct = safeOptionalPct100(rawOverview.top1RatePct);
+  const overviewTop3RatePct = safeOptionalPct100(rawOverview.top3RatePct);
+  const overviewMrrScore = safeOptionalPct100(rawOverview.mrrScore);
 
   const byEngine: GeoRoiReportEngineMetric[] = Array.isArray(obj.byEngine)
     ? obj.byEngine
@@ -1362,6 +1393,9 @@ export function parseStoredSummaryJson(raw: unknown): GeoRoiReportSummaryDto {
           const obs = safeInt(item.observations);
           const mRate = safeRate01(item.mentionRate);
           const wilson = parseWilsonOrFallback(item.mentionWilson, Math.round(mRate * obs), obs);
+          const top1RatePct = safeOptionalPct100(item.top1RatePct);
+          const top3RatePct = safeOptionalPct100(item.top3RatePct);
+          const mrrScore = safeOptionalPct100(item.mrrScore);
           return {
             engine: typeof item.engine === 'string' ? item.engine : 'unknown',
             observations: obs,
@@ -1369,6 +1403,9 @@ export function parseStoredSummaryJson(raw: unknown): GeoRoiReportSummaryDto {
             citationRate: safeRate01(item.citationRate),
             ownedCitationRate: safeRate01(item.ownedCitationRate),
             avgPosition: safeNullableNumber(item.avgPosition),
+            ...(top1RatePct !== undefined ? { top1RatePct } : {}),
+            ...(top3RatePct !== undefined ? { top3RatePct } : {}),
+            ...(mrrScore !== undefined ? { mrrScore } : {}),
             mentionWilson: wilson,
           };
         })
@@ -1473,6 +1510,12 @@ export function parseStoredSummaryJson(raw: unknown): GeoRoiReportSummaryDto {
       citationRate: safeRate01(rawOverview.citationRate),
       ownedCitationHits,
       ownedCitationRate: safeRate01(rawOverview.ownedCitationRate),
+      ...(rawOverview.avgPosition !== undefined
+        ? { avgPosition: safeNullableNumber(rawOverview.avgPosition) }
+        : {}),
+      ...(overviewTop1RatePct !== undefined ? { top1RatePct: overviewTop1RatePct } : {}),
+      ...(overviewTop3RatePct !== undefined ? { top3RatePct: overviewTop3RatePct } : {}),
+      ...(overviewMrrScore !== undefined ? { mrrScore: overviewMrrScore } : {}),
       confidenceLevel: mentionWilson.confidenceLevel,
       did: parseDidOrNull(rawOverview.did),
       ...(hasSimulatedObservations

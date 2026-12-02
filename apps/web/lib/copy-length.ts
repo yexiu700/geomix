@@ -7,7 +7,7 @@ export const CONTROL_LABEL_MAX_CHARS = 4 as const;
 export const EXPLAIN_INLINE_MAX_CHARS = 8 as const;
 
 const ABBREVIATION_TOKEN_RE =
-  /(?:JSON-LD|llms\.txt|Near-Miss|GLOBAL|Schema|robots\.txt|robots|XLSX|DOCX|HTML|JSON|ROI|GEO|URL|SKU|API|FAQ|DiD|SoV|TBD|CSV|PDF|SSE|KOL|HTTP|AI|PR|CN|MD|L1|L2|L3|T\+\d+)/gi;
+  /(?:JSON-LD|llms\.txt|Near-Miss|GLOBAL|Schema|robots\.txt|robots|XLSX|DOCX|HTML|JSON|ROI|GEO|URL|SKU|API|FAQ|DiD|SoV|TBD|CSV|PDF|SSE|KOL|HTTP|AI|PR|CN|MD|L1|L2|L3|Top-\d+|T\+\d+)/gi;
 
 const CJK_OR_FULLWIDTH_RE = /[\u4e00-\u9fff\u3400-\u4dbf\u3000-\u303f\uff00-\uffef]/;
 const ASCII_LETTER_RE = /[A-Za-z]/;

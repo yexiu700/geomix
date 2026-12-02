@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
+  MRR_SCORE_TOOLTIP_EN,
+  MRR_SCORE_TOOLTIP_ZH,
   NEAR_MISS_TIERS,
   NEAR_MISS_TIER_EN_LABELS,
   NEAR_MISS_TIER_LABELS,
@@ -112,6 +114,10 @@ type Dict = {
   periodLabel: string;
   generatedAtLabel: string;
   kpiMentionRate: string;
+  kpiTop1Rate: string;
+  kpiTop3Prefix: string;
+  kpiAvgPosPrefix: string;
+  kpiMrrPrefix: string;
   kpiCitationRate: string;
   kpiOwnedCitationRate: string;
   kpiDidNetLift: string;
@@ -139,10 +145,14 @@ type Dict = {
   engineColName: string;
   engineColObs: string;
   engineColMention: string;
+  engineColTop1: string;
+  engineColTop3: string;
+  engineColMrr: string;
   engineColCitation: string;
   engineColOwned: string;
   engineColAvgPos: string;
   engineEmpty: string;
+  mrrFootnote: string;
   sectionChannelTitle: string;
   channelColName: string;
   channelColMode: string;
@@ -179,6 +189,10 @@ const DICTIONARIES: Record<ReportLang, Dict> = {
     periodLabel: '统计周期',
     generatedAtLabel: '生成时间',
     kpiMentionRate: 'AI 提及率',
+    kpiTop1Rate: 'Top-1 首推率',
+    kpiTop3Prefix: 'Top-3 占比',
+    kpiAvgPosPrefix: '均位',
+    kpiMrrPrefix: '顺位加权分',
     kpiCitationRate: '总引用率',
     kpiOwnedCitationRate: '官网引用率',
     kpiDidNetLift: 'DiD 归因净增益',
@@ -206,10 +220,14 @@ const DICTIONARIES: Record<ReportLang, Dict> = {
     engineColName: 'AI 引擎',
     engineColObs: '观测次数',
     engineColMention: '提及率（Wilson 95% 区间）',
+    engineColTop1: 'Top-1 首推率',
+    engineColTop3: 'Top-3 占比',
+    engineColMrr: '顺位加权分（0–100）',
     engineColCitation: '总引用率',
     engineColOwned: '官网引用率',
     engineColAvgPos: '平均顺位',
     engineEmpty: '该周期内暂无有效 AI 引擎观测记录',
+    mrrFootnote: `顺位加权分（0–100）口径：${MRR_SCORE_TOOLTIP_ZH}`,
     sectionChannelTitle: '渠道引用命中排行',
     channelColName: '分发渠道',
     channelColMode: '模式',
@@ -245,6 +263,10 @@ const DICTIONARIES: Record<ReportLang, Dict> = {
     periodLabel: 'Reporting Period',
     generatedAtLabel: 'Generated',
     kpiMentionRate: 'AI Mention Rate',
+    kpiTop1Rate: 'Top-1 Share',
+    kpiTop3Prefix: 'Top-3',
+    kpiAvgPosPrefix: 'Avg Rank',
+    kpiMrrPrefix: 'Rank Score',
     kpiCitationRate: 'Citation Rate',
     kpiOwnedCitationRate: 'Owned Citation Rate',
     kpiDidNetLift: 'DiD Net Lift',
@@ -274,10 +296,14 @@ const DICTIONARIES: Record<ReportLang, Dict> = {
     engineColName: 'AI Engine',
     engineColObs: 'Observations',
     engineColMention: 'Mention Rate (Wilson 95% CI)',
+    engineColTop1: 'Top-1 Share',
+    engineColTop3: 'Top-3 Share',
+    engineColMrr: 'Rank Score (0-100)',
     engineColCitation: 'Citation Rate',
     engineColOwned: 'Owned Citation',
     engineColAvgPos: 'Avg Rank',
     engineEmpty: 'No completed AI engine observations in this reporting period',
+    mrrFootnote: `Rank Score (0-100): ${MRR_SCORE_TOOLTIP_EN}`,
     sectionChannelTitle: 'Channel Citation Hit Ranking',
     channelColName: 'Channel',
     channelColMode: 'Mode',
@@ -333,6 +359,16 @@ function svgCoord(value: number): string {
 function formatPct(rate01: number | null | undefined, na: string): string {
   if (typeof rate01 !== 'number' || !Number.isFinite(rate01)) return na;
   return `${(clamp(rate01, 0, 1) * 100).toFixed(1)}%`;
+}
+
+function formatPct100(pct: number | null | undefined, na: string): string {
+  if (typeof pct !== 'number' || !Number.isFinite(pct)) return na;
+  return `${clamp(pct, 0, 100).toFixed(1)}%`;
+}
+
+function formatScore100(score: number | null | undefined, na: string): string {
+  if (typeof score !== 'number' || !Number.isFinite(score)) return na;
+  return clamp(score, 0, 100).toFixed(1);
 }
 
 function safeLookup<T>(
@@ -605,6 +641,34 @@ export function renderRoiReportHtml(input: RoiReportHtmlRenderInput): string {
     ? `${didDirectionLabel} · ${dict.didDetailPrefix} ${formatSignedPp(ov.did.treatmentDelta, dict.na)} / ${dict.didControlPrefix} ${formatSignedPp(ov.did.controlDelta, dict.na)}`
     : `${formatInt(ov.totalObservations)} ${dict.kpiObservationsSuffix}`;
 
+  const hasOverviewPositionCard =
+    typeof ov.top1RatePct === 'number' && Number.isFinite(ov.top1RatePct);
+  const top1CardValue =
+    hasOverviewPositionCard && ov.totalObservations > 0
+      ? formatPct100(ov.top1RatePct, dict.na)
+      : dict.na;
+  const top1AvgPosText =
+    typeof ov.avgPosition === 'number' && Number.isFinite(ov.avgPosition)
+      ? `#${formatDecimal(ov.avgPosition, 1, dict.na)}`
+      : dict.na;
+  const top1SubParts: string[] = [];
+  if (ov.totalObservations > 0) {
+    top1SubParts.push(`${dict.kpiTop3Prefix} ${formatPct100(ov.top3RatePct, dict.na)}`);
+    top1SubParts.push(`${dict.kpiAvgPosPrefix} ${top1AvgPosText}`);
+    if (typeof ov.mrrScore === 'number' && Number.isFinite(ov.mrrScore)) {
+      top1SubParts.push(`${dict.kpiMrrPrefix} ${formatScore100(ov.mrrScore, dict.na)}`);
+    }
+  } else {
+    top1SubParts.push(`${formatInt(ov.totalObservations)} ${dict.kpiObservationsSuffix}`);
+  }
+  const top1CardHtml = hasOverviewPositionCard
+    ? `<div class="kpi-card">
+        <div class="kpi-label">${escapeHtml(dict.kpiTop1Rate)}</div>
+        <div class="kpi-value">${escapeHtml(top1CardValue)}</div>
+        <div class="kpi-sub">${escapeHtml(top1SubParts.join(' · '))}</div>
+      </div>`
+    : '';
+
   const engineRowsHtml =
     summary.byEngine.length > 0
       ? summary.byEngine
@@ -615,13 +679,16 @@ export function renderRoiReportHtml(input: RoiReportHtmlRenderInput): string {
             <td><strong>${escapeHtml(label)}</strong></td>
             <td class="num">${escapeHtml(formatInt(item.observations))}</td>
             <td class="num">${escapeHtml(wilsonStr)}</td>
+            <td class="num">${escapeHtml(formatPct100(item.top1RatePct, dict.na))}</td>
+            <td class="num">${escapeHtml(formatPct100(item.top3RatePct, dict.na))}</td>
+            <td class="num">${escapeHtml(formatScore100(item.mrrScore, dict.na))}</td>
+            <td class="num">${escapeHtml(formatDecimal(item.avgPosition, 1, dict.na))}</td>
             <td class="num">${escapeHtml(formatPct(item.citationRate, dict.na))}</td>
             <td class="num">${escapeHtml(formatPct(item.ownedCitationRate, dict.na))}</td>
-            <td class="num">${escapeHtml(formatDecimal(item.avgPosition, 1, dict.na))}</td>
           </tr>`;
           })
           .join('\n')
-      : `<tr><td colspan="6" class="empty-cell">${escapeHtml(dict.engineEmpty)}</td></tr>`;
+      : `<tr><td colspan="9" class="empty-cell">${escapeHtml(dict.engineEmpty)}</td></tr>`;
 
   const channelRowsHtml =
     summary.channelRanking.length > 0
@@ -789,7 +856,7 @@ export function renderRoiReportHtml(input: RoiReportHtmlRenderInput): string {
     }
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
       gap: 12px;
       margin-bottom: 24px;
     }
@@ -849,10 +916,10 @@ export function renderRoiReportHtml(input: RoiReportHtmlRenderInput): string {
     table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 12.5px;
+      font-size: 12px;
     }
     th, td {
-      padding: 8px 10px;
+      padding: 7px 8px;
       border-bottom: 1px solid #e2e8f0;
       text-align: left;
     }
@@ -869,6 +936,11 @@ export function renderRoiReportHtml(input: RoiReportHtmlRenderInput): string {
       text-align: center;
       color: #64748b;
       padding: 18px 10px;
+    }
+    .table-footnote {
+      margin: 10px 0 0 0;
+      font-size: 11.5px;
+      color: #64748b;
     }
     .report-footer {
       margin-top: 24px;
@@ -933,6 +1005,7 @@ export function renderRoiReportHtml(input: RoiReportHtmlRenderInput): string {
         <div class="kpi-value">${escapeHtml(formatPct(ov.mentionRate, dict.na))}</div>
         <div class="kpi-sub">${escapeHtml(wilsonSummary)}</div>
       </div>
+      ${top1CardHtml}
       <div class="kpi-card">
         <div class="kpi-label">${escapeHtml(dict.kpiCitationRate)}</div>
         <div class="kpi-value">${escapeHtml(formatPct(ov.citationRate, dict.na))}</div>
@@ -968,15 +1041,19 @@ export function renderRoiReportHtml(input: RoiReportHtmlRenderInput): string {
             <th>${escapeHtml(dict.engineColName)}</th>
             <th class="num">${escapeHtml(dict.engineColObs)}</th>
             <th class="num">${escapeHtml(dict.engineColMention)}</th>
+            <th class="num">${escapeHtml(dict.engineColTop1)}</th>
+            <th class="num">${escapeHtml(dict.engineColTop3)}</th>
+            <th class="num" title="${escapeHtml(dict.mrrFootnote)}">${escapeHtml(dict.engineColMrr)}</th>
+            <th class="num">${escapeHtml(dict.engineColAvgPos)}</th>
             <th class="num">${escapeHtml(dict.engineColCitation)}</th>
             <th class="num">${escapeHtml(dict.engineColOwned)}</th>
-            <th class="num">${escapeHtml(dict.engineColAvgPos)}</th>
           </tr>
         </thead>
         <tbody>
           ${engineRowsHtml}
         </tbody>
       </table>
+      <p class="table-footnote">${escapeHtml(dict.mrrFootnote)}</p>
     </section>
 
     <section class="section-card">

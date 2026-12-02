@@ -90,6 +90,9 @@ export function SonarDial(p: SonarDialProps): JSX.Element {
         mentioned: item?.mentionedChecks ?? 0,
         visPct: item?.visibilityPct ?? 0,
         avgPos: item?.avgPosition ?? null,
+        top1RatePct: item?.top1RatePct,
+        top3RatePct: item?.top3RatePct,
+        mrrScore: item?.mrrScore,
         deg,
         hasData,
         spokeEnd: polar(R, deg),
@@ -319,6 +322,24 @@ export function SonarDial(p: SonarDialProps): JSX.Element {
             提及率：
             <span className="gm-num">{hovered.hasData ? formatPct(hovered.visPct) : '—'}</span>
           </div>
+          {hovered.hasData && typeof hovered.top1RatePct === 'number' ? (
+            <div>
+              Top-1 首推率：
+              <span className="gm-num">{formatPct(hovered.top1RatePct)}</span>
+            </div>
+          ) : null}
+          {hovered.hasData && typeof hovered.top3RatePct === 'number' ? (
+            <div>
+              Top-3 占比：
+              <span className="gm-num">{formatPct(hovered.top3RatePct)}</span>
+            </div>
+          ) : null}
+          {hovered.hasData && typeof hovered.mrrScore === 'number' ? (
+            <div>
+              顺位加权分（0–100）：
+              <span className="gm-num">{hovered.mrrScore.toFixed(1)}</span>
+            </div>
+          ) : null}
           <div>
             提及 <span className="gm-num">{hovered.mentioned}</span> / 观测{' '}
             <span className="gm-num">{hovered.completed}</span>
@@ -341,21 +362,39 @@ export function SonarDial(p: SonarDialProps): JSX.Element {
           <tr>
             <th>引擎</th>
             <th>提及率</th>
+            <th>Top-1 首推率</th>
+            <th>Top-3 占比</th>
+            <th>顺位加权分（0–100）</th>
             <th>提及次数</th>
             <th>有效观测</th>
             <th>平均顺位</th>
           </tr>
         </thead>
         <tbody>
-          {nodes.map(({ eng, completed, mentioned, visPct, avgPos, hasData }) => (
-            <tr key={eng.key}>
-              <td>{eng.label}</td>
-              <td>{hasData ? formatPct(visPct) : '—'}</td>
-              <td>{mentioned}</td>
-              <td>{completed}</td>
-              <td>{fmtPos(avgPos)}</td>
-            </tr>
-          ))}
+          {nodes.map(
+            ({
+              eng,
+              completed,
+              mentioned,
+              visPct,
+              top1RatePct,
+              top3RatePct,
+              mrrScore,
+              avgPos,
+              hasData,
+            }) => (
+              <tr key={eng.key}>
+                <td>{eng.label}</td>
+                <td>{hasData ? formatPct(visPct) : '—'}</td>
+                <td>{hasData && typeof top1RatePct === 'number' ? formatPct(top1RatePct) : '—'}</td>
+                <td>{hasData && typeof top3RatePct === 'number' ? formatPct(top3RatePct) : '—'}</td>
+                <td>{hasData && typeof mrrScore === 'number' ? mrrScore.toFixed(1) : '—'}</td>
+                <td>{mentioned}</td>
+                <td>{completed}</td>
+                <td>{fmtPos(avgPos)}</td>
+              </tr>
+            ),
+          )}
         </tbody>
       </table>
     </div>

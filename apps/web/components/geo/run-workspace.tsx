@@ -387,11 +387,17 @@ export function RunWorkspace({
             tone="info"
           />
           <SignalKpiCard
-            label="平均推荐顺位"
-            value={
-              run.metrics.avgPosition !== null ? `#${run.metrics.avgPosition.toFixed(1)}` : '—'
+            label="Top-1 首推率"
+            value={run.metrics.completedChecks > 0 ? formatPct(run.metrics.top1RatePct) : '—'}
+            caption={
+              run.metrics.completedChecks > 0
+                ? `Top-3 占比 ${formatPct(run.metrics.top3RatePct)} · 均位 ${
+                    run.metrics.avgPosition !== null
+                      ? `#${run.metrics.avgPosition.toFixed(1)}`
+                      : '—'
+                  } · 顺位分 ${run.metrics.mrrScore.toFixed(1)}`
+                : '暂无品牌命中顺位'
             }
-            caption={run.metrics.avgPosition !== null ? '数字越小推荐越靠前' : '暂无品牌命中顺位'}
             tone="warning"
           />
           <SignalKpiCard

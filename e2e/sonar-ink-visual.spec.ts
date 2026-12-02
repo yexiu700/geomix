@@ -1661,16 +1661,17 @@ test.describe('Tier 3 — Core Workspaces Visual Contracts', () => {
         'P0 crawl alert must be hoisted above briefs/recent articles',
       ).toBeLessThanOrEqual(geom!.nextTop + 16);
 
-      // Plain-language avgPosition caption: non-empty, zero NaN, and whenever numeric MUST include plain-language rank copy
+      // Marketing-friendly Top-1 首推率 KPI card (#443): non-empty, zero NaN, and whenever numeric includes Top-3 占比 / 均位 caption
       const livePosText = (await livePage.getByTestId('home-kpi-position').innerText()).trim();
       expect(livePosText.length, 'home-kpi-position must render non-empty copy').toBeGreaterThan(0);
       expect(livePosText).not.toContain('NaN');
-      const livePosBody = livePosText.replace(/平均顺位/g, '').trim();
+      expect(livePosText).toContain('Top-1 首推率');
+      const livePosBody = livePosText.replace(/Top-1\s*首推率/g, '').trim();
       if (/\d/.test(livePosBody)) {
         expect(
           livePosBody,
-          `Numeric avgPosition must render plain-language rank caption (got '${livePosText}')`,
-        ).toMatch(/第\s*\d+(?:\.\d+)?\s*[位名]|排在第|多数回答|前\s*\d+\s*位|首位|前列|排名第/);
+          `Numeric Top-1 KPI must render percentage and Top-3 / avg rank caption (got '${livePosText}')`,
+        ).toMatch(/%|Top-3\s*占比|均位/);
       }
 
       // Recent articles reverse-chronological order (newer before older) & no primary button inside list

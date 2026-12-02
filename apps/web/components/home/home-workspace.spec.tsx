@@ -109,6 +109,9 @@ function makeHomeData(
       mentionRatePct: 68.5,
       shareOfVoicePct: 42,
       avgPosition: 2.1,
+      top1RatePct: 37.5,
+      top3RatePct: 62.5,
+      mrrScore: 48.8,
       ownedCitationRatePct: 35,
       completedChecks: 16,
     },
@@ -318,7 +321,11 @@ describe('HomeWorkspace 3-Block Action Home (M5 #333)', () => {
 
     expect(await screen.findByTestId('home-health-strip')).toBeTruthy();
     expect(screen.getByTestId('home-kpi-mention').textContent).toContain('68.5%');
-    expect(screen.getByTestId('home-kpi-position').textContent).toContain('#2.1');
+    const posKpiText = screen.getByTestId('home-kpi-position').textContent ?? '';
+    expect(posKpiText).toContain('Top-1 首推率');
+    expect(posKpiText).toContain('37.5%');
+    expect(posKpiText).toContain('Top-3 占比 62.5%');
+    expect(posKpiText).toContain('#2.1');
     expect(document.body.textContent ?? '').not.toMatch(/(?:^|[^\d])0\s*点/);
 
     // Strictly <= 3 briefs and <= 5 recent articles even when payload has 4 & 6

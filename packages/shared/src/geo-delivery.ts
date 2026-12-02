@@ -3219,6 +3219,9 @@ export type ActionHomeResponse = {
     mentionRatePct: number;
     shareOfVoicePct: number;
     avgPosition: number | null;
+    top1RatePct?: number;
+    top3RatePct?: number;
+    mrrScore?: number;
     ownedCitationRatePct: number;
     completedChecks: number;
     hasSimulatedObservations?: boolean;

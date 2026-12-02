@@ -2594,6 +2594,114 @@ export function computeAvgPosition(
   return roundOneDecimal(sum / valid.length);
 }
 
+/**
+ * 正文提及但无清单位次时的 MRR 保守兜底得分（低于 #5 的 0.20，高于未提及的 0）。
+ */
+export const MRR_MENTIONED_NO_RANK_SCORE = 0.15 as const;
+
+export const MRR_SCORE_TOOLTIP_ZH =
+  '#1=100、#2=50、#3=33、正文提及无名次=15、未提及=0，按全部有效监测平均' as const;
+
+export const MRR_SCORE_TOOLTIP_EN =
+  '#1=100, #2=50, #3=33, mentioned without rank=15, not mentioned=0, averaged across all valid checks' as const;
+
+export type PositionMetricObservation = {
+  mentioned: boolean;
+  position: number | null | undefined;
+};
+
+export type PositionMetricsSummary = {
+  avgPosition: number | null;
+  top1RatePct: number;
+  top3RatePct: number;
+  mrrScore: number;
+};
+
+/**
+ * Top-1 首推率（0–100，保留 1 位小数）：
+ * 以全部有效完成监测数 completedChecks 为分母，严格统计 mentioned === true && position === 1 的占比。
+ */
+export function computeTop1RatePct(observations: ReadonlyArray<PositionMetricObservation>): number {
+  const completedChecks = observations.length;
+  if (completedChecks === 0) return 0;
+  let top1Count = 0;
+  for (const obs of observations) {
+    if (
+      obs.mentioned === true &&
+      typeof obs.position === 'number' &&
+      Number.isFinite(obs.position) &&
+      obs.position === 1
+    ) {
+      top1Count += 1;
+    }
+  }
+  return roundOneDecimal((top1Count / completedChecks) * 100);
+}
+
+/**
+ * Top-3 占比（0–100，保留 1 位小数）：
+ * 以全部有效完成监测数 completedChecks 为分母，严格统计 mentioned === true && position >= 1 && position <= 3 的占比。
+ */
+export function computeTop3RatePct(observations: ReadonlyArray<PositionMetricObservation>): number {
+  const completedChecks = observations.length;
+  if (completedChecks === 0) return 0;
+  let top3Count = 0;
+  for (const obs of observations) {
+    if (
+      obs.mentioned === true &&
+      typeof obs.position === 'number' &&
+      Number.isFinite(obs.position) &&
+      obs.position >= 1 &&
+      obs.position <= 3
+    ) {
+      top3Count += 1;
+    }
+  }
+  return roundOneDecimal((top3Count / completedChecks) * 100);
+}
+
+/**
+ * 顺位加权分（MRR 百分制 0–100，保留 1 位小数）：
+ * - mentioned && position >= 1: 1 / position（#1=100、#2=50、#3=33.3、#4=25、#5=20...）
+ * - mentioned && position == null（正文提及无清单位次）: 0.15（15 分）
+ * - !mentioned: 0 分
+ * - completedChecks === 0 时返回 0
+ */
+export function computeMrrScore(observations: ReadonlyArray<PositionMetricObservation>): number {
+  const completedChecks = observations.length;
+  if (completedChecks === 0) return 0;
+  let totalScore = 0;
+  for (const obs of observations) {
+    if (obs.mentioned !== true) continue;
+    if (typeof obs.position === 'number' && Number.isFinite(obs.position) && obs.position >= 1) {
+      totalScore += 1 / obs.position;
+    } else {
+      totalScore += MRR_MENTIONED_NO_RANK_SCORE;
+    }
+  }
+  return roundOneDecimal((totalScore / completedChecks) * 100);
+}
+
+/**
+ * 一次性计算顺位四元组（保留原 avgPosition 口径并新增 top1RatePct / top3RatePct / mrrScore）。
+ */
+export function computePositionMetrics(
+  observations: ReadonlyArray<PositionMetricObservation>,
+): PositionMetricsSummary {
+  const mentionedPositions: Array<number | null | undefined> = [];
+  for (const obs of observations) {
+    if (obs.mentioned === true) {
+      mentionedPositions.push(obs.position);
+    }
+  }
+  return {
+    avgPosition: computeAvgPosition(mentionedPositions),
+    top1RatePct: computeTop1RatePct(observations),
+    top3RatePct: computeTop3RatePct(observations),
+    mrrScore: computeMrrScore(observations),
+  };
+}
+
 export type SentimentSummary = {
   positive: number;
   neutral: number;
@@ -3137,6 +3245,9 @@ export type RecomputedRunMetrics = {
   visibilityPct: number;
   shareOfVoice: ShareOfVoiceSummary;
   avgPosition: number | null;
+  top1RatePct: number;
+  top3RatePct: number;
+  mrrScore: number;
   sentimentSummary: SentimentSummary;
   totalCitations: number;
   ownedCitations: number;
@@ -3208,7 +3319,7 @@ export function recomputeRunMetrics(
   }
 
   let mentionedChecks = 0;
-  const positions: Array<number | null> = [];
+  const positionObs: PositionMetricObservation[] = [];
   const sentiments: Array<string | null> = [];
   let totalCitations = 0;
   let ownedCitations = 0;
@@ -3303,9 +3414,13 @@ export function recomputeRunMetrics(
       }
     }
 
+    positionObs.push({
+      mentioned: brandMentioned,
+      position: brandMentioned ? brandPosition : null,
+    });
+
     if (brandMentioned) {
       mentionedChecks += 1;
-      positions.push(brandPosition);
       sentiments.push(obs.brandSentiment ?? null);
     }
 
@@ -3384,6 +3499,8 @@ export function recomputeRunMetrics(
       return left.domain.localeCompare(right.domain);
     });
 
+  const posMetrics = computePositionMetrics(positionObs);
+
   return {
     completedChecks,
     mentionedChecks,
@@ -3395,7 +3512,10 @@ export function recomputeRunMetrics(
         mentions: competitorMentionCounts.get(comp.name) ?? 0,
       })),
     ),
-    avgPosition: computeAvgPosition(positions),
+    avgPosition: posMetrics.avgPosition,
+    top1RatePct: posMetrics.top1RatePct,
+    top3RatePct: posMetrics.top3RatePct,
+    mrrScore: posMetrics.mrrScore,
     sentimentSummary: computeSentimentSummary(sentiments),
     totalCitations,
     ownedCitations,
@@ -4252,6 +4372,21 @@ export type VisibilityEngineBreakdownItem = {
   mentionedChecks: number;
   visibilityPct: number;
   avgPosition: number | null;
+  top1RatePct?: number;
+  top3RatePct?: number;
+  mrrScore?: number;
+};
+
+export type VisibilityProductLineBreakdownItem = {
+  productLineId: string | null;
+  productLineName: string;
+  completedChecks: number;
+  mentionedChecks: number;
+  visibilityPct: number;
+  avgPosition: number | null;
+  top1RatePct: number;
+  top3RatePct: number;
+  mrrScore: number;
 };
 
 export type VisibilityBrandShareOfVoiceGroup = {
@@ -4259,6 +4394,10 @@ export type VisibilityBrandShareOfVoiceGroup = {
   completedChecks: number;
   mentionedChecks: number;
   visibilityPct: number;
+  avgPosition?: number | null;
+  top1RatePct?: number;
+  top3RatePct?: number;
+  mrrScore?: number;
   shareOfVoice: ShareOfVoiceSummary;
 };
 
@@ -4281,6 +4420,7 @@ export type VisibilityOverviewResponse = {
   metrics: RecomputedRunMetrics;
   trend: VisibilityTrendPoint[];
   byEngine?: VisibilityEngineBreakdownItem[];
+  byProductLine?: VisibilityProductLineBreakdownItem[];
   brandGroups?: VisibilityBrandShareOfVoiceGroup[];
   sourceBreakdown?: VisibilityCitationSourceBreakdown;
   topCitations?: VisibilityCitationSummaryItem[];

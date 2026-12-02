@@ -13,27 +13,34 @@ export type HomeHealthStripProps = {
   onWriteArticle?: () => void;
 };
 
-function formatAvgPositionCaption(avgPosition: number | null): string {
-  if (avgPosition === null || !Number.isFinite(avgPosition)) {
-    return '暂无排名观测，完成监测后显示';
+function formatPositionMetricCaption(
+  completedChecks: number,
+  top3RatePct: number | undefined,
+  avgPosition: number | null,
+): string {
+  const hasTop3 = typeof top3RatePct === 'number' && Number.isFinite(top3RatePct);
+  const hasAvgPos = avgPosition !== null && Number.isFinite(avgPosition);
+  if (completedChecks > 0) {
+    const top3Text = hasTop3 ? formatPct(top3RatePct) : '—';
+    const avgPosText = hasAvgPos ? `#${avgPosition.toFixed(1)}` : '—';
+    return `Top-3 占比 ${top3Text} · 均位 ${avgPosText}`;
   }
-  if (avgPosition <= 1.5) {
-    return '多数回答将品牌排在第 1 位';
+  if (hasAvgPos) {
+    return `均位 #${avgPosition.toFixed(1)}`;
   }
-  const roundedRank = Math.max(1, Math.round(avgPosition));
-  if (avgPosition <= 3.0) {
-    return `多数回答将品牌排在第 ${roundedRank} 位（前 3 位）`;
-  }
-  return `多数回答将品牌排在第 ${roundedRank} 位`;
+  return '暂无排名观测';
 }
 
 export function HomeHealthStrip({ activeMarket, health }: HomeHealthStripProps): JSX.Element {
   const engineScopeLabel =
     activeMarket === 'GLOBAL' ? '海外 5 引擎隔离统计' : '国内 4 引擎隔离统计';
 
+  const completedChecks = Number.isFinite(health.completedChecks) ? health.completedChecks : 0;
   const mentionPct = Number.isFinite(health.mentionRatePct) ? health.mentionRatePct : 0;
   const sovPct = Number.isFinite(health.shareOfVoicePct) ? health.shareOfVoicePct : 0;
   const ownedPct = Number.isFinite(health.ownedCitationRatePct) ? health.ownedCitationRatePct : 0;
+  const hasTop1 = typeof health.top1RatePct === 'number' && Number.isFinite(health.top1RatePct);
+  const top1Pct = hasTop1 ? health.top1RatePct! : 0;
   const hasAvgPosition = health.avgPosition !== null && Number.isFinite(health.avgPosition);
 
   const items: KpiStripItem[] = [
@@ -58,10 +65,16 @@ export function HomeHealthStrip({ activeMarket, health }: HomeHealthStripProps):
     {
       key: 'position',
       testId: 'home-kpi-position',
-      label: '平均顺位',
-      value: hasAvgPosition ? `#${health.avgPosition!.toFixed(1)}` : '—',
-      tone: hasAvgPosition ? 'warning' : 'neutral',
-      caption: formatAvgPositionCaption(health.avgPosition),
+      label: 'Top-1 首推率',
+      value:
+        completedChecks > 0 && hasTop1
+          ? formatPct(top1Pct)
+          : hasAvgPosition
+            ? `#${health.avgPosition!.toFixed(1)}`
+            : '—',
+      progressPct: completedChecks > 0 && hasTop1 ? top1Pct : undefined,
+      tone: (completedChecks > 0 && hasTop1) || hasAvgPosition ? 'warning' : 'neutral',
+      caption: formatPositionMetricCaption(completedChecks, health.top3RatePct, health.avgPosition),
     },
     {
       key: 'owned',
