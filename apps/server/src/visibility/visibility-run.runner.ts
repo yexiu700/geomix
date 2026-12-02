@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 import {
   QUEUE_TENANT_LIMIT,
   classifyCitationSource,
+  cleanCitationTitle,
+  normalizeCitationUrl,
   normalizeFanOutQueries,
   normalizeVisibilityDomain,
   type CitationSourceKind,
@@ -354,17 +356,21 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
         position: number;
       }> = [];
 
+      const seenCitationUrls = new Set<string>();
       for (const item of collected.citations) {
-        const domain = normalizeVisibilityDomain(item.url);
+        const cleanedUrl = normalizeCitationUrl(item.url);
+        if (!cleanedUrl || seenCitationUrls.has(cleanedUrl)) continue;
+        const domain = normalizeVisibilityDomain(cleanedUrl);
         if (!domain) continue;
-        const sourceKind = classifyCitationSource(item.url, {
+        seenCitationUrls.add(cleanedUrl);
+        const sourceKind = classifyCitationSource(cleanedUrl, {
           ownedDomains,
           competitorDomains,
         });
         classifiedCitations.push({
-          url: item.url,
+          url: cleanedUrl,
           domain,
-          title: item.title ?? null,
+          title: cleanCitationTitle(item.title),
           snippet: item.snippet ?? null,
           sourceKind,
           position: classifiedCitations.length + 1,

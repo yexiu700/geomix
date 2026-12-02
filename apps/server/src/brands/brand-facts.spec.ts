@@ -980,4 +980,128 @@ describe('BrandFactsController & BrandFactsService (F7 HTTP & Unit)', () => {
       '通过 3C、FCC、CE 认证，荣获 2026 红点设计奖',
     );
   });
+
+  it('sends zh-CN Accept-Language for CN URLs, detects /cn -> /sg GeoIP redirect & English mismatch, and filters empty slots (#435)', async () => {
+    const tokenA = makeToken('u_a', 'tenant_a');
+    const jsonHeaders = {
+      authorization: `Bearer ${tokenA}`,
+      'content-type': 'application/json',
+    };
+    const publicFetch = app.get(PublicFetchService);
+    const llm = app.get(LlmService);
+    const seenOptions: Array<{ url: string; options: unknown }> = [];
+
+    const fetchSpy = vi
+      .spyOn(publicFetch, 'fetch')
+      .mockImplementation(async (url: string, options?: unknown) => {
+        seenOptions.push({ url, options });
+        return {
+          // Simulate GeoIP redirect from /cn to /sg English storefront without customer case studies
+          url: 'https://brand-global.example.com/sg/products/flagship',
+          status: 200,
+          contentType: 'text/html; charset=utf-8',
+          body: [
+            '<article>',
+            '<h2>Technical Specifications</h2>',
+            '<p>16GB ECC DDR5 memory, Dual 10GbE networking, 24 dBA whisper-quiet fan design.</p>',
+            '<h2>Key Differentiators</h2>',
+            '<p>Modular aluminum chassis with zero-subscription local AI indexing.</p>',
+            '</article>',
+          ].join(''),
+          bytes: 320,
+        };
+      });
+    const llmSpy = vi.spyOn(llm, 'complete').mockResolvedValueOnce({
+      provider: 'mock-llm',
+      model: 'mock-fact',
+      fake: false,
+      text: JSON.stringify({
+        facts: [
+          {
+            slot: 'PRODUCT_SPECS',
+            title: 'Technical Specs',
+            content: '16GB ECC DDR5 memory, Dual 10GbE networking, 24 dBA whisper-quiet fan.',
+          },
+          {
+            slot: 'DIFFERENTIATORS',
+            title: 'Key Differentiators',
+            content: 'Modular aluminum chassis with zero-subscription local AI indexing.',
+          },
+          {
+            slot: 'CREDENTIALS',
+            title: 'Certifications',
+            content: 'The supplied material does not identify any specific certification.',
+          },
+          {
+            slot: 'CASE_STUDIES',
+            title: 'Customer Cases',
+            content: '',
+          },
+        ],
+      }),
+      tokensIn: 120,
+      tokensOut: 100,
+      cost: {
+        recordId: 'r-fact-435',
+        tenantId: 'tenant_a',
+        idempotencyKey: 'fact-435',
+        scene: 'fact_extract',
+        provider: 'mock-llm',
+        model: 'mock-fact',
+        fake: false,
+        tokensIn: 120,
+        tokensOut: 100,
+        costMicro: 1,
+        costBasis: 'configured',
+        latencyMs: 12,
+        fingerprint: 'fp',
+      },
+    });
+
+    try {
+      const res = await fetch(`${baseUrl}/api/v2/brands/brand_a1/facts/extract`, {
+        method: 'POST',
+        headers: jsonHeaders,
+        body: JSON.stringify({
+          market: 'CN',
+          url: 'https://brand-global.example.com/cn/products/flagship',
+        }),
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        code: number;
+        data: {
+          sourceUrl: string | null;
+          facts: Array<{ slot: string; content: string }>;
+          emptySlots?: string[];
+          redirectedFromUrl?: string | null;
+          languageMismatch?: boolean;
+          warnings?: string[];
+        };
+      };
+
+      expect(body.code).toBe(0);
+      expect(seenOptions).toHaveLength(1);
+      expect(seenOptions[0]?.options).toEqual(
+        expect.objectContaining({ acceptLanguage: 'zh-CN,zh;q=0.9' }),
+      );
+      expect(body.data.redirectedFromUrl).toBe(
+        'https://brand-global.example.com/cn/products/flagship',
+      );
+      expect(body.data.sourceUrl).toBe('https://brand-global.example.com/sg/products/flagship');
+      expect(body.data.languageMismatch).toBe(true);
+      // Empty CASE_STUDIES and disclaimer-stripped CREDENTIALS are omitted from facts and reported in emptySlots
+      expect(body.data.facts.map((item) => item.slot)).toEqual([
+        'PRODUCT_SPECS',
+        'DIFFERENTIATORS',
+      ]);
+      expect(body.data.emptySlots).toEqual(['CREDENTIALS', 'CASE_STUDIES']);
+      expect(body.data.warnings?.some((w) => w.includes('重定向'))).toBe(true);
+      expect(body.data.warnings?.some((w) => w.includes('外文'))).toBe(true);
+      expect(body.data.warnings?.some((w) => w.includes('未提取到'))).toBe(true);
+    } finally {
+      fetchSpy.mockRestore();
+      llmSpy.mockRestore();
+    }
+  });
 });

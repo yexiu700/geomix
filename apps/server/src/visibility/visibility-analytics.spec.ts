@@ -1,0 +1,243 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { BrandsService } from '../brands/brands.service';
+import type { PrismaService } from '../prisma/prisma.service';
+import { runInTenant } from '../tenant/tenant-context';
+import { VisibilityAnalyticsService } from './visibility-analytics.service';
+import { readVisibilityConfig } from './visibility.config';
+
+describe('VisibilityAnalyticsService multi-product-line "All" aggregation (#435)', () => {
+  function buildAnalyticsService(options: {
+    marketCompetitors?: Array<{ name: string; aliases?: string[]; domains?: string[] }>;
+    productLines: Array<{
+      id: string;
+      name: string;
+      localNamesJson?: Record<string, string>;
+      competitorsJson?: Record<
+        string,
+        Array<{ name: string; aliases?: string[]; domains?: string[] }>
+      >;
+    }>;
+    observations?: unknown[];
+    citationRows?: unknown[];
+  }) {
+    const brands = {
+      resolveBrandMarket: vi.fn(async () => ({
+        brand: { id: 'brand_1', name: '声界', category: '音频设备' },
+        market: {
+          id: 'bm_cn',
+          brandId: 'brand_1',
+          market: 'CN' as const,
+          locale: 'zh-CN',
+          region: 'CN',
+          localBrandName: '声界',
+          aliases: ['SoundEdge'],
+          ownedDomains: ['soundedge.cn'],
+          competitors: options.marketCompetitors ?? [
+            { name: '竞品通用', aliases: [], domains: ['general-comp.cn'] },
+          ],
+        },
+      })),
+    } as unknown as BrandsService;
+
+    const prisma = {
+      scoped: {
+        brandMarket: {
+          findMany: vi.fn(async () => [{ ownedDomains: ['soundedge.cn'] }]),
+        },
+        brandProductLine: {
+          findFirst: vi.fn(
+            async ({ where }: { where: { id: string } }) =>
+              options.productLines.find((pl) => pl.id === where.id) ?? null,
+          ),
+          findMany: vi.fn(async () => options.productLines),
+        },
+        visibilityObservation: {
+          findMany: vi.fn(async () => options.observations ?? []),
+        },
+        visibilityCitation: {
+          findMany: vi.fn(async () => options.citationRows ?? []),
+        },
+      },
+    } as unknown as PrismaService;
+
+    const service = new VisibilityAnalyticsService(
+      prisma,
+      brands,
+      readVisibilityConfig({ VISIBILITY_FEATURE_ENABLED: 'true', VISIBILITY_COLLECTOR: 'fake' }),
+    );
+    return { service, prisma };
+  }
+
+  it('merges all product-line competitors in "All product lines" view for both COMPETITOR citation classification and SoV denominator without 10-item cap', async () => {
+    const now = new Date();
+    const extraLineBCompetitors = Array.from({ length: 10 }, (_, idx) => ({
+      name: `线B竞品${idx + 1}`,
+      aliases: [],
+      domains: [`lineb-comp-${idx + 1}.example.com`],
+    }));
+
+    // 4 brand mentions + 5 general competitor mentions + 1 line-A-only competitor mention = 10 total -> 40.0% SoV (not 4/9 = 44.4%)
+    const observations = [
+      ...Array.from({ length: 4 }, (_, idx) => ({
+        id: `obs_brand_${idx}`,
+        brandMarketId: 'bm_cn',
+        engine: 'deepseek',
+        status: 'SUCCESS',
+        collectorKind: 'llm_api',
+        promptText: '旗舰降噪耳机推荐',
+        answerText: '推荐声界旗舰Pro与竞品通用。',
+        brandMentioned: true,
+        brandPosition: 1,
+        brandSentiment: 'positive',
+        competitorHits: [{ name: '竞品通用', mentioned: true, position: 2, sentiment: 'neutral' }],
+        checkedAt: now,
+        createdAt: now,
+        citations: [
+          {
+            url: 'https://competitor-a.example.com/anc-pro#1#1#1',
+            domain: 'competitor-a.example.com',
+            sourceKind: 'OTHER',
+          },
+        ],
+      })),
+      {
+        id: 'obs_comp_only',
+        brandMarketId: 'bm_cn',
+        engine: 'doubao',
+        status: 'SUCCESS',
+        collectorKind: 'llm_api',
+        promptText: '旗舰降噪耳机横评',
+        answerText: '竞品通用和产品线A专属竞品表现突出。',
+        brandMentioned: false,
+        brandPosition: null,
+        brandSentiment: null,
+        competitorHits: [
+          { name: '竞品通用', mentioned: true, position: 1, sentiment: 'positive' },
+          { name: '产品线A专属竞品', mentioned: true, position: 2, sentiment: 'positive' },
+        ],
+        checkedAt: now,
+        createdAt: now,
+        citations: [
+          {
+            url: 'https://lineb-comp-10.example.com/review',
+            domain: 'lineb-comp-10.example.com',
+            sourceKind: 'OTHER',
+          },
+        ],
+      },
+    ];
+
+    const citationRows = [
+      {
+        id: 'cit_1',
+        url: 'https://competitor-a.example.com/anc-pro#1#1#1',
+        domain: 'competitor-a.example.com',
+        title: '产品线A专属竞品官网产品线A专属竞品官网',
+        sourceKind: 'OTHER',
+        position: 1,
+        createdAt: now,
+        observation: {
+          id: 'obs_brand_0',
+          engine: 'deepseek',
+          promptText: '旗舰降噪耳机推荐',
+          checkedAt: now,
+          createdAt: now,
+        },
+      },
+      {
+        id: 'cit_2',
+        url: 'https://competitor-a.example.com/anc-pro',
+        domain: 'competitor-a.example.com',
+        title: '[1] 产品线A专属竞品官网',
+        sourceKind: 'OTHER',
+        position: 2,
+        createdAt: now,
+        observation: {
+          id: 'obs_comp_only',
+          engine: 'doubao',
+          promptText: '旗舰降噪耳机横评',
+          checkedAt: now,
+          createdAt: now,
+        },
+      },
+      {
+        id: 'cit_3',
+        url: 'https://lineb-comp-10.example.com/review',
+        domain: 'lineb-comp-10.example.com',
+        title: '第10个竞品评测',
+        sourceKind: 'OTHER',
+        position: 3,
+        createdAt: now,
+        observation: {
+          id: 'obs_comp_only',
+          engine: 'doubao',
+          promptText: '旗舰降噪耳机横评',
+          checkedAt: now,
+          createdAt: now,
+        },
+      },
+    ];
+
+    const { service } = buildAnalyticsService({
+      productLines: [
+        {
+          id: 'pl_a',
+          name: '头戴降噪线',
+          competitorsJson: {
+            CN: [
+              {
+                name: '产品线A专属竞品',
+                aliases: ['CompA-LineA'],
+                domains: ['competitor-a.example.com'],
+              },
+            ],
+          },
+        },
+        {
+          id: 'pl_b',
+          name: '开放式运动线',
+          competitorsJson: {
+            CN: extraLineBCompetitors,
+          },
+        },
+      ],
+      observations,
+      citationRows,
+    });
+
+    const overview = await runInTenant('tenant_a', () =>
+      service.overview('brand_1', { market: 'CN', days: 30 }),
+    );
+    // Brand mentions = 4, 竞品通用 = 5, 产品线A专属竞品 = 1 -> total = 10 -> brand SoV = 40.0%
+    expect(overview.metrics.shareOfVoice.brandMentions).toBe(4);
+    expect(overview.metrics.shareOfVoice.totalMentions).toBe(10);
+    expect(overview.metrics.shareOfVoice.brandSharePct).toBe(40);
+    expect(
+      overview.metrics.shareOfVoice.entries.find((e) => e.name === '产品线A专属竞品')?.mentions,
+    ).toBe(1);
+    // Both product-line-only competitor domains (including >10th competitor) classify as COMPETITOR
+    expect(
+      overview.metrics.topDomains.find((d) => d.domain === 'competitor-a.example.com')?.sourceKind,
+    ).toBe('COMPETITOR');
+    expect(
+      overview.metrics.topDomains.find((d) => d.domain === 'lineb-comp-10.example.com')?.sourceKind,
+    ).toBe('COMPETITOR');
+
+    const citations = await runInTenant('tenant_a', () =>
+      service.listCitations('brand_1', { market: 'CN', days: 30, page: 1, pageSize: 25 }),
+    );
+    // Dirty #1#1#1 URL normalized & merged with clean URL into 1 topUrl entry; both domains classified COMPETITOR
+    expect(citations.total).toBe(2);
+    const compACite = citations.items.find((item) => item.domain === 'competitor-a.example.com');
+    expect(compACite).toBeDefined();
+    expect(compACite?.sourceKind).toBe('COMPETITOR');
+    expect(compACite?.citationCount).toBe(2);
+    expect(compACite?.topUrls).toHaveLength(1);
+    expect(compACite?.topUrls[0]?.url).toBe('https://competitor-a.example.com/anc-pro');
+    expect(compACite?.topUrls[0]?.count).toBe(2);
+    expect(compACite?.topUrls[0]?.title).toBe('产品线A专属竞品官网');
+
+    const compB10Cite = citations.items.find((item) => item.domain === 'lineb-comp-10.example.com');
+    expect(compB10Cite?.sourceKind).toBe('COMPETITOR');
+  });
+});

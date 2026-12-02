@@ -258,4 +258,60 @@ describe('QuickFactExtractModal (#385)', () => {
     });
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
+
+  it('forwards market when provided, surfaces GeoIP/language mismatch warning alert, and switches to manual paste on click (#435)', async () => {
+    extractMock.mockResolvedValueOnce({
+      sourceType: 'URL_EXTRACT',
+      sourceUrl: 'https://brand.example.com/sg/product',
+      fileName: null,
+      extractedChars: 110,
+      fake: false,
+      redirectedFromUrl: 'https://brand.example.com/cn/product',
+      languageMismatch: true,
+      emptySlots: ['CREDENTIALS', 'CASE_STUDIES'],
+      warnings: [
+        '检测到中国官网链接被重定向至海外区域页（https://brand.example.com/sg/product），可能由海外服务器 GeoIP 导致；建议改用「粘贴资料」贴入中文产品页正文。',
+      ],
+      facts: [
+        { slot: 'PRODUCT_SPECS', title: '产品与参数', content: '2000W output, 28dBA quiet fan.' },
+        { slot: 'CASE_STUDIES', title: '客户案例', content: '' },
+      ],
+    });
+
+    render(
+      <QuickFactExtractModal
+        open
+        brandId="brand_1"
+        brandName="声界"
+        market="CN"
+        defaultDomain="brand.example.com"
+        truthSignedAt="2026-11-20T00:00:00.000Z"
+        onClose={vi.fn()}
+        onSkipAndGenerate={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+
+    const urlInput = screen.getByLabelText('官网链接') as HTMLInputElement;
+    fireEvent.change(urlInput, { target: { value: 'https://brand.example.com/cn/product' } });
+    fireEvent.click(screen.getByTestId('quick-fact-extract-btn'));
+
+    await waitFor(() => {
+      expect(extractMock).toHaveBeenCalledWith(
+        'brand_1',
+        { sourceType: 'URL_EXTRACT', url: 'https://brand.example.com/cn/product', market: 'CN' },
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+    });
+
+    const warningAlert = await screen.findByTestId('quick-fact-warning-alert');
+    expect(warningAlert.textContent).toContain('重定向');
+
+    // Empty CASE_STUDIES slot was skipped from the review list
+    expect(screen.queryByLabelText('真实客户案例与数据')).toBeNull();
+
+    // Clicking 「改用粘贴」 switches to MANUAL mode
+    fireEvent.click(screen.getByRole('button', { name: '改用粘贴' }));
+    expect(screen.getByLabelText('粘贴产品资料')).toBeTruthy();
+  });
 });

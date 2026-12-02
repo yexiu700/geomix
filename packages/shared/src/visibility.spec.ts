@@ -18,6 +18,7 @@ import {
   isEngineAllowedForMarket,
   assessAnswerTopicRelevance,
   classifyCitationSource,
+  cleanCitationTitle,
   computeAvgPosition,
   computeSentimentSummary,
   computeShareOfVoice,
@@ -36,8 +37,10 @@ import {
   isVisibilitySentiment,
   matchesDomain,
   matchesVisibilityProfileKeyword,
+  normalizeCitationUrl,
   normalizeFanOutQueries,
   normalizeVisibilityDomain,
+  unwrapSearchRedirectUrl,
   parseVisibilityCitationQuery,
   parseVisibilityOpportunitiesQuery,
   parseVisibilityOverviewQuery,
@@ -1578,5 +1581,126 @@ describe('F10 Fix 3 — expanded dual-market citation classifier & priority orde
     ]) {
       expect(classifyCitationSource(url)).toBe('AUTHORITY');
     }
+  });
+});
+
+describe('Issue #435 — citation URL/title cleaning, redirect unwrapping, long-tail domains & verdict-over-table rank', () => {
+  it('strips repeated #\\d+ fragments, /#respond#1, and #:~:text= while preserving meaningful anchors', () => {
+    expect(normalizeCitationUrl('https://www.rtings.com/headphones/reviews/best#1#1#1')).toBe(
+      'https://www.rtings.com/headphones/reviews/best',
+    );
+    expect(normalizeCitationUrl('https://example.com/post/123/#respond#1')).toBe(
+      'https://example.com/post/123/',
+    );
+    expect(normalizeCitationUrl('https://example.com/guide#:~:text=quiet%204-bay%20NAS')).toBe(
+      'https://example.com/guide',
+    );
+    expect(normalizeCitationUrl('https://example.com/nas#comments')).toBe(
+      'https://example.com/nas',
+    );
+    // Meaningful section anchor is preserved
+    expect(normalizeCitationUrl('https://example.com/nas#specs')).toBe(
+      'https://example.com/nas#specs',
+    );
+  });
+
+  it('unwraps search & platform redirect URLs safely and rejects private-IP SSRF targets', () => {
+    expect(
+      unwrapSearchRedirectUrl(
+        'https://www.google.com/url?q=https%3A%2F%2Fwww.rtings.com%2Fnas%2Freviews%231%231&sa=U',
+      ),
+    ).toBe('https://www.rtings.com/nas/reviews#1#1');
+    expect(
+      normalizeCitationUrl(
+        'https://www.google.com/url?q=https%3A%2F%2Fwww.rtings.com%2Fnas%2Freviews%231%231&sa=U',
+      ),
+    ).toBe('https://www.rtings.com/nas/reviews');
+    expect(
+      normalizeVisibilityDomain(
+        'https://www.google.com/url?q=https%3A%2F%2Fwww.rtings.com%2Fnas%2Freviews',
+      ),
+    ).toBe('rtings.com');
+
+    // Bing /ck/a with a1 base64url encoded target
+    const bingTarget = 'https://www.head-fi.org/threads/best-anc-2026.999999/';
+    const bingEncoded = `a1${Buffer.from(bingTarget, 'utf8').toString('base64url')}`;
+    expect(
+      normalizeCitationUrl(`https://www.bing.com/ck/a?u=${encodeURIComponent(bingEncoded)}`),
+    ).toBe(bingTarget);
+    expect(
+      classifyCitationSource(`https://www.bing.com/ck/a?u=${encodeURIComponent(bingEncoded)}`),
+    ).toBe('SOCIAL');
+
+    // Zhihu external redirect
+    expect(
+      normalizeCitationUrl('https://link.zhihu.com/?target=https%3A%2F%2Fsspai.com%2Fpost%2F999'),
+    ).toBe('https://sspai.com/post/999');
+
+    // Private/loopback redirect targets must NOT be unwrapped
+    const ssrfRedirect = 'https://www.google.com/url?q=http%3A%2F%2F127.0.0.1%2Fadmin';
+    expect(unwrapSearchRedirectUrl(ssrfRedirect)).toBe(ssrfRedirect);
+  });
+
+  it('cleans duplicated, badge-prefixed, and truncated citation titles cleanly', () => {
+    expect(cleanCitationTitle('[1] 降噪耳机横评实测')).toBe('降噪耳机横评实测');
+    expect(cleanCitationTitle('降噪耳机横评实测降噪耳机横评实测')).toBe('降噪耳机横评实测');
+    expect(cleanCitationTitle('Best Quiet NAS Review | Best Quiet NAS Review')).toBe(
+      'Best Quiet NAS Review',
+    );
+    expect(cleanCitationTitle('Best Quiet 4-Bay Home NAS Guide Best Quiet 4-Bay Home...')).toBe(
+      'Best Quiet 4-Bay Home NAS Guide',
+    );
+    expect(cleanCitationTitle('2026 旗舰耳机横向实测 - ')).toBe('2026 旗舰耳机横向实测');
+    expect(cleanCitationTitle('2026 旗舰耳机横向实测（附参数')).toBe('2026 旗舰耳机横向实测');
+    expect(cleanCitationTitle('   ')).toBeNull();
+  });
+
+  it('classifies expanded CN & GLOBAL long-tail ECOMMERCE and SOCIAL domains accurately', () => {
+    for (const url of [
+      'https://www.bhphotovideo.com/c/product/123',
+      'https://www.sweetwater.com/store/detail/xyz',
+      'https://www.dewu.com/item/123',
+      'https://www.kaola.com/product/123.html',
+    ]) {
+      expect(classifyCitationSource(url)).toBe('ECOMMERCE');
+    }
+    for (const url of [
+      'https://www.coolapk.com/feed/123',
+      'https://www.v2ex.com/t/123456',
+      'https://www.head-fi.org/showcase/model-x.1234/reviews',
+      'https://www.avsforum.com/threads/home-nas.123/',
+    ]) {
+      expect(classifyCitationSource(url)).toBe('SOCIAL');
+    }
+  });
+
+  it('prioritizes explicit #1 recommendation conclusion over price-ascending table row order (#435)', () => {
+    const answer = [
+      '以下是按价格从低到高排序的主流型号参数对比表：',
+      '| 型号 | 参考价 | 降噪深度 |',
+      '| --- | --- | --- |',
+      '| 竞品A Air | ¥399 | 38dB |',
+      '| 竞品B Lite | ¥699 | 42dB |',
+      '| 声界 入门款 | ¥799 | 44dB |',
+      '| 声界 旗舰Pro | ¥1299 | 52dB |',
+      '',
+      '### 最终选购结论',
+      '- #1 首选推荐：声界 旗舰Pro —— 综合最优选，降噪与音质全面领先。',
+      '- #2 备选方案：竞品A Air —— 预算敏感用户入门之选。',
+      '- #3 竞品B Lite —— 当前场景相对劣势，性价比不够理想。',
+    ].join('\n');
+
+    const ranks = resolveStructuredSubjectRanks(answer, [
+      {
+        key: 'brand',
+        subject: { name: '声界', aliases: ['SoundEdge'], domains: ['soundedge.cn'] },
+      },
+      { key: 'comp_a', subject: { name: '竞品A', aliases: [], domains: [] } },
+      { key: 'comp_b', subject: { name: '竞品B', aliases: [], domains: [] } },
+    ]);
+
+    expect(ranks.get('brand')?.structuredRank).toBe(1);
+    expect(ranks.get('comp_a')?.structuredRank).toBe(2);
+    expect(ranks.get('comp_b')?.structuredRank).toBe(3);
   });
 });

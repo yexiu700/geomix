@@ -23,7 +23,9 @@ import {
 import {
   higherPrioritySourceKind,
   isEffectiveBrandMention,
+  mergeAllProductLinesBrandAliases,
   mergeProductLineBrandAliases,
+  mergeVisibilityCompetitorsForAllLines,
   resolveEffectiveVisibilityCompetitors,
   shanghaiWindowFromQuery,
 } from './visibility.mapper';
@@ -303,24 +305,44 @@ export class VisibilityNearMissService {
     requireTenant();
 
     const { brand, market } = await this.brands.resolveBrandMarket(brandId, query.market);
-    const productLine =
-      query.productLineId && typeof this.prisma.scoped.brandProductLine?.findFirst === 'function'
-        ? await this.prisma.scoped.brandProductLine.findFirst({
-            where: { id: query.productLineId, brandId: brand.id },
-            select: { id: true, name: true, localNamesJson: true, competitorsJson: true },
-          })
-        : null;
+    const productLineDelegate = this.prisma.scoped.brandProductLine;
     const ownedDomains = await this.resolveBrandOwnedDomains(brand.id, market.ownedDomains ?? []);
-    const competitors = resolveEffectiveVisibilityCompetitors(
-      market.competitors,
-      productLine,
-      market.market,
-    );
-    const brandAliases = mergeProductLineBrandAliases(
-      market.aliases ?? [],
-      productLine,
-      market.market,
-    );
+    let competitors: ReturnType<typeof resolveEffectiveVisibilityCompetitors>;
+    let brandAliases: string[];
+    if (query.productLineId) {
+      const productLine =
+        typeof productLineDelegate?.findFirst === 'function'
+          ? await productLineDelegate.findFirst({
+              where: { id: query.productLineId, brandId: brand.id },
+              select: { id: true, name: true, localNamesJson: true, competitorsJson: true },
+            })
+          : null;
+      competitors = resolveEffectiveVisibilityCompetitors(
+        market.competitors,
+        productLine,
+        market.market,
+      );
+      brandAliases = mergeProductLineBrandAliases(market.aliases ?? [], productLine, market.market);
+    } else {
+      const allLines =
+        typeof productLineDelegate?.findMany === 'function'
+          ? await productLineDelegate.findMany({
+              where: { brandId: brand.id },
+              orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+              select: { id: true, name: true, localNamesJson: true, competitorsJson: true },
+            })
+          : [];
+      competitors = mergeVisibilityCompetitorsForAllLines(
+        market.competitors,
+        allLines,
+        market.market,
+      );
+      brandAliases = mergeAllProductLinesBrandAliases(
+        market.aliases ?? [],
+        allLines,
+        market.market,
+      );
+    }
     const competitorDomains = competitors.flatMap((c) => c.domains ?? []);
     const competitorNames = competitors.map((c) => c.name);
     const window = shanghaiWindowFromQuery({ days: query.days });

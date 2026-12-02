@@ -28,6 +28,7 @@ export type FetchDeps = {
   robotsCacheMs: number;
   now?: () => number;
   signal?: AbortSignal;
+  headers?: Record<string, string>;
 };
 
 type RobotRule = { allow: boolean; path: string };
@@ -44,6 +45,10 @@ export async function fetchPublicPage(rawUrl: string, deps: FetchDeps): Promise<
   const maxRedirects = deps.maxRedirects ?? FETCH_MAX_REDIRECTS;
   let current = openUrl(rawUrl);
   const seen = new Set<string>();
+  const requestHeaders: Record<string, string> = {
+    ...(deps.headers ?? {}),
+    accept: 'text/html',
+  };
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
     const key = current.toString();
     if (seen.has(key))
@@ -53,7 +58,7 @@ export async function fetchPublicPage(rawUrl: string, deps: FetchDeps): Promise<
     const response = await requestOnce({
       url: current,
       method: 'GET',
-      headers: { accept: 'text/html' },
+      headers: requestHeaders,
       timeoutMs: deps.timeoutMs,
       maxBytes: deps.maxBytes,
       signal: deps.signal,

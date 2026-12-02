@@ -6,7 +6,9 @@ import {
   FAKE_MARK,
   GEO_MARKET_DEFAULTS,
   VISIBILITY_ENGINE_LABELS,
+  cleanCitationTitle,
   isVisibilityEngine,
+  normalizeCitationUrl,
   normalizeFanOutQueries,
   normalizeVisibilityDomain,
   wholeWordPattern,
@@ -1181,9 +1183,10 @@ function normalizeCollectedCitations(
   for (const item of rawItems) {
     const trimmedUrl = item.url.trim();
     if (!trimmedUrl) continue;
+    const cleanedUrl = normalizeCitationUrl(trimmedUrl);
     let parsedUrl: URL;
     try {
-      parsedUrl = new URL(trimmedUrl);
+      parsedUrl = new URL(cleanedUrl);
     } catch {
       continue;
     }
@@ -1194,11 +1197,11 @@ function normalizeCollectedCitations(
     if (seen.has(canonical)) continue;
     seen.add(canonical);
 
-    const title = item.title?.trim();
+    const title = cleanCitationTitle(item.title);
     const snippet = item.snippet?.trim();
     normalized.push({
       url: canonical,
-      ...(title ? { title: title.slice(0, 300) } : {}),
+      ...(title ? { title } : {}),
       ...(snippet ? { snippet: snippet.slice(0, 1000) } : {}),
       position: normalized.length + 1,
     });

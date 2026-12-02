@@ -4,6 +4,7 @@ import {
   API_ERROR,
   AUTH_ERROR,
   BRAND_FACT_TOP_K_CHUNKS,
+  CHANNEL_PROVIDERS,
   GEO_BRIEF_ID_PATTERN,
   canonicalizeRewriteUrl,
   classifyCitationSource,
@@ -22,6 +23,7 @@ import {
   stripHtmlToText,
   targetFormatsForMarket,
   type BrandFactSlot,
+  type ChannelProvider,
   type CitationSourceKind,
   type CreateNearMissBoostBriefInput,
   type GeoBriefGenerateInput,
@@ -164,6 +166,26 @@ export class BriefsService {
     @Inject(BriefsAutoGeneratorService) private readonly synthesizer: BriefsAutoGeneratorService,
     @Inject(PublicFetchService) private readonly publicFetch: PublicFetchService,
   ) {}
+
+  private async loadActiveBoundProviders(
+    brandId: string,
+    brandMarketId: string,
+  ): Promise<ChannelProvider[]> {
+    const delegate = this.prisma.scoped.channelConnection;
+    if (typeof delegate?.findMany !== 'function') return [];
+    const rows = await delegate.findMany({
+      where: { brandId, brandMarketId, status: 'ACTIVE' },
+      select: { provider: true },
+    });
+    const validProviders = new Set<string>(CHANNEL_PROVIDERS);
+    return Array.from(
+      new Set(
+        rows
+          .map((row) => row.provider)
+          .filter((p): p is ChannelProvider => typeof p === 'string' && validProviders.has(p)),
+      ),
+    );
+  }
 
   async list(brandId: string, query: GeoBriefListQuery): Promise<GeoBriefListResponse> {
     const { brand, market } = await this.brands.resolveBrandMarket(brandId, query.market);
@@ -540,6 +562,8 @@ export class BriefsService {
       content: item.content,
     }));
 
+    const boundChannelProviders = await this.loadActiveBoundProviders(brand.id, market.id);
+
     const synthCtx: BriefSynthesisContext = {
       market: market.market,
       brandName: brand.name,
@@ -557,6 +581,7 @@ export class BriefsService {
       observations,
       citations: allCitations,
       ownedDomains: market.ownedDomains,
+      ...(boundChannelProviders.length > 0 ? { boundChannelProviders } : {}),
       matchedFacts,
       presentFactSlots,
     };
@@ -930,6 +955,8 @@ export class BriefsService {
       content: item.content,
     }));
 
+    const boundChannelProviders = await this.loadActiveBoundProviders(brand.id, market.id);
+
     const synthCtx: BriefSynthesisContext = {
       market: market.market,
       brandName: brand.name,
@@ -950,6 +977,7 @@ export class BriefsService {
       observations,
       citations: allCitations,
       ownedDomains: market.ownedDomains,
+      ...(boundChannelProviders.length > 0 ? { boundChannelProviders } : {}),
       matchedFacts,
       presentFactSlots,
     };
@@ -1293,6 +1321,8 @@ export class BriefsService {
     const sourceRunId = observations[0]?.runId ?? null;
     const sourceObservationIds = observations.map((o) => o.id).slice(0, 50);
 
+    const boundChannelProviders = await this.loadActiveBoundProviders(brand.id, market.id);
+
     const synthCtx: BriefSynthesisContext = {
       market: market.market,
       brandName: brand.name,
@@ -1312,6 +1342,7 @@ export class BriefsService {
       observations,
       citations: allCitations,
       ownedDomains: market.ownedDomains,
+      ...(boundChannelProviders.length > 0 ? { boundChannelProviders } : {}),
       matchedFacts,
       presentFactSlots,
       nearMiss: {

@@ -172,10 +172,12 @@ export const VISIBILITY_RUN_NAME_MAX = 80;
 export const VISIBILITY_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 export const SOCIAL_CITATION_DOMAINS = [
-  // CN social & UGC
+  // CN social, UGC & vertical forums
   'zhihu.com',
   'xiaohongshu.com',
   'xhslink.com',
+  'xiaohongshu.cn',
+  'xhs.cn',
   'weibo.com',
   'weibo.cn',
   'smzdm.com',
@@ -183,8 +185,10 @@ export const SOCIAL_CITATION_DOMAINS = [
   'b23.tv',
   'douyin.com',
   'toutiao.com',
+  'ixigua.com',
   'mp.weixin.qq.com',
   'tieba.baidu.com',
+  'baijiahao.baidu.com',
   'douban.com',
   'hupu.com',
   'v2ex.com',
@@ -197,27 +201,68 @@ export const SOCIAL_CITATION_DOMAINS = [
   'kuaishou.com',
   'jianshu.com',
   'cnblogs.com',
+  'xueqiu.com',
+  'coolapk.com',
+  'taptap.cn',
+  'taptap.com',
+  'dianping.com',
+  'mafengwo.cn',
+  'lofter.com',
+  'acfun.cn',
+  '52pojie.cn',
+  'right.com.cn',
+  'koolcenter.com',
   // GLOBAL review & community
   'reddit.com',
   'quora.com',
   'trustpilot.com',
   'g2.com',
   'capterra.com',
+  'getapp.com',
+  'softwareadvice.com',
+  'trustradius.com',
+  'peerspot.com',
   'producthunt.com',
+  'alternativeto.net',
+  'slant.co',
   'youtube.com',
   'youtu.be',
   'x.com',
   'twitter.com',
+  'threads.net',
+  'bsky.app',
+  'mastodon.social',
   'medium.com',
   'substack.com',
+  'hashnode.dev',
+  'hackernoon.com',
   'linkedin.com',
   'facebook.com',
   'instagram.com',
   'tiktok.com',
+  'pinterest.com',
+  'tumblr.com',
   'discord.com',
+  'lemmy.world',
   'news.ycombinator.com',
   'stackoverflow.com',
   'dev.to',
+  'head-fi.org',
+  'avsforum.com',
+  'linustechtips.com',
+  'overclock.net',
+  'flyertalk.com',
+  'slickdeals.net',
+  'redflagdeals.com',
+  'ozbargain.com.au',
+  'hotukdeals.com',
+  'mydealz.de',
+  'dealabs.com',
+  'glassdoor.com',
+  'yelp.com',
+  'tripadvisor.com',
+  'goodreads.com',
+  'steamcommunity.com',
 ] as const;
 
 export const AUTHORITY_CITATION_DOMAINS = [
@@ -360,22 +405,44 @@ export const AUTHORITY_CITATION_DOMAINS = [
 ] as const;
 
 export const ECOMMERCE_CITATION_DOMAINS = [
-  // CN storefronts
+  // CN storefronts & marketplaces
   'jd.com',
+  'jd.hk',
   'tmall.com',
+  'tmall.hk',
   'taobao.com',
   'pinduoduo.com',
   'yangkeduo.com',
   'suning.com',
   'vip.com',
   '1688.com',
-  // GLOBAL storefronts
+  'dangdang.com',
+  'gome.com.cn',
+  'kaola.com',
+  'youpin.mi.com',
+  'xiaomiyoupin.com',
+  'vmall.com',
+  'dewu.com',
+  'poizon.com',
+  'goofish.com',
+  'xianyu.com',
+  'youzan.com',
+  'weidian.com',
+  // GLOBAL storefronts & retailers
   'amazon.com',
   'amazon.co.uk',
   'amazon.de',
   'amazon.co.jp',
   'amazon.ca',
   'amazon.fr',
+  'amazon.com.au',
+  'amazon.es',
+  'amazon.it',
+  'amazon.nl',
+  'amazon.sg',
+  'amazon.in',
+  'amazon.com.mx',
+  'amazon.com.br',
   'ebay.com',
   'walmart.com',
   'bestbuy.com',
@@ -383,6 +450,37 @@ export const ECOMMERCE_CITATION_DOMAINS = [
   'target.com',
   'costco.com',
   'aliexpress.com',
+  'bhphotovideo.com',
+  'adorama.com',
+  'microcenter.com',
+  'crutchfield.com',
+  'sweetwater.com',
+  'rei.com',
+  'homedepot.com',
+  'lowes.com',
+  'ikea.com',
+  'argos.co.uk',
+  'currys.co.uk',
+  'johnlewis.com',
+  'mediamarkt.de',
+  'saturn.de',
+  'otto.de',
+  'fnac.com',
+  'rakuten.co.jp',
+  'rakuten.com',
+  'mercadolibre.com',
+  'shopee.com',
+  'shopee.sg',
+  'lazada.com',
+  'etsy.com',
+  'wayfair.com',
+  'chewy.com',
+  'sephora.com',
+  'ulta.com',
+  'temu.com',
+  'shein.com',
+  'banggood.com',
+  'myshopify.com',
 ] as const;
 
 const ECOMMERCE_DOMAIN_SET = new Set<string>(ECOMMERCE_CITATION_DOMAINS);
@@ -429,9 +527,324 @@ export function isVisibilityCollectorKind(value: string): value is VisibilityCol
   return COLLECTOR_KIND_SET.has(value);
 }
 
+function decodeBase64UrlUtf8(raw: string): string | null {
+  const cleaned = raw.trim();
+  if (!cleaned || cleaned.length > 2048 || !/^[A-Za-z0-9_-]+={0,2}$/.test(cleaned)) {
+    return null;
+  }
+  const padded = cleaned.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (padded.length % 4)) % 4;
+  const b64 = padded + '='.repeat(padLen);
+  try {
+    if (typeof globalThis.atob !== 'function') return null;
+    const binary = globalThis.atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes).trim();
+  } catch {
+    return null;
+  }
+}
+
+function isSafeRedirectUnwrapHost(hostname: string): boolean {
+  const lower = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+  if (!lower || !lower.includes('.')) return false;
+  if (lower === 'localhost' || lower.endsWith('.localhost') || lower.endsWith('.local')) {
+    return false;
+  }
+  if (/^(?:127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(lower)) return false;
+  const m172 = /^172\.(\d{1,3})\./.exec(lower);
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return false;
+  return true;
+}
+
+function extractRedirectTargetFromUrl(parsed: URL): string | null {
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  const path = parsed.pathname.toLowerCase();
+
+  let candidates: string[] = [];
+  if (
+    (host === 'google.com' || /^google\.[a-z]{2,3}(?:\.[a-z]{2})?$/.test(host)) &&
+    (path === '/url' || path === '/imgres' || path === '/amp/s')
+  ) {
+    candidates = [
+      parsed.searchParams.get('q') ?? '',
+      parsed.searchParams.get('url') ?? '',
+      parsed.searchParams.get('imgrefurl') ?? '',
+    ];
+  } else if (host === 'bing.com' || host.endsWith('.bing.com')) {
+    if (path.startsWith('/ck/a')) {
+      const u = parsed.searchParams.get('u') ?? '';
+      if (u.startsWith('a1') && u.length > 2) {
+        const decoded = decodeBase64UrlUtf8(u.slice(2));
+        if (decoded) candidates.push(decoded);
+      }
+      candidates.push(u, parsed.searchParams.get('url') ?? '');
+    } else if (path.startsWith('/aclick') || host === 'r.bing.com') {
+      candidates = [parsed.searchParams.get('u') ?? '', parsed.searchParams.get('url') ?? ''];
+    }
+  } else if (host === 'link.zhihu.com' || host === 'link.juejin.cn' || host === 'link.csdn.net') {
+    candidates = [parsed.searchParams.get('target') ?? '', parsed.searchParams.get('url') ?? ''];
+  } else if (host === 'c.pc.qq.com') {
+    candidates = [parsed.searchParams.get('pfurl') ?? '', parsed.searchParams.get('url') ?? ''];
+  } else if (host === 'duckduckgo.com' && (path === '/l/' || path === '/l')) {
+    candidates = [parsed.searchParams.get('uddg') ?? ''];
+  } else if (host === 'l.facebook.com' && path.startsWith('/l.php')) {
+    candidates = [parsed.searchParams.get('u') ?? ''];
+  } else if (host === 'out.reddit.com') {
+    candidates = [parsed.searchParams.get('url') ?? ''];
+  } else if (
+    (host === 'baidu.com' ||
+      host.endsWith('.baidu.com') ||
+      host === 'sogou.com' ||
+      host.endsWith('.sogou.com') ||
+      host === 'so.com' ||
+      host.endsWith('.so.com') ||
+      host === 'search.quark.cn') &&
+    (path.includes('/link') || path.includes('/s') || path.includes('/from='))
+  ) {
+    candidates = [
+      parsed.searchParams.get('url') ?? '',
+      parsed.searchParams.get('target') ?? '',
+      parsed.searchParams.get('u') ?? '',
+    ];
+  }
+
+  for (const rawCandidate of candidates) {
+    const trimmed = rawCandidate.trim();
+    if (!trimmed || !/^https?:\/\//i.test(trimmed)) continue;
+    try {
+      const target = new URL(trimmed);
+      if (
+        (target.protocol === 'http:' || target.protocol === 'https:') &&
+        isSafeRedirectUnwrapHost(target.hostname)
+      ) {
+        return target.toString();
+      }
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+function unwrapSearchRedirectUrlObject(parsed: URL): URL {
+  let current = parsed;
+  for (let hop = 0; hop < 2; hop += 1) {
+    const nextStr = extractRedirectTargetFromUrl(current);
+    if (!nextStr || nextStr === current.toString()) break;
+    try {
+      current = new URL(nextStr);
+    } catch {
+      break;
+    }
+  }
+  return current;
+}
+
+/**
+ * 解包常见搜索引擎/社区外链中转重定向（Google / Bing / 知乎 / 掘金 / CSDN / DuckDuckGo / QQ 等）。
+ * 仅解包公网 http(s) 目标；命中内网/私网主机或非中转链接时安全返回原值。
+ */
+export function unwrapSearchRedirectUrl(rawUrl: string): string {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return trimmed;
+    const unwrapped = unwrapSearchRedirectUrlObject(parsed);
+    return unwrapped === parsed ? trimmed : unwrapped.toString();
+  } catch {
+    return trimmed;
+  }
+}
+
+const NOISY_CITATION_HASH_RE =
+  /^#(?:respond|comments?|reply|leave-a-reply|disqus_thread|top|back-to-top|header|footer|nav|content|main)(?:[-_]\d+)?$/i;
+
+function cleanCitationHashFragment(rawHash: string): string {
+  if (!rawHash || rawHash === '#') return '';
+  let hash = rawHash;
+  // Strip Google/Chrome Scroll-to-Text fragments (#:~:text=... or ...:~:text=...)
+  const textFragIdx = hash.indexOf(':~:text=');
+  if (textFragIdx >= 0) {
+    hash = hash.slice(0, textFragIdx);
+    if (!hash || hash === '#') return '';
+  }
+  // Strip repeated trailing numeric citation anchors (e.g. #1#1#1, #respond#1, #section#1#2)
+  hash = hash.replace(/(?:#\d+)+$/g, '');
+  if (!hash || hash === '#') return '';
+  if (NOISY_CITATION_HASH_RE.test(hash)) return '';
+  return hash;
+}
+
+/**
+ * 规范化引文 URL：
+ * - 自动解包常见搜索引擎/社区外链中转重定向（Google/Bing/知乎/掘金/CSDN/DuckDuckGo/QQ 等），仅允许公网 http(s)；
+ * - 剥离末尾重复无意义 `#1#1#1`、`/#respond#1` 评论/计数锚点与 Scroll-to-Text 片段；
+ * - 保留有意义的章节锚点与必要查询参数。输入非法时原样返回 trim 后字符串。
+ */
+export function normalizeCitationUrl(rawUrl: string): string {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return trimmed;
+    }
+    const unwrapped = unwrapSearchRedirectUrlObject(parsed);
+    unwrapped.hash = cleanCitationHashFragment(unwrapped.hash);
+    return unwrapped.toString();
+  } catch {
+    return trimmed;
+  }
+}
+
+const CITATION_TITLE_SPLIT_SEP_RE = /\s+(?:[-—–|_·/])\s+|\s*[—–|]\s*/;
+
+function stripTitleEllipsis(raw: string): string {
+  return raw.replace(/(?:\.{2,}|…+)\s*$/u, '').trim();
+}
+
+function collapseDuplicatedTitle(title: string): string {
+  let current = title.trim();
+  if (current.length < 4) return current;
+
+  // 1. Exact adjacent repetition without separator (e.g. "开放式耳机推荐开放式耳机推荐")
+  if (current.length >= 8 && current.length % 2 === 0) {
+    const half = current.length / 2;
+    const left = current.slice(0, half).trim();
+    const right = current.slice(half).trim();
+    if (left.length >= 4 && left.toLowerCase() === right.toLowerCase()) {
+      current = left;
+    }
+  }
+
+  // 2. Separator-delimited segments: drop consecutive identical segments or truncated prefix duplicates
+  const parts = current
+    .split(CITATION_TITLE_SPLIT_SEP_RE)
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  if (parts.length >= 2) {
+    const deduped: string[] = [];
+    for (const part of parts) {
+      const prev = deduped[deduped.length - 1];
+      if (!prev) {
+        deduped.push(part);
+        continue;
+      }
+      const prevNorm = stripTitleEllipsis(prev).toLowerCase();
+      const curNorm = stripTitleEllipsis(part).toLowerCase();
+      if (!curNorm) continue;
+      if (prevNorm === curNorm) {
+        // Keep the non-truncated version if one had trailing ellipsis
+        if (part.length > prev.length && !part.endsWith('...') && !part.endsWith('…')) {
+          deduped[deduped.length - 1] = part;
+        }
+        continue;
+      }
+      if (curNorm.length >= 6 && prevNorm.startsWith(curNorm)) {
+        // Second segment is a truncated repeat of the first
+        continue;
+      }
+      if (prevNorm.length >= 6 && curNorm.startsWith(prevNorm)) {
+        // First segment was a truncated repeat of the fuller second segment
+        deduped[deduped.length - 1] = part;
+        continue;
+      }
+      deduped.push(part);
+    }
+    if (deduped.length < parts.length) {
+      current = deduped.join(' - ');
+    }
+  }
+
+  // 3. Space-delimited or adjacent prefix repeat with truncation (e.g. "Best NAS Guide Best NAS..." or "标题 标题...")
+  const lower = current.toLowerCase();
+  const anchorLen = Math.min(8, Math.floor(lower.length / 2));
+  if (anchorLen >= 6) {
+    const anchor = lower.slice(0, anchorLen);
+    const secondIdx = lower.indexOf(anchor, anchorLen);
+    if (secondIdx >= anchorLen) {
+      const head = current.slice(0, secondIdx).trim();
+      const tail = current.slice(secondIdx).trim();
+      const headNorm = stripTitleEllipsis(head).toLowerCase();
+      const tailNorm = stripTitleEllipsis(tail).toLowerCase();
+      if (headNorm.length >= 6 && tailNorm.length >= 6) {
+        if (headNorm.startsWith(tailNorm)) {
+          current = head;
+        } else if (tailNorm.startsWith(headNorm)) {
+          current = tail;
+        }
+      }
+    }
+  }
+
+  return current;
+}
+
+/**
+ * 清洗引文标题：折叠空白与控制符、去除前置引用编号、去重前后重复拼接/截断复述片段、
+ * 剥离末尾残留分隔符与未闭合括号，并限制最大长度为 300 字符。
+ */
+export function cleanCitationTitle(rawTitle: string | null | undefined): string | null {
+  if (typeof rawTitle !== 'string') return null;
+  let cleaned = rawTitle
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return null;
+
+  // Strip leading citation badge prefixes like "[1] ", "【2】 ", "^1 "
+  cleaned = cleaned.replace(/^(?:\[\d{1,3}\]|【\d{1,3}】|\^\d{1,3})\s*/u, '').trim();
+  if (!cleaned) return null;
+
+  cleaned = collapseDuplicatedTitle(cleaned);
+
+  // Strip dangling truncation separators & unmatched trailing opening-bracket fragments
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = cleaned
+      .replace(/[\s\-—–|_/:：,，、]+$/u, '')
+      .replace(/[（(\[【「《“][^）)\]】」》”]{0,24}$/u, (fragment) => {
+        const open = fragment[0];
+        const close =
+          open === '（'
+            ? '）'
+            : open === '('
+              ? ')'
+              : open === '['
+                ? ']'
+                : open === '【'
+                  ? '】'
+                  : open === '「'
+                    ? '」'
+                    : open === '《'
+                      ? '》'
+                      : '”';
+        return fragment.includes(close) ? fragment : '';
+      })
+      .trim();
+    if (next === cleaned) break;
+    cleaned = next;
+  }
+
+  if (!cleaned) return null;
+  const chars = Array.from(cleaned);
+  return chars.length > 300 ? chars.slice(0, 300).join('').trim() : cleaned;
+}
+
 /**
  * 归一化 URL 或域名字符串为小写主域名/子域名（去掉协议、www.、端口、路径、锚点与末尾点）。
- * 输入不合法或非 Web 域名时返回空字符串，绝不抛异常。
+ * 对搜索引擎/社区外链中转 URL 自动解包至真实目标域名；输入不合法或非 Web 域名时返回空字符串，绝不抛异常。
  */
 export function normalizeVisibilityDomain(urlOrDomain: string): string {
   if (typeof urlOrDomain !== 'string') return '';
@@ -445,7 +858,8 @@ export function normalizeVisibilityDomain(urlOrDomain: string): string {
     try {
       const parsed = new URL(candidateUrl);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
-      host = parsed.hostname;
+      const unwrapped = unwrapSearchRedirectUrlObject(parsed);
+      host = unwrapped.hostname;
     } catch {
       host = extractRawHost(trimmed);
     }
@@ -695,7 +1109,7 @@ const PAREN_NUMBERED_LINE = /^[ \t]{0,4}[(（\[](\d{1,2})[)）\]][ \t]*(.+)$/u;
 const CN_NUMERAL_LINE =
   /^[ \t]{0,4}(?:#{1,4}[ \t]+)?(?:\*\*|__)?([一二三四五六七八九十]{1,2})[、.．](?:\*\*|__)?[ \t]*(.+)$/u;
 const ORDINAL_RANK_LINE =
-  /^[ \t]{0,4}(?:#{1,4}[ \t]+)?(?:\*\*|__)?(?:第([1-9]\d?|[一二三四五六七八九十]{1,2})[位名款个]?|top[ \t]{0,2}([1-9]\d?)|#([1-9]\d?))(?:\*\*|__)?[：:.\-—][ \t]*(.+)$/iu;
+  /^[ \t]{0,4}(?:(?:#{1,4}|[-*•▪▸])[ \t]+)?(?:\*\*|__)?(?:第([1-9]\d?|[一二三四五六七八九十]{1,2})[位名款个]?|top[ \t]{0,2}([1-9]\d?)|#([1-9]\d?))(?:[ \t]{0,2}(?:首选推荐|优先推荐|推荐|首选|备选方案|备选|次选|综合最优选|最优选|pick|choice|overall|recommendation))?(?:\*\*|__)?(?:[：:.\-—][ \t]*|[ \t]+)(.+)$/iu;
 const MARKDOWN_HEADING_LINE = /^[ \t]{0,4}(#{2,4})[ \t]+(.+)$/u;
 const BULLET_LINE = /^[ \t]{0,4}[-*•▪▸][ \t]+(.+)$/u;
 
@@ -1436,8 +1850,15 @@ export function findSubjectMentionOffsets(
   return [];
 }
 
+const EVIDENCE_VERDICT_SIGNAL_RE =
+  /综合最优选|最优选|首选推荐|第一推荐|强烈推荐|优先推荐|最终(?:结论|推荐|建议)|选购结论|相对劣势|明显劣势|处于劣势|并不推荐|暂不推荐|不推荐|慎选|不建议|未必值得|top\s+pick|best\s+overall|overall\s+winner|highly\s+recommended|verdict|conclusion|disadvantage|inferior|not\s+recommended/iu;
+
+const MARKDOWN_TABLE_ROW_RE = /^\s*\|.+\|\s*$/;
+
 /**
  * 提取包含实体提及的原文证据片段（按段落/句子切分并裁剪窗口）。
+ * 当同一实体在正文与总结中出现超过 maxPassages 次时，优先保留包含结论/推荐/对比评语的非表格段落，
+ * 防止价格对比表前排提及挤掉文末最终选购结论。
  */
 export function extractEvidencePassages(
   text: string,
@@ -1454,11 +1875,17 @@ export function extractEvidencePassages(
       ? 0
       : findQuestionEchoIntroEnd(text, options?.promptText);
   const segments = splitSentenceSpans(text);
-  const passages: string[] = [];
+  const candidates: Array<{ text: string; order: number; score: number }> = [];
   const seen = new Set<string>();
 
-  for (const offset of offsets) {
-    if (passages.length >= maxPassages) break;
+  // Sample offsets safely (up to 32 total, always including head and tail) in O(N) time
+  const sampledOffsets =
+    offsets.length <= 32
+      ? offsets
+      : [...offsets.slice(0, 16), ...offsets.slice(offsets.length - 16)];
+
+  for (let idx = 0; idx < sampledOffsets.length; idx += 1) {
+    const offset = sampledOffsets[idx]!;
     const hitIdx = segments.findIndex((seg) => offset >= seg.start && offset < seg.end);
     let rawSnippet = '';
     if (hitIdx >= 0) {
@@ -1484,11 +1911,27 @@ export function extractEvidencePassages(
 
     if (rawSnippet && !seen.has(rawSnippet)) {
       seen.add(rawSnippet);
-      passages.push(rawSnippet);
+      const isTableRow = MARKDOWN_TABLE_ROW_RE.test(rawSnippet);
+      const hasVerdictCue = EVIDENCE_VERDICT_SIGNAL_RE.test(rawSnippet);
+      const isLast = idx === sampledOffsets.length - 1;
+      let score = isTableRow ? 0 : 2;
+      if (hasVerdictCue) score += 4;
+      if (isLast && !isTableRow) score += 1;
+      candidates.push({ text: rawSnippet, order: candidates.length, score });
     }
   }
 
-  return passages;
+  if (candidates.length <= maxPassages) {
+    return candidates.map((item) => item.text);
+  }
+
+  // Always prefer verdict/non-table passages while preserving chronological document order
+  const picked = [...candidates]
+    .sort((left, right) => right.score - left.score || left.order - right.order)
+    .slice(0, maxPassages)
+    .sort((left, right) => left.order - right.order);
+
+  return picked.map((item) => item.text);
 }
 
 function splitSentenceSpans(text: string): Array<{ start: number; end: number; text: string }> {
@@ -1520,9 +1963,18 @@ function subjectMatchesText(text: string, patterns: readonly RegExp[]): boolean 
   return false;
 }
 
+const NON_RECOMMENDATION_SORT_CONTEXT_RE =
+  /按价格(?:从低到高|从高到低|升序|降序|排序)|价格(?:从低到高|升序|由低到高)|按(?:字母|时间|发布时间|上市时间)排序|sorted\s+by\s+(?:price|alphabetical|release\s+date)|lowest\s+to\s+highest/iu;
+
+const CONCLUSION_RECOMMENDATION_CONTEXT_RE =
+  /最终(?:选购)?结论|选购(?:结论|建议)|推荐(?:结论|顺位|排序|首选)|综合推荐|总结(?:推荐|建议)?|final\s+verdict|overall\s+recommendation|top\s+picks?|buying\s+verdict/iu;
+
+const EXPLICIT_TOP_PICK_CUE_RE =
+  /#1\s*(?:首选推荐|推荐|首选|pick|choice)?|综合最优选|首选推荐|第一推荐|top\s*1\s*(?:pick|choice|推荐)?|overall\s+(?:best|winner)|best\s+overall|top\s+pick/iu;
+
 /**
- * 在有序列表 / Markdown 标题 / 项目符号推荐清单中解析各追踪对象的结构化顺位。
- * 优先按条目头部（headerText）匹配，避免第 #1 条正文中顺带提及我方品牌时抢占顺位。
+ * 在有序列表 / Markdown 标题 / 项目符号推荐清单及明确选购结论中解析各追踪对象的结构化顺位。
+ * 优先按推荐结论块与条目头部（headerText）匹配，避免价格升序表或第 #1 条正文中顺带提及我方品牌时抢占顺位。
  */
 export function resolveStructuredSubjectRanks(
   text: string,
@@ -1539,7 +1991,11 @@ export function resolveStructuredSubjectRanks(
   const allItems = extractStructuredRecommendationItems(text).filter(
     (item) => item.startOffset >= introEnd,
   );
-  if (allItems.length === 0) return result;
+
+  const compiledSubjects = subjects.map(({ key, subject }) => ({
+    key,
+    patterns: collectSubjectTerms(subject).map((term) => wholeWordPattern(term)),
+  }));
 
   const blocks = new Map<number, StructuredListItem[]>();
   for (const item of allItems) {
@@ -1548,11 +2004,6 @@ export function resolveStructuredSubjectRanks(
     else blocks.set(item.blockId, [item]);
   }
 
-  const compiledSubjects = subjects.map(({ key, subject }) => ({
-    key,
-    patterns: collectSubjectTerms(subject).map((term) => wholeWordPattern(term)),
-  }));
-
   const kindPriority: Record<StructuredListItemKind, number> = {
     ordered: 3,
     heading: 2,
@@ -1560,6 +2011,7 @@ export function resolveStructuredSubjectRanks(
   };
 
   let bestScore: {
+    semanticPriority: number;
     headerMatches: number;
     totalMatches: number;
     kindWeight: number;
@@ -1612,7 +2064,21 @@ export function resolveStructuredSubjectRanks(
 
     if (blockMatches.size === 0) continue;
 
+    const leadContext = text.slice(Math.max(introEnd, first.startOffset - 120), first.startOffset);
+    const blockHasTopPickCue = blockItems.some((item) =>
+      EXPLICIT_TOP_PICK_CUE_RE.test(item.bodyText),
+    );
+    const isPriceOrAlphaSorted = NON_RECOMMENDATION_SORT_CONTEXT_RE.test(leadContext);
+    const isConclusionBlock = CONCLUSION_RECOMMENDATION_CONTEXT_RE.test(leadContext);
+    let semanticPriority = 0;
+    if (isPriceOrAlphaSorted && !blockHasTopPickCue) {
+      semanticPriority = -1;
+    } else if (isConclusionBlock || blockHasTopPickCue) {
+      semanticPriority = 1;
+    }
+
     const candidate = {
+      semanticPriority,
       headerMatches,
       totalMatches: blockMatches.size,
       kindWeight: kindPriority[first.kind],
@@ -1622,13 +2088,18 @@ export function resolveStructuredSubjectRanks(
 
     if (
       !bestScore ||
-      candidate.headerMatches > bestScore.headerMatches ||
-      (candidate.headerMatches === bestScore.headerMatches &&
+      candidate.semanticPriority > bestScore.semanticPriority ||
+      (candidate.semanticPriority === bestScore.semanticPriority &&
+        candidate.headerMatches > bestScore.headerMatches) ||
+      (candidate.semanticPriority === bestScore.semanticPriority &&
+        candidate.headerMatches === bestScore.headerMatches &&
         candidate.totalMatches > bestScore.totalMatches) ||
-      (candidate.headerMatches === bestScore.headerMatches &&
+      (candidate.semanticPriority === bestScore.semanticPriority &&
+        candidate.headerMatches === bestScore.headerMatches &&
         candidate.totalMatches === bestScore.totalMatches &&
         candidate.kindWeight > bestScore.kindWeight) ||
-      (candidate.headerMatches === bestScore.headerMatches &&
+      (candidate.semanticPriority === bestScore.semanticPriority &&
+        candidate.headerMatches === bestScore.headerMatches &&
         candidate.totalMatches === bestScore.totalMatches &&
         candidate.kindWeight === bestScore.kindWeight &&
         candidate.startOffset < bestScore.startOffset)
@@ -1637,7 +2108,35 @@ export function resolveStructuredSubjectRanks(
     }
   }
 
-  return bestScore ? bestScore.matches : result;
+  if (bestScore) {
+    return bestScore.matches;
+  }
+
+  // Fallback for prose-only verdict (e.g. price-sorted Markdown table followed by a conclusion paragraph
+  // declaring a single subject as "#1 首选推荐" or "综合最优选" without an ordered list)
+  const bodyAfterIntro = text.slice(introEnd);
+  const sentences = splitSentenceSpans(bodyAfterIntro);
+  for (let i = sentences.length - 1; i >= 0; i -= 1) {
+    const seg = sentences[i]!;
+    const snippet = seg.text.trim();
+    if (!snippet || MARKDOWN_TABLE_ROW_RE.test(snippet)) continue;
+    if (!EXPLICIT_TOP_PICK_CUE_RE.test(snippet)) continue;
+    const matchedInSentence = compiledSubjects.filter((subj) =>
+      subjectMatchesText(snippet, subj.patterns),
+    );
+    if (matchedInSentence.length === 1) {
+      const winner = matchedInSentence[0]!;
+      result.set(winner.key, {
+        subjectKey: winner.key,
+        structuredRank: 1,
+        matchedItemOffset: introEnd + seg.start,
+        matchedItemPassage: snippet.replace(/\s+/g, ' ').trim().slice(0, 240) || null,
+      });
+      break;
+    }
+  }
+
+  return result;
 }
 
 export type RankedSubjectInput = {
@@ -2412,8 +2911,13 @@ export function recomputeRunMetrics(
   const competitorDomains = competitors.flatMap((comp) => comp.domains ?? []);
   const competitorNames = competitors.map((comp) => comp.name);
   const competitorMentionCounts = new Map<string, number>();
+  const competitorNameByLower = new Map<string, string>();
   for (const comp of competitors) {
     competitorMentionCounts.set(comp.name, 0);
+    const key = comp.name.replace(/\s+/g, ' ').trim().toLowerCase();
+    if (key && !competitorNameByLower.has(key)) {
+      competitorNameByLower.set(key, comp.name);
+    }
   }
 
   let mentionedChecks = 0;
@@ -2521,8 +3025,15 @@ export function recomputeRunMetrics(
     const storedHits = parseCompetitorHitsArray(obs.competitorHits);
     if (storedHits) {
       for (const hit of storedHits) {
-        if (hit.mentioned && competitorMentionCounts.has(hit.name)) {
-          competitorMentionCounts.set(hit.name, (competitorMentionCounts.get(hit.name) ?? 0) + 1);
+        if (!hit.mentioned) continue;
+        const canonicalName = competitorMentionCounts.has(hit.name)
+          ? hit.name
+          : competitorNameByLower.get(hit.name.replace(/\s+/g, ' ').trim().toLowerCase());
+        if (canonicalName) {
+          competitorMentionCounts.set(
+            canonicalName,
+            (competitorMentionCounts.get(canonicalName) ?? 0) + 1,
+          );
         }
       }
     } else if (typeof obs.answerText === 'string' && obs.answerText.length > 0) {
@@ -2545,9 +3056,10 @@ export function recomputeRunMetrics(
 
     let hasOwnedInObs = false;
     for (const cite of citations) {
-      const domain = normalizeVisibilityDomain(cite.domain || cite.url);
+      const normalizedUrl = cite.url ? normalizeCitationUrl(cite.url) : '';
+      const domain = normalizeVisibilityDomain(normalizedUrl || cite.domain || '');
       if (!domain) continue;
-      const sourceKind = classifyCitationSource(cite.url || domain, {
+      const sourceKind = classifyCitationSource(normalizedUrl || domain, {
         ownedDomains,
         competitorDomains,
       });

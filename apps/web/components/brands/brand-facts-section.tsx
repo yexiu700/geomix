@@ -7,6 +7,7 @@ import {
   BRAND_TRUTH_CHECKBOX_LABEL,
   formatShanghaiDateTime,
   requiresBrandFactVectorIndex,
+  type BrandFactCoreSlot,
   type BrandFactRecord,
   type BrandFactSlot,
   type BrandFactsResponse,
@@ -135,6 +136,9 @@ export function BrandFactsSection({
     sourceUrl: string | null;
     facts: ExtractedBrandFactDraft[];
     warnings?: string[];
+    emptySlots?: BrandFactCoreSlot[];
+    redirectedFromUrl?: string | null;
+    languageMismatch?: boolean;
   } | null>(null);
   const [applyMode, setApplyMode] = useState<'replace' | 'append'>('replace');
 
@@ -289,6 +293,7 @@ export function BrandFactsSection({
 
   const handleRunExtract = async () => {
     setExtractError(null);
+    const marketParam = activeBrandMarket?.market ? { market: activeBrandMarket.market } : {};
 
     let request: ExtractBrandFactsRequest;
     if (extractMode === 'URL_EXTRACT') {
@@ -297,14 +302,14 @@ export function BrandFactsSection({
         setExtractError('请填写有效的官网或产品详情页链接');
         return;
       }
-      request = { sourceType: 'URL_EXTRACT', url };
+      request = { sourceType: 'URL_EXTRACT', url, ...marketParam };
     } else if (extractMode === 'MANUAL') {
       const rawText = extractText.trim();
       if (rawText.length < 10) {
         setExtractError('请至少粘贴 10 个字以上的产品资料');
         return;
       }
-      request = { sourceType: 'MANUAL', rawText };
+      request = { sourceType: 'MANUAL', rawText, ...marketParam };
     } else {
       if (!extractFile) {
         setExtractError('请选择要上传的 TXT、MD 或 PDF 文档');
@@ -315,7 +320,7 @@ export function BrandFactsSection({
         setExtractError(checked.message);
         return;
       }
-      request = { file: extractFile, sourceType: 'DOC_UPLOAD' };
+      request = { file: extractFile, sourceType: 'DOC_UPLOAD', ...marketParam };
     }
 
     setExtracting(true);
@@ -328,6 +333,9 @@ export function BrandFactsSection({
         sourceUrl: res.sourceUrl,
         facts: res.facts,
         warnings: res.warnings,
+        emptySlots: res.emptySlots,
+        redirectedFromUrl: res.redirectedFromUrl,
+        languageMismatch: res.languageMismatch,
       });
     } catch (reason: unknown) {
       const status =
@@ -350,27 +358,56 @@ export function BrandFactsSection({
 
   const handleApplyExtracted = () => {
     if (!extractResult) return;
-    setDrafts((prev) => {
-      const next = { ...prev };
-      for (const item of extractResult.facts) {
-        const existing = next[item.slot];
-        const incoming = item.content.trim();
-        const mergedContent =
-          applyMode === 'append' && existing.content.trim().length > 0 && incoming
-            ? `${existing.content.trim()}\n\n${incoming}`.slice(0, BRAND_FACT_CARD_MAX)
-            : incoming;
-        next[item.slot] = {
-          ...existing,
-          title: item.title.trim() || existing.title || BRAND_FACT_SLOT_LABELS[item.slot],
-          content: mergedContent,
-          sourceType: extractResult.sourceType,
-          sourceUrl: extractResult.sourceUrl,
-        };
+    const nonEmptyFacts = extractResult.facts.filter((item) => item.content.trim().length > 0);
+    if (nonEmptyFacts.length === 0) {
+      feedback.notifyWarning('当前提炼结果为空，请补充资料或改用粘贴后重试');
+      return;
+    }
+
+    const applyFactsToDrafts = () => {
+      setDrafts((prev) => {
+        const next = { ...prev };
+        for (const item of nonEmptyFacts) {
+          const existing = next[item.slot];
+          const incoming = item.content.trim();
+          const mergedContent =
+            applyMode === 'append' && existing.content.trim().length > 0
+              ? `${existing.content.trim()}\n\n${incoming}`.slice(0, BRAND_FACT_CARD_MAX)
+              : incoming;
+          next[item.slot] = {
+            ...existing,
+            title: item.title.trim() || existing.title || BRAND_FACT_SLOT_LABELS[item.slot],
+            content: mergedContent,
+            sourceType: extractResult.sourceType,
+            sourceUrl: extractResult.sourceUrl,
+          };
+        }
+        return next;
+      });
+      setExtractModalOpen(false);
+      const appliedCount = nonEmptyFacts.length;
+      if (appliedCount >= 4) {
+        feedback.notifySuccess('已将 AI 提炼结果填入 4 块事实卡，核对并勾选合规承诺后点击保存');
+      } else {
+        feedback.notifySuccess(
+          `已将 AI 提炼结果填入 ${appliedCount} 块事实卡（其余 ${4 - appliedCount} 块未提取到），核对并勾选合规承诺后点击保存`,
+        );
       }
-      return next;
-    });
-    setExtractModalOpen(false);
-    feedback.notifySuccess('已将 AI 提炼结果填入 4 块事实卡，核对并勾选合规承诺后点击保存');
+    };
+
+    if (extractResult.languageMismatch && applyMode === 'replace') {
+      feedback.confirm({
+        title: '确认覆盖已有事实卡？',
+        content:
+          '检测到提炼结果以非中文内容为主（可能因官网地域跳转所致），覆盖写入将替换当前事实卡内容。确认继续覆盖吗？',
+        okText: '仍要覆盖',
+        cancelText: '取消',
+        onOk: applyFactsToDrafts,
+      });
+      return;
+    }
+
+    applyFactsToDrafts();
   };
 
   return (

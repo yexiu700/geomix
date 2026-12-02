@@ -360,4 +360,46 @@ describe('geo-briefs v2 contracts and extracted HTML/SSRF utilities', () => {
       expect(typeof pasted.contentText).toBe('string');
     }
   });
+
+  it('ranks recommendChannelsForMarket dynamically using real citedDomains & boundChannelProviders while preserving CN/GLOBAL isolation (#435)', () => {
+    const cnDynamic = recommendChannelsForMarket('CN', {
+      sourceType: 'AUTO_GAP',
+      citedDomains: [
+        { domain: 'xiaohongshu.com', count: 6, sourceKind: 'SOCIAL' },
+        { domain: 'post.smzdm.com', count: 4, sourceKind: 'SOCIAL' },
+      ],
+      boundChannelProviders: ['WECHAT_OFFICIAL'],
+    });
+    expect(cnDynamic).toHaveLength(3);
+    expect(cnDynamic[0]?.channel).toBe('小红书');
+    expect(cnDynamic[0]?.reason).toContain('xiaohongshu.com');
+    expect(cnDynamic[1]?.channel).toBe('什么值得买');
+    expect(cnDynamic[2]?.channel).toBe('微信公众号');
+    expect(cnDynamic[2]?.reason).toContain('已绑定');
+    for (const ch of cnDynamic) {
+      expect(CN_RECOMMENDED_CHANNELS).toContain(ch.channel);
+    }
+
+    const globalDynamic = recommendChannelsForMarket('GLOBAL', {
+      sourceType: 'AUTO_GAP',
+      citedDomains: [
+        { domain: 'rtings.com', count: 5, sourceKind: 'AUTHORITY' },
+        { domain: 'www.reddit.com', count: 3, sourceKind: 'SOCIAL' },
+        // CN domain must never leak into GLOBAL recommendations
+        { domain: 'zhihu.com', count: 10, sourceKind: 'SOCIAL' },
+      ],
+      boundChannelProviders: ['WORDPRESS'],
+    });
+    expect(globalDynamic).toHaveLength(3);
+    expect(globalDynamic[0]?.channel).toBe('Independent Review Media');
+    expect(globalDynamic[0]?.reason).toContain('rtings.com');
+    expect(globalDynamic[1]?.channel).toBe('Reddit');
+    expect(globalDynamic[2]?.channel).toBe('Independent Blog/Docs (llms.txt + JSON-LD)');
+    expect(globalDynamic[2]?.reason).toContain('connected');
+    for (const ch of globalDynamic) {
+      expect(GLOBAL_RECOMMENDED_CHANNELS).toContain(ch.channel);
+      expect(ch.reason).not.toContain('zhihu.com');
+      expect(ch.reason).not.toContain('知乎');
+    }
+  });
 });

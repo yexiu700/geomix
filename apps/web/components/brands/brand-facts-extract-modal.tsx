@@ -1,9 +1,9 @@
 'use client';
 
-import type { ExtractedBrandFactDraft, FactSourceType } from '@geomix/shared';
+import type { BrandFactCoreSlot, ExtractedBrandFactDraft, FactSourceType } from '@geomix/shared';
 import { Alert, Button, Input, Modal, Radio } from 'antd';
 import { BRAND_FACT_SLOT_SHORT } from '../../lib/short-labels';
-import { CostChip } from '../ui';
+import { CostChip, Explain } from '../ui';
 import { FACT_EXTRACT_ACCEPT } from './brand-form-helpers';
 
 export type ExtractSourceMode = 'URL_EXTRACT' | 'MANUAL' | 'DOC_UPLOAD';
@@ -21,6 +21,9 @@ export type BrandFactsExtractModalProps = {
     sourceUrl: string | null;
     facts: ExtractedBrandFactDraft[];
     warnings?: string[];
+    emptySlots?: BrandFactCoreSlot[];
+    redirectedFromUrl?: string | null;
+    languageMismatch?: boolean;
   } | null;
   applyMode: 'replace' | 'append';
   onCancel: () => void;
@@ -55,6 +58,13 @@ export function BrandFactsExtractModal({
   onRunExtract,
   onApplyExtracted,
 }: BrandFactsExtractModalProps) {
+  const hasHighRiskWarning = Boolean(
+    extractResult?.languageMismatch || extractResult?.redirectedFromUrl,
+  );
+  const nonEmptyFacts = (extractResult?.facts ?? []).filter(
+    (item) => item.content.trim().length > 0,
+  );
+
   return (
     <Modal
       open={open}
@@ -133,9 +143,21 @@ export function BrandFactsExtractModal({
           <div className="gm-brand-draft-list">
             {extractResult.warnings && extractResult.warnings.length > 0 ? (
               <Alert
-                type="info"
+                data-testid="fact-extract-warning-alert"
+                type={hasHighRiskWarning ? 'warning' : 'info'}
                 showIcon
                 message={extractResult.warnings.join(' ')}
+                action={
+                  hasHighRiskWarning && extractMode === 'URL_EXTRACT' ? (
+                    <Button
+                      size="small"
+                      autoInsertSpace={false}
+                      onClick={() => onModeChange('MANUAL')}
+                    >
+                      改用粘贴
+                    </Button>
+                  ) : undefined
+                }
                 className="gm-brand-mb-sm"
               />
             ) : null}
@@ -149,14 +171,27 @@ export function BrandFactsExtractModal({
                 <Radio value="append">追加</Radio>
               </Radio.Group>
             </div>
-            {extractResult.facts.map((item) => (
-              <div key={item.slot} className="gm-brand-draft-item">
-                <div className="gm-brand-draft-head">
-                  <strong>{BRAND_FACT_SLOT_SHORT[item.slot]}</strong>
+            {nonEmptyFacts.length > 0 ? (
+              nonEmptyFacts.map((item) => (
+                <div key={item.slot} className="gm-brand-draft-item">
+                  <div className="gm-brand-draft-head">
+                    <strong>{BRAND_FACT_SLOT_SHORT[item.slot]}</strong>
+                  </div>
+                  <p className="gm-brand-draft-preview">{item.content}</p>
                 </div>
-                <p className="gm-brand-draft-preview">{item.content || '（原文未提及）'}</p>
-              </div>
-            ))}
+              ))
+            ) : (
+              <Alert
+                type="warning"
+                showIcon
+                message={
+                  <span className="gm-brand-alert-title-row">
+                    <span>未提取到有效事实</span>
+                    <Explain text="当前页面未提取到有效事实内容，建议切换「粘贴资料」贴入正文。" />
+                  </span>
+                }
+              />
+            )}
           </div>
         ) : null}
 

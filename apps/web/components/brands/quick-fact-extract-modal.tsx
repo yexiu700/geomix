@@ -7,6 +7,7 @@ import {
   type BrandFactCoreSlot,
   type BrandFactsResponse,
   type FactSourceType,
+  type GeoMarket,
 } from '@geomix/shared';
 import { Alert, Button, Checkbox, Input, Modal } from 'antd';
 import { useEffect, useRef, useState } from 'react';
@@ -34,6 +35,7 @@ export type QuickFactExtractModalProps = {
   open: boolean;
   brandId: string;
   brandName?: string;
+  market?: GeoMarket;
   productLineId?: string | null;
   productLineName?: string | null;
   defaultDomain?: string | null;
@@ -80,6 +82,7 @@ export function QuickFactExtractModal({
   open,
   brandId,
   brandName,
+  market,
   productLineId = null,
   productLineName = null,
   defaultDomain,
@@ -97,6 +100,7 @@ export function QuickFactExtractModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
+  const [highRiskWarning, setHighRiskWarning] = useState(false);
   const [sourceMeta, setSourceMeta] = useState<{
     sourceType: FactSourceType;
     sourceUrl: string | null;
@@ -138,6 +142,7 @@ export function QuickFactExtractModal({
     setSaving(false);
     setError(null);
     setWarnings([]);
+    setHighRiskWarning(false);
     setSourceMeta(null);
     setHasExtracted(false);
     setReviewDrafts(buildEmptyReviewDrafts());
@@ -157,14 +162,22 @@ export function QuickFactExtractModal({
         setError('请输入以 http:// 或 https:// 开头的完整官网或商品页链接');
         return;
       }
-      request = { sourceType: 'URL_EXTRACT', url: trimmedUrl };
+      request = {
+        sourceType: 'URL_EXTRACT',
+        url: trimmedUrl,
+        ...(market ? { market } : {}),
+      };
     } else if (extractMode === 'MANUAL') {
       const rawText = extractText.trim();
       if (rawText.length < 10) {
         setError('请至少粘贴 10 个字以上的产品资料');
         return;
       }
-      request = { sourceType: 'MANUAL', rawText };
+      request = {
+        sourceType: 'MANUAL',
+        rawText,
+        ...(market ? { market } : {}),
+      };
     } else {
       if (!extractFile) {
         setError('请选择要上传的 TXT、MD 或 PDF 文档');
@@ -175,7 +188,11 @@ export function QuickFactExtractModal({
         setError(checked.message);
         return;
       }
-      request = { file: extractFile, sourceType: 'DOC_UPLOAD' };
+      request = {
+        file: extractFile,
+        sourceType: 'DOC_UPLOAD',
+        ...(market ? { market } : {}),
+      };
     }
 
     extractCtrlRef.current?.abort();
@@ -191,6 +208,7 @@ export function QuickFactExtractModal({
 
       const nextDrafts = buildEmptyReviewDrafts();
       for (const item of res.facts) {
+        if (!item.content.trim()) continue;
         nextDrafts[item.slot] = {
           slot: item.slot,
           title: item.title.trim() || BRAND_FACT_SLOT_LABELS[item.slot],
@@ -200,6 +218,7 @@ export function QuickFactExtractModal({
       setReviewDrafts(nextDrafts);
       setSourceMeta({ sourceType: res.sourceType, sourceUrl: res.sourceUrl });
       setWarnings(res.warnings ?? []);
+      setHighRiskWarning(Boolean(res.languageMismatch || res.redirectedFromUrl));
       setHasExtracted(true);
     } catch (reason: unknown) {
       if (!mountedRef.current || ctrl.signal.aborted) return;
@@ -368,7 +387,24 @@ export function QuickFactExtractModal({
         {hasExtracted ? (
           <div className="gm-brand-draft-list" data-testid="quick-fact-review-list">
             {warnings.length > 0 ? (
-              <Alert type="info" showIcon message={warnings.join(' ')} className="gm-brand-mb-sm" />
+              <Alert
+                data-testid="quick-fact-warning-alert"
+                type={highRiskWarning ? 'warning' : 'info'}
+                showIcon
+                message={warnings.join(' ')}
+                action={
+                  highRiskWarning && extractMode === 'URL_EXTRACT' ? (
+                    <Button
+                      size="small"
+                      autoInsertSpace={false}
+                      onClick={() => setExtractMode('MANUAL')}
+                    >
+                      改用粘贴
+                    </Button>
+                  ) : undefined
+                }
+                className="gm-brand-mb-sm"
+              />
             ) : null}
             {CORE_FACT_SLOTS.map((slot) => {
               const draft = reviewDrafts[slot];

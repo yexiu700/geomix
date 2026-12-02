@@ -4,6 +4,7 @@ import {
   VISIBILITY_MAX_COMPETITORS,
   assessAnswerTopicRelevance,
   classifyCitationSource,
+  cleanCitationTitle,
   computeAvgPosition,
   computeSentimentSummary,
   computeVisibilityPct,
@@ -11,6 +12,7 @@ import {
   isCitationSourceKind,
   isVisibilityEngine,
   isVisibilitySentiment,
+  normalizeCitationUrl,
   normalizeFanOutQueries,
   normalizeVisibilityDomain,
   readProductLineMarketCompetitors,
@@ -284,6 +286,68 @@ export function resolveEffectiveVisibilityCompetitors(
   return parseProfileCompetitors(marketCompetitorsRaw);
 }
 
+/**
+ * 「全部产品线」聚合视角：按市场合并去重 brandMarket.competitors 与所有产品线的 competitorsJson，
+ * 避免仅配置在单条产品线的竞品域名被误判为 OTHER 或从总 SoV 分母中丢失（#435）。
+ */
+export function mergeVisibilityCompetitorsForAllLines(
+  marketCompetitorsRaw: unknown,
+  productLines: readonly ProductLineVisibilityContext[],
+  market: GeoMarket,
+): VisibilityCompetitor[] {
+  const byNameKey = new Map<string, VisibilityCompetitor>();
+  const ordered: VisibilityCompetitor[] = [];
+
+  const absorb = (list: readonly VisibilityCompetitor[]) => {
+    for (const comp of list) {
+      const name = comp.name.replace(/\s+/g, ' ').trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      const existing = byNameKey.get(key);
+      if (existing) {
+        existing.aliases = dedupeStringsCaseInsensitive(
+          [...existing.aliases, ...comp.aliases],
+          existing.name,
+        ).slice(0, 40);
+        existing.domains = normalizeOwnedDomainsList([...existing.domains, ...comp.domains], 40);
+      } else {
+        const entry: VisibilityCompetitor = {
+          name,
+          aliases: dedupeStringsCaseInsensitive(comp.aliases, name).slice(0, 40),
+          domains: normalizeOwnedDomainsList(comp.domains, 40),
+        };
+        byNameKey.set(key, entry);
+        ordered.push(entry);
+      }
+    }
+  };
+
+  absorb(parseProfileCompetitors(marketCompetitorsRaw));
+  for (const line of productLines) {
+    const lineComps = readProductLineMarketCompetitors(line.competitorsJson, market);
+    if (lineComps.length > 0) {
+      absorb(parseProfileCompetitors(lineComps));
+    }
+  }
+
+  return ordered;
+}
+
+/**
+ * 「全部产品线」聚合视角：合并市场层品牌别名与全部产品线名称/本地化名称（遵守 GLOBAL 禁中文隔离）。
+ */
+export function mergeAllProductLinesBrandAliases(
+  baseAliases: readonly string[],
+  productLines: readonly ProductLineVisibilityContext[],
+  market: GeoMarket,
+): string[] {
+  let merged = [...baseAliases];
+  for (const line of productLines) {
+    merged = mergeProductLineBrandAliases(merged, line, market);
+  }
+  return dedupeStringsCaseInsensitive(merged);
+}
+
 export type RunRowForMapper = {
   id: string;
   brandId: string;
@@ -427,17 +491,19 @@ export function presentCitationRecord(
   cite: CitationRowForMapper,
   citationContext?: CitationClassificationContext,
 ): VisibilityCitationRecord {
+  const normalizedUrl = cite.url ? normalizeCitationUrl(cite.url) : cite.url;
+  const domain = normalizeVisibilityDomain(normalizedUrl || cite.domain) || cite.domain;
   const sourceKind: CitationSourceKind = citationContext
-    ? classifyCitationSource(cite.url || cite.domain, citationContext)
+    ? classifyCitationSource(normalizedUrl || domain, citationContext)
     : isCitationSourceKind(cite.sourceKind)
       ? cite.sourceKind
       : 'OTHER';
 
   return {
     id: cite.id,
-    url: cite.url,
-    domain: cite.domain,
-    title: cite.title,
+    url: normalizedUrl,
+    domain,
+    title: cleanCitationTitle(cite.title),
     snippet: cite.snippet,
     sourceKind,
     position: cite.position,

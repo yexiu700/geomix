@@ -49,7 +49,7 @@ export type BrandClientOptions = {
 };
 
 export type ExtractBrandFactsRequest =
-  ExtractBrandFactsInput | { file: File; sourceType?: 'DOC_UPLOAD' };
+  ExtractBrandFactsInput | { file: File; sourceType?: 'DOC_UPLOAD'; market?: GeoMarket };
 
 function normalizeFactsResponse(brandId: string, raw: BrandFactsResponse): BrandFactsResponse {
   const items = Array.isArray(raw.items) ? raw.items : [];
@@ -290,6 +290,9 @@ export function extractBrandFacts(
     const formData = new FormData();
     formData.append('file', input.file);
     formData.append('sourceType', input.sourceType ?? 'DOC_UPLOAD');
+    if (input.market) {
+      formData.append('market', input.market);
+    }
     return authorizedV2Request<ExtractBrandFactsResponse>(path, {
       method: 'POST',
       body: formData,

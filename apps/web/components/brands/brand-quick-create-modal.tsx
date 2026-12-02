@@ -144,6 +144,8 @@ export function BrandQuickCreateModal({
   const [extractFile, setExtractFile] = useState<File | null>(null);
   const [extracting, setExtracting] = useState(false);
   const [extractError, setExtractError] = useState<string | null>(null);
+  const [extractWarnings, setExtractWarnings] = useState<string[]>([]);
+  const [extractHighRiskWarning, setExtractHighRiskWarning] = useState(false);
   const [drafts, setDrafts] = useState<ExtractedBrandFactDraft[] | null>(null);
   const [draftSourceType, setDraftSourceType] = useState<FactSourceType>('URL_EXTRACT');
   const [draftSourceUrl, setDraftSourceUrl] = useState<string | null>(null);
@@ -193,6 +195,8 @@ export function BrandQuickCreateModal({
     setExtractFile(null);
     setExtracting(false);
     setExtractError(null);
+    setExtractWarnings([]);
+    setExtractHighRiskWarning(false);
     setDrafts(null);
     setTruthAgreed(false);
     setSavingFacts(false);
@@ -426,7 +430,22 @@ export function BrandQuickCreateModal({
       );
       setDraftSourceType(res.sourceType);
       setDraftSourceUrl(res.sourceUrl);
-      feedback.notifySuccess('已完成 4 块品牌事实卡提炼，请核对并勾选合规承诺后保存');
+      const nextWarnings = res.warnings ?? [];
+      const isHighRisk = Boolean(res.languageMismatch || res.redirectedFromUrl);
+      setExtractWarnings(nextWarnings);
+      setExtractHighRiskWarning(isHighRisk);
+      const nonEmptyCount = res.facts.filter((item) => item.content.trim().length > 0).length;
+      if (isHighRisk || nonEmptyCount === 0) {
+        feedback.notifyWarning(
+          nextWarnings[0] ?? '当前页面提炼质量受限，请检查提示或改用「粘贴资料」',
+        );
+      } else if (nonEmptyCount < 4) {
+        feedback.notifySuccess(
+          `已提炼 ${nonEmptyCount} 块品牌事实卡（其余 ${4 - nonEmptyCount} 块未提取到，可按需手动补充），请核对并勾选合规承诺后保存`,
+        );
+      } else {
+        feedback.notifySuccess('已完成 4 块品牌事实卡提炼，请核对并勾选合规承诺后保存');
+      }
     } catch (reason: unknown) {
       setExtractError(
         reason instanceof Error && reason.message ? reason.message : 'AI 事实提炼失败，请稍后重试',
@@ -495,12 +514,17 @@ export function BrandQuickCreateModal({
       setExtractError('请先勾选品牌事实真实性与合规承诺后再保存');
       return;
     }
+    const nonEmptyDrafts = drafts.filter((item) => item.content.trim().length > 0);
+    if (nonEmptyDrafts.length === 0) {
+      setExtractError('请至少保留 1 块非空的品牌事实内容后再保存');
+      return;
+    }
 
     savingFactsRef.current = true;
     setSavingFacts(true);
     try {
       const saved = await onSaveFacts(createdBrand.id, {
-        facts: drafts.map((item) => ({
+        facts: nonEmptyDrafts.map((item) => ({
           slot: item.slot,
           title: item.title.trim() || BRAND_FACT_SLOT_LABELS[item.slot],
           content: item.content.trim(),
@@ -510,7 +534,7 @@ export function BrandQuickCreateModal({
         truthAgreed: true,
       });
       onBrandFactsSaved?.(createdBrand.id, saved.truthAgreementSignedAt);
-      feedback.notifySuccess('已保存 4 块品牌事实卡');
+      feedback.notifySuccess(`已保存 ${nonEmptyDrafts.length} 块品牌事实卡`);
 
       if (hasPrefillStep) {
         const targetMarket: GeoMarket = createdBrand.markets[0]?.market ?? 'CN';
@@ -964,6 +988,8 @@ export function BrandQuickCreateModal({
               drafts={drafts}
               truthAgreed={truthAgreed}
               extractError={extractError}
+              extractWarnings={extractWarnings}
+              extractHighRiskWarning={extractHighRiskWarning}
               onModeChange={(mode) => {
                 setExtractMode(mode);
                 setExtractError(null);
