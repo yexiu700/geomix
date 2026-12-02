@@ -8,6 +8,8 @@ import {
   NEAR_MISS_TIER_LABELS,
   compareGeoBriefPriority,
   computeGeoBriefPriorityScore,
+  isNoiseCitationUrl,
+  isNonCounterableCitationUrl,
   normalizeFanOutQueries,
   readProductLineMarketCompetitors,
   resolveEffectiveCategory,
@@ -142,6 +144,7 @@ export function clusterVisibilityRunCandidates(input: {
     const groupCitations = obsList.flatMap((o) => o.citations);
     for (const obs of obsList) {
       for (const cite of obs.citations) {
+        if (cite.url && isNoiseCitationUrl(cite.url)) continue;
         allCitations.push({ citation: cite, obs });
       }
       allFanOuts.push(...obs.fanOutQueries);
@@ -269,7 +272,7 @@ export function clusterVisibilityRunCandidates(input: {
     for (const { citation, obs } of allCitations) {
       if (citation.sourceKind === 'OWNED') continue;
       const key = citation.url.trim();
-      if (!key) continue;
+      if (!key || isNonCounterableCitationUrl(key)) continue;
       const existing = urlBuckets.get(key);
       if (existing) {
         existing.count += 1;

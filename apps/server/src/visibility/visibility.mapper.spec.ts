@@ -905,5 +905,76 @@ describe('visibility.mapper', () => {
       expect(presented.title).toBe('旗舰降噪耳机评测');
       expect(presented.sourceKind).toBe('COMPETITOR');
     });
+
+    it('presentObservationRecord filters historical Google Shopping and opaque redirect noise citations (#442)', () => {
+      const now = new Date('2026-11-20T00:00:00.000Z');
+      const presented = presentObservationRecord(
+        {
+          id: 'obs_noise_1',
+          runId: 'run_1',
+          brandId: 'brand_1',
+          brandMarketId: 'bm_global',
+          promptText: 'Best quiet 4-bay NAS 2026',
+          engine: 'google_aio',
+          status: 'SUCCESS',
+          collectorKind: 'remote_scraper',
+          answerText: 'AuroraNAS X4 Pro is a strong pick alongside Synology.',
+          brandMentioned: true,
+          brandPosition: 1,
+          brandSentiment: 'positive',
+          brandPassage: 'AuroraNAS X4 Pro is a strong pick.',
+          competitorHits: [],
+          fanOutQueries: [],
+          judgeModel: 'rule',
+          tokensIn: 0,
+          tokensOut: 0,
+          error: null,
+          checkedAt: now,
+          createdAt: now,
+          citations: [
+            {
+              id: 'c1',
+              url: 'https://www.google.com/search?q=AuroraNAS&prds=cid:99&ibp=oshop',
+              domain: 'google.com',
+              title: 'Shopping Card',
+              snippet: null,
+              sourceKind: 'OTHER',
+              position: 1,
+              createdAt: now,
+            },
+            {
+              id: 'c2',
+              url: 'https://www.google.com/goto?url=CAES_opaque_string',
+              domain: 'google.com',
+              title: 'Opaque Goto',
+              snippet: null,
+              sourceKind: 'OTHER',
+              position: 2,
+              createdAt: now,
+            },
+            {
+              id: 'c3',
+              url: 'https://www.google.com/url?q=https%3A%2F%2Fauroranas.example.com%2Fx4&sa=U',
+              domain: 'google.com',
+              title: 'AuroraNAS X4 Specs',
+              snippet: null,
+              sourceKind: 'OTHER',
+              position: 3,
+              createdAt: now,
+            },
+          ],
+        },
+        { brandName: 'AuroraNAS', brandAliases: [], competitorNames: ['Synology'] },
+        {
+          market: 'GLOBAL',
+          citationContext: { ownedDomains: ['auroranas.example.com'], competitorDomains: [] },
+        },
+      );
+
+      expect(presented.citations).toHaveLength(1);
+      expect(presented.citations[0]?.url).toBe('https://auroranas.example.com/x4');
+      expect(presented.citations[0]?.domain).toBe('auroranas.example.com');
+      expect(presented.citations[0]?.sourceKind).toBe('OWNED');
+    });
   });
 });

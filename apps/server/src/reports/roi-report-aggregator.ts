@@ -10,9 +10,11 @@ import {
   computeWilsonInterval,
   defaultDistributionModeForProvider,
   differenceInDifferencesSchema,
+  isNoiseCitationUrl,
   isRetiredVisibilityEngine,
   isSimulatedCollectorKind,
   localizePublicChannelLabel,
+  normalizeCitationUrl,
   normalizeVisibilityDomain,
   parseEnv,
   resolveEffectiveLocale,
@@ -622,7 +624,8 @@ export function buildGeoRoiReportSummary(
       brandAliases: input.brandMarket.aliases,
       competitorNames,
     });
-    const citations = Array.isArray(obs.citations) ? obs.citations : [];
+    const rawCitations = Array.isArray(obs.citations) ? obs.citations : [];
+    const citations = rawCitations.filter((cite) => !isNoiseCitationUrl(cite.url));
     const hasCitation = citations.length > 0;
 
     let obsOwnedCount = 0;
@@ -630,7 +633,9 @@ export function buildGeoRoiReportSummary(
     const obsTimeMs = (obs.checkedAt ?? obs.createdAt).getTime();
 
     for (const cite of citations) {
-      const kind = classifyCitationSource(cite.url || cite.domain, {
+      const normalizedUrl = cite.url ? normalizeCitationUrl(cite.url) : '';
+      if (normalizedUrl && isNoiseCitationUrl(normalizedUrl)) continue;
+      const kind = classifyCitationSource(normalizedUrl || cite.domain, {
         ownedDomains,
         competitorDomains,
       });
@@ -639,7 +644,7 @@ export function buildGeoRoiReportSummary(
       } else {
         obsNonOwnedCount += 1;
       }
-      const canonical = canonicalizeNearMissUrl(cite.url);
+      const canonical = canonicalizeNearMissUrl(normalizedUrl || cite.url);
       if (canonical) {
         const prev = citedUrlLatestTime.get(canonical) ?? -Infinity;
         if (obsTimeMs > prev) citedUrlLatestTime.set(canonical, obsTimeMs);
@@ -992,6 +997,7 @@ export function buildGeoRoiReportSummary(
   for (const row of input.uncitedRetrievedSources) {
     if (row.wasCited) continue;
     if (row.observation?.status && row.observation.status !== 'SUCCESS') continue;
+    if (isNoiseCitationUrl(row.url)) continue;
     const key = canonicalizeNearMissUrl(row.url);
     if (!key) continue;
     const prev = retrievedUrlOpened.get(key) ?? false;

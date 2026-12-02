@@ -639,6 +639,80 @@ describe('buildGeoRoiReportSummary pure aggregation (#369)', () => {
     expect(smallSummary.channelRanking[0]?.avgMentionRateDelta).toBe(0.005);
   });
 
+  it('ignores historical Google Shopping and opaque redirect noise citations in ROI citationRate and Near-Miss counts (#442)', () => {
+    const summary = buildGeoRoiReportSummary({
+      brandMarket: {
+        localBrandName: 'AstraVault',
+        aliases: [],
+        ownedDomains: ['astravault.example'],
+        competitors: [],
+      },
+      observations: [
+        {
+          id: 'obs_noise_only',
+          engine: 'google_aio',
+          promptText: 'Best quiet 4-bay NAS',
+          status: 'SUCCESS',
+          collectorKind: 'remote_scraper',
+          answerText: 'AstraVault is a leading quiet 4-bay NAS.',
+          brandMentioned: true,
+          brandPosition: 1,
+          createdAt: new Date('2026-10-10T00:00:00Z'),
+          citations: [
+            {
+              url: 'https://www.google.com/search?q=AstraVault&prds=cid:1&ibp=oshop',
+              domain: 'google.com',
+              sourceKind: 'OTHER',
+            },
+            {
+              url: 'https://www.google.com/goto?url=CAES_opaque',
+              domain: 'google.com',
+              sourceKind: 'OTHER',
+            },
+          ],
+        },
+        {
+          id: 'obs_unwrapped_owned',
+          engine: 'google_aio',
+          promptText: 'Quiet NAS specs',
+          status: 'SUCCESS',
+          collectorKind: 'remote_scraper',
+          answerText: 'AstraVault X4 Pro runs at 18 dBA.',
+          brandMentioned: true,
+          brandPosition: 1,
+          createdAt: new Date('2026-10-11T00:00:00Z'),
+          citations: [
+            {
+              url: 'https://www.google.com/url?q=https%3A%2F%2Fastravault.example%2Fx4&sa=U',
+              domain: 'google.com',
+              sourceKind: 'OTHER',
+            },
+          ],
+        },
+      ],
+      uncitedRetrievedSources: [
+        {
+          id: 'rs_noise',
+          observationId: 'obs_noise_only',
+          url: 'https://www.google.com/search?q=AstraVault&prds=cid:2&ibp=oshop',
+          wasOpened: true,
+          wasCited: false,
+        },
+      ],
+      nearMissBoostBriefs: [],
+      periodPublishRecords: [],
+      periodCompletedSchedules: [],
+      pointLogs: [],
+    });
+
+    // obs_noise_only has 0 valid citations -> citationRate = 1/2 = 0.5, ownedCitationRate = 1/2 = 0.5
+    expect(summary.overview.citationRate).toBe(0.5);
+    expect(summary.overview.ownedCitationRate).toBe(0.5);
+    // Neither noise-only observation nor noise retrieved source inflates Near-Miss
+    expect(summary.nearMiss.tierCounts.MENTIONED_NOT_OWNED).toBe(0);
+    expect(summary.nearMiss.tierCounts.OPENED_NOT_CITED).toBe(0);
+  });
+
   it("sanitizes export filenames per RFC 5987 (encodes !'()*, strips .. and DEL) and formats UTC calendar dates without off-by-one shift (#369 iter2)", () => {
     expect(formatUtcDate('2026-10-01T00:00:00.000Z')).toBe('2026-10-01');
     expect(formatUtcDate('2026-10-31T23:59:59.999Z')).toBe('2026-10-31');

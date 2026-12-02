@@ -14,6 +14,7 @@ import {
   defaultRecipeForBriefSource,
   defaultTargetFormatForMarket,
   geoOutlineHeadingSchema,
+  isNoiseCitationUrl,
   isPrivateOrReservedHostLiteral,
   isSafeDistributionHttpUrl,
   matchesDomain,
@@ -683,6 +684,9 @@ function aggregateCitationDrivenChannels(
       continue;
     }
     const trimmedRawUrl = cite.url.trim();
+    if (trimmedRawUrl && isNoiseCitationUrl(trimmedRawUrl)) {
+      continue;
+    }
     if (
       trimmedRawUrl &&
       /^[a-z][a-z0-9+.-]*:/i.test(trimmedRawUrl) &&
@@ -691,7 +695,7 @@ function aggregateCitationDrivenChannels(
       continue;
     }
     const rawUrl = trimmedRawUrl ? cleanCitationExampleUrl(trimmedRawUrl) : '';
-    if (rawUrl && hasPrivateOrInternalUrlHost(rawUrl)) {
+    if (rawUrl && (isNoiseCitationUrl(rawUrl) || hasPrivateOrInternalUrlHost(rawUrl))) {
       continue;
     }
     const urlDomain = rawUrl ? safeNormalizeCitationDomain(rawUrl) : '';

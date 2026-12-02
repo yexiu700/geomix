@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import {
   computeDifferenceInDifferences,
   computeWilsonInterval,
+  isNoiseCitationUrl,
   normalizeVisibilityDomain,
   recomputeRunMetrics,
   type GeoRetestControlMetricsSnapshot,
@@ -131,6 +132,7 @@ function computeRetestSnapshotDetail(
   if (!citationHit && (publishedCanonical || publishedIsOwnedDomain)) {
     for (const obs of completed) {
       for (const cite of obs.citations ?? []) {
+        if (cite.url && isNoiseCitationUrl(cite.url)) continue;
         if (cite.sourceKind === 'OWNED') {
           citationHit = true;
           break;

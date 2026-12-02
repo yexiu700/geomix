@@ -8,6 +8,7 @@ import {
   cleanCitationTitle,
   computeVisibilityPct,
   isEngineAllowedForMarket,
+  isNoiseCitationUrl,
   isSimulatedCollectorKind,
   isVisibilityEngine,
   normalizeCitationUrl,
@@ -326,7 +327,9 @@ export class VisibilityAnalyticsService {
     let filteredCitationsCount = 0;
 
     for (const row of rows) {
+      if (row.url && isNoiseCitationUrl(row.url)) continue;
       const normalizedUrl = row.url ? normalizeCitationUrl(row.url) : row.url;
+      if (normalizedUrl && isNoiseCitationUrl(normalizedUrl)) continue;
       const domain = normalizeVisibilityDomain(normalizedUrl || row.domain);
       if (!domain) continue;
 

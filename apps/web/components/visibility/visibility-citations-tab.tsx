@@ -3,13 +3,18 @@
 import type {
   CitationSourceKind,
   VisibilityCitationListResponse,
+  VisibilityCitationSummaryItem,
   VisibilityFanOutItem,
   VisibilityObservationRecord,
   VisibilityOpportunitiesResponse,
   VisibilityRunRecord,
 } from '@geomix/shared';
-import { CITATION_SOURCE_KINDS, sanitizeEntityTitleSegment } from '@geomix/shared';
-import { Button, Checkbox, Table } from 'antd';
+import {
+  CITATION_SOURCE_KINDS,
+  isNonCounterableCitationUrl,
+  sanitizeEntityTitleSegment,
+} from '@geomix/shared';
+import { Button, Checkbox, Select, Table, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { JSX, ReactNode } from 'react';
 import { useCallback, useMemo, useState } from 'react';
@@ -24,16 +29,15 @@ import {
   TruncText,
 } from '../geo/primitives';
 import { EmptyState, Explain, Section } from '../ui';
+import {
+  computeFilteredCitationsView,
+  filterObservationsByExcludedDomains,
+  normalizeExcludedDomainsList,
+  type CitationDomainMeta,
+  type RankedCitationRow,
+} from './visibility-citations-helpers';
 
-export type RankedCitationRow = {
-  key: string;
-  url: string;
-  title: string | null;
-  domain: string;
-  sourceKind: CitationSourceKind;
-  count: number;
-  questionCount: number;
-};
+export type { RankedCitationRow };
 
 export type VisibilityCitationsTabProps = {
   citations: VisibilityCitationListResponse | null;
@@ -42,6 +46,10 @@ export type VisibilityCitationsTabProps = {
   sourceFilter?: CitationSourceKind;
   onSourceFilterChange: (kind: CitationSourceKind | undefined) => void;
   onRetryCitations: () => void;
+  // Custom domain exclusion filter (#442)
+  excludedDomains?: readonly string[];
+  onExcludedDomainsChange?: (domains: string[]) => void;
+  domainMetaLookup?: ReadonlyMap<string, CitationDomainMeta>;
   // Trace topology
   runs: readonly VisibilityRunRecord[];
   traceRunId: string | null;
@@ -62,6 +70,8 @@ export type VisibilityCitationsTabProps = {
   renderFanOutBatchAction?: (selectedQueries: readonly string[]) => ReactNode;
 };
 
+const EMPTY_EXCLUDED_DOMAINS: readonly string[] = [];
+
 export function VisibilityCitationsTab({
   citations,
   citationsLoading,
@@ -69,6 +79,9 @@ export function VisibilityCitationsTab({
   sourceFilter,
   onSourceFilterChange,
   onRetryCitations,
+  excludedDomains = EMPTY_EXCLUDED_DOMAINS,
+  onExcludedDomainsChange,
+  domainMetaLookup,
   runs,
   traceRunId,
   onTraceRunChange,
@@ -86,46 +99,66 @@ export function VisibilityCitationsTab({
 }: VisibilityCitationsTabProps): JSX.Element {
   const [fanOutExpanded, setFanOutExpanded] = useState(false);
   const isFanOutOpen = fanOutExpanded || selectedFanOuts.length > 0;
-  const breakdown = citations?.sourceBreakdown;
-  const totalAllSources = useMemo(() => {
-    if (!breakdown) return citations?.totalCitations ?? 0;
-    return CITATION_SOURCE_KINDS.reduce((sum, k) => sum + (breakdown[k] ?? 0), 0);
-  }, [breakdown, citations?.totalCitations]);
 
-  const rankedUrlRows: RankedCitationRow[] = useMemo(() => {
-    const rows: RankedCitationRow[] = [];
-    for (const item of citations?.items ?? []) {
-      if (item.topUrls.length > 0) {
-        for (const u of item.topUrls) {
-          rows.push({
-            key: `${item.domain}::${u.url}`,
-            url: u.url,
-            title: u.title,
-            domain: item.domain,
-            sourceKind: item.sourceKind,
-            count: u.count,
-            questionCount: u.questionCount ?? Math.min(item.questionCount, u.count),
-          });
-        }
-      } else {
-        rows.push({
-          key: `domain::${item.domain}`,
-          url: `https://${item.domain}`,
-          title: item.domain,
-          domain: item.domain,
-          sourceKind: item.sourceKind,
-          count: item.citationCount,
-          questionCount: item.questionCount,
-        });
-      }
-    }
-    return rows.sort((a, b) => b.count - a.count || a.url.localeCompare(b.url));
-  }, [citations?.items]);
+  const normalizedExcluded = useMemo(
+    () => normalizeExcludedDomainsList(excludedDomains),
+    [excludedDomains],
+  );
+
+  const filteredView = useMemo(
+    () =>
+      computeFilteredCitationsView({
+        citations,
+        excludedDomains: normalizedExcluded,
+        domainMetaLookup,
+      }),
+    [citations, domainMetaLookup, normalizedExcluded],
+  );
+
+  const {
+    effectiveBreakdown,
+    totalAllSources,
+    sourcePercentages,
+    visibleDomains,
+    visibleUrlRows: rankedUrlRows,
+    domainOptions,
+  } = filteredView;
+
+  const filteredTraceObservations = useMemo(
+    () => filterObservationsByExcludedDomains(traceObservations, normalizedExcluded),
+    [normalizedExcluded, traceObservations],
+  );
+
+  const maxDomainCount = useMemo(
+    () => visibleDomains.reduce((max, r) => Math.max(max, r.citationCount), 1),
+    [visibleDomains],
+  );
 
   const maxUrlCount = useMemo(
     () => rankedUrlRows.reduce((max, r) => Math.max(max, r.count), 1),
     [rankedUrlRows],
   );
+
+  const handleExcludeSingleDomain = useCallback(
+    (domain: string) => {
+      if (!onExcludedDomainsChange) return;
+      onExcludedDomainsChange(normalizeExcludedDomainsList([...normalizedExcluded, domain]));
+    },
+    [normalizedExcluded, onExcludedDomainsChange],
+  );
+
+  const handleExcludedSelectChange = useCallback(
+    (values: string[]) => {
+      if (!onExcludedDomainsChange) return;
+      onExcludedDomainsChange(normalizeExcludedDomainsList(values));
+    },
+    [onExcludedDomainsChange],
+  );
+
+  const handleResetExcludedDomains = useCallback(() => {
+    if (!onExcludedDomainsChange) return;
+    onExcludedDomainsChange([]);
+  }, [onExcludedDomainsChange]);
 
   const fanOutItems = useMemo(() => {
     const seen = new Set<string>();
@@ -138,6 +171,86 @@ export function VisibilityCitationsTab({
     }
     return deduped;
   }, [opportunities?.fanOutQueries]);
+
+  const domainColumns: ColumnsType<VisibilityCitationSummaryItem> = useMemo(
+    () => [
+      {
+        title: '域名',
+        dataIndex: 'domain',
+        key: 'domain',
+        ellipsis: true,
+        render: (domain: string) => (
+          <span className="gm-mono gm-vis-domain-cell" title={domain}>
+            {domain}
+          </span>
+        ),
+      },
+      {
+        title: '类型',
+        dataIndex: 'sourceKind',
+        key: 'sourceKind',
+        width: 112,
+        render: (kind: CitationSourceKind) => <SourceKindChip kind={kind} />,
+      },
+      {
+        title: '引用数',
+        dataIndex: 'citationCount',
+        key: 'citationCount',
+        width: 110,
+        render: (count: number) => (
+          <div className="gm-count-bar-cell">
+            <span className="gm-num">{count}</span>
+            <div className="gm-vis-mini-bar">
+              <div
+                className="gm-vis-mini-bar-fill"
+                style={{ width: `${Math.max(8, Math.round((count / maxDomainCount) * 100))}%` }}
+              />
+            </div>
+          </div>
+        ),
+      },
+      {
+        title: '占比',
+        key: 'share',
+        width: 82,
+        render: (_v, row) => {
+          const pct =
+            totalAllSources > 0 ? Math.round((row.citationCount / totalAllSources) * 1000) / 10 : 0;
+          return <span className="gm-num">{formatPct(pct)}</span>;
+        },
+      },
+      {
+        title: '问题数',
+        dataIndex: 'questionCount',
+        key: 'questionCount',
+        width: 84,
+        render: (qCount: number) => <span className="gm-num">{qCount}</span>,
+      },
+      {
+        title: '操作',
+        key: 'actions',
+        width: 88,
+        render: (_v, row) =>
+          onExcludedDomainsChange ? (
+            <Tooltip title="排除此域名">
+              <Button
+                size="small"
+                type="text"
+                autoInsertSpace={false}
+                data-testid={`exclude-domain-btn-${row.domain}`}
+                aria-label={`排除 ${row.domain}`}
+                onClick={() => handleExcludeSingleDomain(row.domain)}
+              >
+                排除
+              </Button>
+            </Tooltip>
+          ) : (
+            <span className="gm-vis-cite-link-muted">—</span>
+          ),
+      },
+    ],
+    [handleExcludeSingleDomain, maxDomainCount, onExcludedDomainsChange, totalAllSources],
+  );
 
   const urlColumns: ColumnsType<RankedCitationRow> = useMemo(
     () => [
@@ -202,23 +315,30 @@ export function VisibilityCitationsTab({
         title: '操作',
         key: 'actions',
         width: 192,
-        render: (_v, row) => (
-          <div className="gm-vis-cite-actions">
-            {renderCitationAction && row.sourceKind !== 'OWNED' ? renderCitationAction(row) : null}
-            {isSafeHttpUrl(row.url) ? (
-              <a
-                href={row.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="gm-vis-ext-link"
-              >
-                打开原页
-              </a>
-            ) : (
-              <span className="gm-vis-cite-link-muted">—</span>
-            )}
-          </div>
-        ),
+        render: (_v, row) => {
+          const allowCounter =
+            Boolean(renderCitationAction) &&
+            row.sourceKind !== 'OWNED' &&
+            isSafeHttpUrl(row.url) &&
+            !isNonCounterableCitationUrl(row.url);
+          return (
+            <div className="gm-vis-cite-actions">
+              {allowCounter && renderCitationAction ? renderCitationAction(row) : null}
+              {isSafeHttpUrl(row.url) ? (
+                <a
+                  href={row.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="gm-vis-ext-link"
+                >
+                  打开原页
+                </a>
+              ) : (
+                <span className="gm-vis-cite-link-muted">—</span>
+              )}
+            </div>
+          );
+        },
       },
     ],
     [maxUrlCount, renderCitationAction],
@@ -302,13 +422,35 @@ export function VisibilityCitationsTab({
 
   return (
     <div className="gm-vis-tab-stack">
-      {/* 1. Citation Source Kind Filter Pills + CitationTrace Topology */}
+      {normalizedExcluded.length > 0 ? (
+        <div className="gm-vis-exclude-banner" role="status" data-testid="citations-exclude-banner">
+          <div className="gm-vis-exclude-banner-left">
+            <span className="gm-vis-exclude-banner-text">
+              已排除 <strong className="gm-num">{normalizedExcluded.length}</strong> 个域名
+            </span>
+            <Explain text="当前视图下的信源分类数量、占比、拓扑图与高频列表均已实时剔除所选域名，点击重置可恢复全量统计口径。" />
+          </div>
+          {onExcludedDomainsChange ? (
+            <Button
+              size="small"
+              type="link"
+              autoInsertSpace={false}
+              data-testid="citations-exclude-reset"
+              onClick={handleResetExcludedDomains}
+            >
+              一键重置
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* 1. Citation Source Kind Filter Pills + Exclude Domain Filter + CitationTrace Topology */}
       <Section
         variant="card"
         title="信源拓扑"
         actions={
           <div className="gm-vis-fanout-bar">
-            <Explain text="识别自有官网、竞品官网、电商平台、社媒社区与权威评测媒体分布。" />
+            <Explain text="识别自有官网、竞品官网、电商平台、社媒社区与权威评测媒体分布；支持即时排除噪点域名重算占比。" />
             {runs.length > 1 ? (
               <select
                 aria-label="选择用于拓扑展示的监测任务"
@@ -329,38 +471,106 @@ export function VisibilityCitationsTab({
         <div className="gm-vis-source-pills" role="group" aria-label="按信源类型筛选">
           <button
             type="button"
+            data-testid="citation-filter-ALL"
             className={`gm-source-pill-btn${!sourceFilter ? ' gm-source-pill-btn-active' : ''}`}
             onClick={() => onSourceFilterChange(undefined)}
           >
             <span>全部</span>
             <span className="gm-num">{totalAllSources}</span>
           </button>
-          {CITATION_SOURCE_KINDS.map((kind) => (
-            <button
-              key={kind}
-              type="button"
-              data-testid={`citation-filter-${kind}`}
-              className={`gm-source-pill-btn${
-                sourceFilter === kind ? ' gm-source-pill-btn-active' : ''
-              }`}
-              onClick={() => onSourceFilterChange(sourceFilter === kind ? undefined : kind)}
-            >
-              <SourceKindChip kind={kind} />
-              <span className="gm-num">{breakdown?.[kind] ?? 0}</span>
-            </button>
-          ))}
+          {CITATION_SOURCE_KINDS.map((kind) => {
+            const count = effectiveBreakdown[kind] ?? 0;
+            const pct = sourcePercentages[kind] ?? 0;
+            return (
+              <button
+                key={kind}
+                type="button"
+                data-testid={`citation-filter-${kind}`}
+                className={`gm-source-pill-btn${
+                  sourceFilter === kind ? ' gm-source-pill-btn-active' : ''
+                }`}
+                onClick={() => onSourceFilterChange(sourceFilter === kind ? undefined : kind)}
+              >
+                <SourceKindChip kind={kind} />
+                <span className="gm-num">{count}</span>
+                {totalAllSources > 0 ? (
+                  <span className="gm-num gm-source-pill-pct">{formatPct(pct)}</span>
+                ) : null}
+              </button>
+            );
+          })}
         </div>
+
+        {onExcludedDomainsChange ? (
+          <div className="gm-vis-exclude-toolbar">
+            <span className="gm-vis-exclude-label">排除域名</span>
+            <Select<string[]>
+              mode="tags"
+              size="small"
+              allowClear
+              className="gm-vis-exclude-select"
+              data-testid="citations-exclude-select"
+              aria-label="排除域名"
+              placeholder="选择或输入要排除的域名"
+              value={normalizedExcluded}
+              options={domainOptions}
+              maxTagCount="responsive"
+              tokenSeparators={[',', ' ']}
+              onChange={handleExcludedSelectChange}
+            />
+          </div>
+        ) : null}
 
         <div className="gm-vis-trace-box">
           <CitationTrace
-            observations={[...traceObservations]}
+            observations={filteredTraceObservations}
             loading={traceLoading}
             onSelectObservation={onInspectObservationInRunsTab}
           />
         </div>
       </Section>
 
-      {/* 2. Ranked High-Citation URLs Table */}
+      {/* 2. High-Frequency Domains Table with one-click exclude (#442) */}
+      <Section
+        variant="card"
+        title="高频域名"
+        actions={
+          <div className="gm-vis-fanout-bar">
+            <Explain text="按被引用频次聚合展示信源域名，点击行内「排除」可立即从当前视图剔除并重算来源占比。" />
+            {sourceFilter ? (
+              <Button size="small" onClick={() => onSourceFilterChange(undefined)}>
+                清除筛选
+              </Button>
+            ) : null}
+          </div>
+        }
+      >
+        {citationsError ? (
+          <SignalError message={citationsError} onRetry={onRetryCitations} />
+        ) : citationsLoading && !citations ? (
+          <SignalSkeleton variant="row" rows={4} />
+        ) : visibleDomains.length === 0 ? (
+          <EmptyState
+            size="compact"
+            title="暂无域名"
+            description="当 AI 引擎返回可核验的参考链接时，将在此展示高频引用域名分布"
+          />
+        ) : (
+          <div className="gm-vis-table-wrap" data-testid="citations-domains-table">
+            <Table<VisibilityCitationSummaryItem>
+              rowKey="domain"
+              size="small"
+              tableLayout="fixed"
+              loading={citationsLoading}
+              columns={domainColumns}
+              dataSource={visibleDomains}
+              pagination={{ pageSize: 10, hideOnSinglePage: true }}
+            />
+          </div>
+        )}
+      </Section>
+
+      {/* 3. Ranked High-Citation URLs Table */}
       <Section
         variant="card"
         title="高频页面"
@@ -400,7 +610,7 @@ export function VisibilityCitationsTab({
         )}
       </Section>
 
-      {/* 3. Deduplicated Query Fan-Out Leaderboard (Y32 collapsed by default) */}
+      {/* 4. Deduplicated Query Fan-Out Leaderboard (Y32 collapsed by default) */}
       <Section
         variant="card"
         title="拆解词"

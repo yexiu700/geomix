@@ -828,8 +828,13 @@ describe('VisibilityWorkspace 3-Tab dual-market UI', () => {
       const allVisTables = Array.from(
         document.querySelectorAll('.gm-vis-table-wrap table'),
       ) as HTMLTableElement[];
-      expect(allVisTables).toHaveLength(3);
-      expect(allVisTables.map((t) => t.style.tableLayout)).toEqual(['fixed', 'fixed', 'fixed']);
+      expect(allVisTables).toHaveLength(4);
+      expect(allVisTables.map((t) => t.style.tableLayout)).toEqual([
+        'fixed',
+        'fixed',
+        'fixed',
+        'fixed',
+      ]);
     });
     expect(document.body.textContent).not.toContain('NaN%');
   });
@@ -1783,5 +1788,158 @@ describe('VisibilityWorkspace 3-Tab dual-market UI', () => {
     await waitFor(() => {
       expect(document.body.textContent).toContain('AstraVault is a strong quiet NAS choice.');
     });
+  });
+
+  it('hides counter-write button on search/shopping URLs and supports instant domain exclusion, URL sync, live share recomputation, and one-click reset (#442)', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/visibility?brandId=brand_dual_1&market=GLOBAL&tab=citations&excludeDomains=preexcluded.example.com',
+    );
+    useWorkspaceStore.setState({
+      brands: [DUAL_BRAND],
+      brandsLoading: false,
+      brandsLoaded: true,
+      brandsError: null,
+      activeBrandId: 'brand_dual_1',
+      activeMarket: 'GLOBAL',
+      contextEpoch: 1,
+    });
+
+    const citationsFixture: VisibilityCitationListResponse = {
+      page: 1,
+      pageSize: 50,
+      total: 4,
+      totalCitations: 10,
+      sourceBreakdown: {
+        OWNED: 2,
+        COMPETITOR: 2,
+        AUTHORITY: 0,
+        SOCIAL: 0,
+        ECOMMERCE: 1,
+        OTHER: 5,
+      },
+      items: [
+        {
+          domain: 'noise.example.com',
+          sourceKind: 'OTHER',
+          citationCount: 4,
+          questionCount: 3,
+          topUrls: [
+            {
+              url: 'https://www.google.com/search?q=best+nas&prds=cid:1&ibp=oshop',
+              title: 'Google Shopping Card',
+              count: 4,
+            },
+          ],
+        },
+        {
+          domain: 'preexcluded.example.com',
+          sourceKind: 'OTHER',
+          citationCount: 1,
+          questionCount: 1,
+          topUrls: [
+            {
+              url: 'https://preexcluded.example.com/item',
+              title: 'Pre-excluded Item',
+              count: 1,
+            },
+          ],
+        },
+        {
+          domain: 'synology.com',
+          sourceKind: 'COMPETITOR',
+          citationCount: 2,
+          questionCount: 2,
+          topUrls: [
+            {
+              url: 'https://synology.com/ds923-review',
+              title: 'Synology DS923+ Review',
+              count: 2,
+            },
+          ],
+        },
+        {
+          domain: 'amazon.com',
+          sourceKind: 'ECOMMERCE',
+          citationCount: 1,
+          questionCount: 1,
+          topUrls: [
+            {
+              url: 'https://www.amazon.com/s?k=best+4+bay+nas',
+              title: 'Amazon Search Results',
+              count: 1,
+            },
+          ],
+        },
+        {
+          domain: 'auroranas.com',
+          sourceKind: 'OWNED',
+          citationCount: 2,
+          questionCount: 2,
+          topUrls: [
+            {
+              url: 'https://auroranas.com/guide',
+              title: 'AuroraNAS Official Guide',
+              count: 2,
+            },
+          ],
+        },
+      ],
+    };
+
+    vi.spyOn(visibilityApi, 'fetchVisibilityOverview').mockResolvedValue(GLOBAL_OVERVIEW_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityEngines').mockResolvedValue(GLOBAL_ENGINES_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityRuns').mockResolvedValue(SAMPLE_RUNS_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityRunDetail').mockResolvedValue(SAMPLE_RUN_DETAIL);
+    vi.spyOn(visibilityApi, 'fetchVisibilityCitations').mockResolvedValue(citationsFixture);
+    vi.spyOn(visibilityApi, 'fetchVisibilityOpportunities').mockResolvedValue(SAMPLE_OPPS_RES);
+    vi.spyOn(briefsApi, 'fetchBriefs').mockResolvedValue({ total: 0, items: [] });
+
+    render(
+      <ConsoleProvider value={makeConsoleContext()}>
+        <VisibilityWorkspace />
+      </ConsoleProvider>,
+    );
+
+    // URL query param preexcluded.example.com is immediately applied -> 1 excluded domain, total = 9
+    await waitFor(() => {
+      expect(screen.getByTestId('citations-exclude-banner').textContent).toContain(
+        '已排除 1 个域名',
+      );
+    });
+    expect(screen.getByTestId('citation-filter-ALL').textContent).toContain('9');
+    expect(screen.queryByTestId('exclude-domain-btn-preexcluded.example.com')).toBeNull();
+
+    // Only synology.com/ds923-review has the counter-write button (Google Shopping & Amazon /s search & OWNED are hidden)
+    const counterBtns = screen.getAllByTestId('citation-counter-btn');
+    expect(counterBtns).toHaveLength(1);
+
+    // One-click exclude noise.example.com from High-Frequency Domains table
+    fireEvent.click(screen.getByTestId('exclude-domain-btn-noise.example.com'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('citations-exclude-banner').textContent).toContain(
+        '已排除 2 个域名',
+      );
+    });
+    // Total drops from 9 -> 5 (OWNED 2 = 40.0%, COMPETITOR 2 = 40.0%, ECOMMERCE 1 = 20.0%, OTHER 0 = 0.0%)
+    expect(screen.getByTestId('citation-filter-ALL').textContent).toContain('5');
+    expect(screen.getByTestId('citation-filter-OWNED').textContent).toContain('40.0%');
+    expect(screen.getByTestId('citation-filter-OTHER').textContent).toContain('0.0%');
+    expect(window.location.search).toContain(
+      'excludeDomains=preexcluded.example.com%2Cnoise.example.com',
+    );
+    expect(screen.queryByTestId('exclude-domain-btn-noise.example.com')).toBeNull();
+
+    // One-click reset restores full baseline (total = 10, OTHER = 50.0%, OWNED = 20.0%) and clears URL param
+    fireEvent.click(screen.getByTestId('citations-exclude-reset'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('citations-exclude-banner')).toBeNull();
+    });
+    expect(screen.getByTestId('citation-filter-ALL').textContent).toContain('10');
+    expect(screen.getByTestId('citation-filter-OWNED').textContent).toContain('20.0%');
+    expect(screen.getByTestId('citation-filter-OTHER').textContent).toContain('50.0%');
+    expect(window.location.search).not.toContain('excludeDomains=');
   });
 });
