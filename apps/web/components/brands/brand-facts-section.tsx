@@ -560,12 +560,14 @@ export function BrandFactsSection({
                   const lineFactCount = facts.filter(
                     (f) => f.productLineId === line.id && f.content.trim().length > 0,
                   ).length;
+                  const tabLabel = lineNameById.get(line.id) ?? line.name;
                   return (
                     <button
                       key={line.id}
                       type="button"
                       role="tab"
                       aria-selected={effectiveScopeId === line.id}
+                      title={tabLabel}
                       data-testid={`fact-scope-tab-${line.id}`}
                       className={
                         effectiveScopeId === line.id
@@ -574,7 +576,7 @@ export function BrandFactsSection({
                       }
                       onClick={() => setSelectedScopeId(line.id)}
                     >
-                      <span>{lineNameById.get(line.id) ?? line.name}</span>
+                      <span className="gm-brand-fact-scope-label">{tabLabel}</span>
                       {lineFactCount > 0 ? (
                         <span className="gm-brand-fact-scope-count gm-num">({lineFactCount})</span>
                       ) : null}

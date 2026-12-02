@@ -167,7 +167,8 @@ describe('product-line JSON readers', () => {
     ).toEqual([{ name: 'EcoFlow', aliases: [], domains: ['ecoflow.com'] }]);
   });
 
-  it('resolves localized product line display labels without leaking Chinese in GLOBAL market', () => {
+  it('falls back to product line primary name instead of multi-category string when GLOBAL local name is unset (#449)', () => {
+    // Explicit GLOBAL local name takes precedence
     expect(
       resolveProductLineDisplayLabel(
         {
@@ -180,43 +181,46 @@ describe('product-line JSON readers', () => {
       ),
     ).toBe('Consumer Drones');
 
+    // Missing GLOBAL local name falls back to primary name (e.g. 防守词监控) rather than long multi-category string
     expect(
       resolveProductLineDisplayLabel(
         {
-          name: '消费级航拍无人机',
+          name: '防守词监控',
           localNamesJson: {},
-          category: '航拍无人机',
-          localCategoriesJson: { GLOBAL: 'Consumer Aerial Drones' },
+          category: 'Portable Monitor, Digital Photo Frame, Smart Calendar',
+          localCategoriesJson: {
+            GLOBAL: 'Portable Monitor, Digital Photo Frame, Smart Calendar',
+          },
         },
         'GLOBAL',
       ),
-    ).toBe('Consumer Aerial Drones');
+    ).toBe('防守词监控');
 
-    // Falls back to CN->EN mapped category when GLOBAL localNames/localCategories are unset
+    // Prompt-level helper still filters CJK on GLOBAL so overseas prompts never leak Chinese
     expect(
-      resolveProductLineDisplayLabel(
+      resolveProductLineLocalName(
         {
-          name: '消费级航拍无人机',
+          name: '防守词监控',
           localNamesJson: {},
-          category: '消费级航拍无人机',
-          localCategoriesJson: {},
         },
         'GLOBAL',
       ),
-    ).toBe('Consumer Aerial Drone');
-    expect(
-      resolveProductLineDisplayLabel(
-        {
-          name: '手持云台摄影',
-          localNamesJson: {},
-          category: '手持云台摄影',
-          localCategoriesJson: {},
-        },
-        'GLOBAL',
-      ),
-    ).toBe('Handheld Gimbal Camera');
+    ).toBe(null);
 
-    // CN market retains Chinese name
+    // Only falls back to category when primary name is blank
+    expect(
+      resolveProductLineDisplayLabel(
+        {
+          name: '   ',
+          localNamesJson: {},
+          category: 'Portable Monitor',
+          localCategoriesJson: { GLOBAL: 'Portable Monitor' },
+        },
+        'GLOBAL',
+      ),
+    ).toBe('Portable Monitor');
+
+    // CN market uses CN local name or primary name
     expect(
       resolveProductLineDisplayLabel(
         {

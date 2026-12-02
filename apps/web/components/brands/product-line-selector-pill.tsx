@@ -68,6 +68,7 @@ export function ProductLineSelectorPill({
             type="button"
             role="radio"
             aria-checked={selected}
+            title={displayLabel}
             data-testid={`product-line-option-${line.id}`}
             disabled={disabled}
             className={selected ? 'gm-product-line-pill is-active' : 'gm-product-line-pill'}

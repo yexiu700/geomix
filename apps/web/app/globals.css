@@ -9824,6 +9824,14 @@ input:not([class*='ant-']):hover {
     color var(--gm-dur-fast) var(--gm-ease-out);
 }
 
+.gm-product-line-pill > span {
+  display: inline-block;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .gm-product-line-switcher--compact .gm-product-line-pill {
   padding: 3px 10px;
   font-size: var(--gm-fs-xs);
@@ -10005,7 +10013,20 @@ input:not([class*='ant-']):hover {
   margin-bottom: 0;
 }
 
+.gm-brand-fact-scope-tabs .gm-brand-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  max-width: 220px;
+}
+
+.gm-brand-fact-scope-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .gm-brand-fact-scope-count {
+  flex: none;
   margin-left: 4px;
   color: var(--gm-fg-3);
 }
