@@ -9,7 +9,12 @@ import {
   type EmbeddingSettings,
 } from '@geomix/shared';
 import { z } from 'zod';
-import { createDnsResolver, requestOnce, type DnsResolver, type HttpTransport } from './guarded-request';
+import {
+  createDnsResolver,
+  requestOnce,
+  type DnsResolver,
+  type HttpTransport,
+} from './guarded-request';
 import { ProviderError, PROVIDER_KIND } from './provider-error';
 
 const vectorSchema = z.array(z.number().finite()).length(DB_EMBEDDING_DIMENSIONS);

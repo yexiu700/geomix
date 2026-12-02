@@ -2178,7 +2178,11 @@ describe('VisibilityWorkspace 3-Tab dual-market UI', () => {
   });
 
   it('renders separate deduplicated Google Shopping card exposure section without counter-write buttons (#450)', async () => {
-    window.history.replaceState({}, '', '/visibility?brandId=brand_dual_1&market=GLOBAL&tab=citations');
+    window.history.replaceState(
+      {},
+      '',
+      '/visibility?brandId=brand_dual_1&market=GLOBAL&tab=citations',
+    );
     useWorkspaceStore.setState({
       brands: [DUAL_BRAND],
       brandsLoading: false,

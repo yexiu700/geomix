@@ -334,7 +334,7 @@ export class VisibilityAnalyticsService {
               select: {
                 id: true,
                 promptText: true,
-                rawMeta: true,
+                rawMetaJson: true,
               },
             })
             .catch(() => [])
@@ -492,7 +492,7 @@ export class VisibilityAnalyticsService {
     }
 
     for (const obs of observationRows) {
-      const cards = readShoppingCardsFromRawMeta(obs.rawMeta);
+      const cards = readShoppingCardsFromRawMeta(obs.rawMetaJson);
       if (cards.length === 0) continue;
       for (const card of cards) {
         recordShoppingCard(obs.id, obs.promptText ?? '', card, 'mergeMax');

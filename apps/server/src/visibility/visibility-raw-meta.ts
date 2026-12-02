@@ -122,8 +122,7 @@ function sanitizeShoppingCardsArray(raw: unknown): RawMetaShoppingCard[] {
     const rawUrl = typeof item.url === 'string' ? item.url.trim() : '';
     const parsed = extractGoogleShoppingCardInfo(rawUrl);
     if (!parsed) continue;
-    const productKey =
-      cleanOptionalText(item.productKey, 160)?.toLowerCase() || parsed.productKey;
+    const productKey = cleanOptionalText(item.productKey, 160)?.toLowerCase() || parsed.productKey;
     const productId = cleanOptionalText(item.productId, 80) ?? parsed.productId;
     const title = cleanOptionalText(item.title, 200);
     const query = cleanOptionalText(item.query, 160) ?? parsed.query;

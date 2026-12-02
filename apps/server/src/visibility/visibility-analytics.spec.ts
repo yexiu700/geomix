@@ -573,11 +573,11 @@ describe('VisibilityAnalyticsService multi-product-line "All" aggregation (#435)
         },
       ],
       observations: [
-        // Newly collected observation with Shopping cards stored in rawMeta.shoppingCards
+        // Newly collected observation with Shopping cards stored in rawMetaJson.shoppingCards
         {
           id: 'obs_2',
           promptText: 'digital photo frame for grandparents',
-          rawMeta: {
+          rawMetaJson: {
             provider: 'dataforseo',
             shoppingCards: [
               {

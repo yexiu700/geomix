@@ -2017,9 +2017,7 @@ describe('Issue #450 — Google /goto Protobuf URL decoding & Google Shopping ca
     const urlBytes = Array.from(new TextEncoder().encode(targetUrl));
     // field 1 = varint 1 (0x08 0x01), field 2 = length-delimited string (0x12 <len> <bytes>)
     const inner = [0x08, 0x01, 0x12, ...encodeVarint(urlBytes.length), ...urlBytes];
-    const payload = nested
-      ? [0x08, 0x01, 0x12, ...encodeVarint(inner.length), ...inner]
-      : inner;
+    const payload = nested ? [0x08, 0x01, 0x12, ...encodeVarint(inner.length), ...inner] : inner;
     return Buffer.from(payload).toString('base64url');
   }
 

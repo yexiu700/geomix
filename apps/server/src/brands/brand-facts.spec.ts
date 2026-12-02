@@ -143,17 +143,19 @@ function createFactsStore(getTenantId: () => string | undefined) {
       }),
     },
     auditLog: {
-      create: vi.fn(async (args: { data: { tenantId?: string | null; action: string; payload?: unknown } }) => {
-        const row = {
-          id: `al_${seq++}`,
-          tenantId: args.data.tenantId ?? null,
-          action: args.data.action,
-          payload: args.data.payload ?? null,
-          createdAt: new Date(Date.now() + seq),
-        };
-        auditLogs.push(row);
-        return row;
-      }),
+      create: vi.fn(
+        async (args: { data: { tenantId?: string | null; action: string; payload?: unknown } }) => {
+          const row = {
+            id: `al_${seq++}`,
+            tenantId: args.data.tenantId ?? null,
+            action: args.data.action,
+            payload: args.data.payload ?? null,
+            createdAt: new Date(Date.now() + seq),
+          };
+          auditLogs.push(row);
+          return row;
+        },
+      ),
       findMany: vi.fn(
         async (args: { where: { tenantId?: string; action?: string }; take?: number }) => {
           return auditLogs
