@@ -1707,4 +1707,81 @@ describe('VisibilityWorkspace 3-Tab dual-market UI', () => {
       expect(window.location.search).toContain(`runId=${SAMPLE_RUNS_RES.items[0]!.id}`);
     });
   });
+
+  it('omits hidden GLOBAL engines (e.g. claude) from SonarDial and run checklist while rendering historical claude observations (#360)', async () => {
+    useWorkspaceStore.setState({
+      brandsLoading: false,
+      brandsLoaded: true,
+      brandsError: null,
+      brands: [DUAL_BRAND],
+      activeBrandId: 'brand_dual_1',
+      activeMarket: 'GLOBAL',
+      activeProductLineId: null,
+      contextEpoch: 1,
+    });
+
+    const globalWithoutClaude: VisibilityEngineAvailabilityResponse = {
+      ...GLOBAL_ENGINES_RES,
+      hiddenCount: 1,
+      engines: GLOBAL_ENGINES_RES.engines.filter((e) => e.key !== 'claude'),
+    };
+    const historicalRunWithClaude: VisibilityRunDetailRecord = {
+      ...SAMPLE_RUN_DETAIL,
+      id: 'vrun_global_hist_1',
+      market: 'GLOBAL',
+      engines: ['chatgpt', 'claude'],
+      totalChecks: 2,
+      doneCount: 2,
+      observations: [
+        {
+          ...SAMPLE_RUN_DETAIL.observations[0]!,
+          id: 'obs_hist_claude',
+          runId: 'vrun_global_hist_1',
+          engine: 'claude',
+          promptText: 'Best quiet 4-bay NAS 2026',
+          answerText: 'AstraVault is a strong quiet NAS choice.',
+          brandMentioned: true,
+        },
+      ],
+    };
+
+    vi.spyOn(visibilityApi, 'fetchVisibilityOverview').mockResolvedValue(GLOBAL_OVERVIEW_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityEngines').mockResolvedValue(globalWithoutClaude);
+    vi.spyOn(visibilityApi, 'fetchVisibilityRuns').mockResolvedValue({
+      page: 1,
+      pageSize: 25,
+      total: 1,
+      items: [historicalRunWithClaude],
+    });
+    vi.spyOn(visibilityApi, 'fetchVisibilityRunDetail').mockResolvedValue(historicalRunWithClaude);
+    vi.spyOn(visibilityApi, 'fetchVisibilityCitations').mockResolvedValue(SAMPLE_CITATIONS_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityOpportunities').mockResolvedValue(SAMPLE_OPPS_RES);
+    vi.spyOn(briefsApi, 'fetchBriefs').mockResolvedValue({ total: 0, items: [] });
+
+    render(
+      <ConsoleProvider value={makeConsoleContext()}>
+        <VisibilityWorkspace />
+      </ConsoleProvider>,
+    );
+
+    // Overview SonarDial displays only 4 visible GLOBAL spokes (no Claude spoke) and no false offline warning
+    await waitFor(() => {
+      expect(document.querySelector('.gm-sonar')?.getAttribute('data-engine-count')).toBe('4');
+    });
+    expect(screen.queryByRole('button', { name: '筛选引擎-Claude' })).toBeNull();
+    expect(screen.getByRole('button', { name: '筛选引擎-ChatGPT' })).toBeTruthy();
+    expect(screen.queryByTestId('visibility-engine-coverage-badge')).toBeNull();
+
+    // Runs tab shows 4 visible engines (no engine-option-claude), exact 4/4/4 counter, and historical Claude observation still renders
+    fireEvent.click(screen.getByTestId('visibility-tab-runs'));
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-testid^="engine-option-"]')).toHaveLength(4);
+    });
+    expect(screen.queryByTestId('engine-option-claude')).toBeNull();
+    expect(screen.getByTestId('engine-option-chatgpt')).toBeTruthy();
+    expect(document.body.textContent).toContain('已选 4 / 在线 4 / 共 4');
+    await waitFor(() => {
+      expect(document.body.textContent).toContain('AstraVault is a strong quiet NAS choice.');
+    });
+  });
 });

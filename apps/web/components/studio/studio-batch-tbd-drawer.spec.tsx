@@ -192,4 +192,83 @@ describe('studio-batch-tbd-helpers & StudioBatchTbdDrawer (#385)', () => {
       productLineId: 'pl_b',
     });
   });
+
+  it('splits same-hint placeholders across multi-product comparison table columns and formats previews without raw pipes (#414)', async () => {
+    const comparisonMarkdown = [
+      '# 双型号参数对比',
+      '',
+      '| 参数项 | Model A | Model B |',
+      '| --- | --- | --- |',
+      '| 整机佩戴重量 | [待补充：整机佩戴重量 g] | [待补充：整机佩戴重量 g] |',
+      '| 单次播放时长 | [待补充：单次播放时长] | [待补充：单次播放时长] |',
+    ].join('\n');
+
+    const groups = groupMissingFactSlots(comparisonMarkdown);
+    expect(groups).toHaveLength(4);
+    expect(groups.map((g) => `${g.hint}@${g.scopeLabel}`)).toEqual([
+      '整机佩戴重量 g@Model A',
+      '整机佩戴重量 g@Model B',
+      '单次播放时长@Model A',
+      '单次播放时长@Model B',
+    ]);
+    // Previews must not expose raw Markdown pipe table rows
+    for (const g of groups) {
+      expect(g.slots).toHaveLength(1);
+      expect(g.contexts[0]).not.toContain('|');
+      expect(g.contexts[0]).toContain(g.scopeLabel!);
+    }
+
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <StudioBatchTbdDrawer
+        open
+        articleId="art_cmp"
+        groups={groups}
+        readOnly={false}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    const drawerBody = await screen.findByTestId('studio-batch-tbd-drawer');
+    expect(drawerBody.querySelectorAll('input[type="text"], textarea')).toHaveLength(4);
+    fireEvent.change(screen.getByLabelText('整机佩戴重量 g（Model A）'), {
+      target: { value: '28g' },
+    });
+    fireEvent.change(screen.getByLabelText('整机佩戴重量 g（Model B）'), {
+      target: { value: '34g' },
+    });
+    fireEvent.click(screen.getByTestId('batch-tbd-submit-btn'));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    const submittedEntries = onSubmit.mock.calls[0]?.[0] as Array<{
+      group: (typeof groups)[number];
+      value: string;
+    }>;
+    const updated = batchReplaceMissingFactSlots(
+      comparisonMarkdown,
+      submittedEntries.flatMap((entry) =>
+        entry.group.slots.map((slot) => ({ slot, value: entry.value })),
+      ),
+    );
+    expect(updated).toContain('| 整机佩戴重量 | 28g | 34g |');
+    expect(updated).toContain('| 单次播放时长 | [待补充：单次播放时长] | [待补充：单次播放时长] |');
+  });
+
+  it('splits same-hint placeholders across distinct rows in entity-per-row comparison tables (#414)', () => {
+    const verticalMarkdown = [
+      '| 型号 | 整机佩戴重量 |',
+      '| --- | --- |',
+      '| Model A | [待补充：整机佩戴重量 g] |',
+      '| Model B | [待补充：整机佩戴重量 g] |',
+    ].join('\n');
+
+    const groups = groupMissingFactSlots(verticalMarkdown);
+    expect(groups).toHaveLength(2);
+    expect(groups[0]?.scopeLabel).toBe('Model A');
+    expect(groups[1]?.scopeLabel).toBe('Model B');
+    expect(groups[0]?.contexts[0]).not.toContain('|');
+  });
 });

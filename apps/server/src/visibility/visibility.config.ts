@@ -23,6 +23,7 @@ export type VisibilityConfig = {
   healthRefreshMs?: number;
   enabledEngines?: VisibilityEngineKey[];
   disabledEngines?: VisibilityEngineKey[];
+  hiddenEngines?: VisibilityEngineKey[];
 };
 
 export function resolveVisibilityHealthRefreshMs(config: VisibilityConfig): number {
@@ -56,6 +57,7 @@ export function readVisibilityConfig(
   );
   const enabledEngines = parseOptionalEngineList(env.VISIBILITY_ENABLED_ENGINES);
   const disabledEngines = parseOptionalEngineList(env.VISIBILITY_DISABLED_ENGINES);
+  const hiddenEngines = parseOptionalEngineList(env.VISIBILITY_HIDDEN_ENGINES);
 
   const rawFeature = (env.FEATURE_VISIBILITY ?? 'true').trim().toLowerCase();
   if (rawFeature !== 'true' && rawFeature !== 'false') {
@@ -73,6 +75,7 @@ export function readVisibilityConfig(
     ...(healthRefreshMs !== undefined ? { healthRefreshMs } : {}),
     ...(enabledEngines !== undefined ? { enabledEngines } : {}),
     ...(disabledEngines !== undefined ? { disabledEngines } : {}),
+    ...(hiddenEngines !== undefined ? { hiddenEngines } : {}),
   };
 }
 

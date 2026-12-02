@@ -876,4 +876,38 @@ describe('HomeWorkspace 3-Block Action Home (M5 #333)', () => {
     const badge = await screen.findByTestId('home-simulated-badge');
     expect(badge.textContent).toContain('模拟数据');
   });
+
+  it('uses activeBrandMarket.localCategory instead of Chinese base category on GLOBAL /home (#414)', async () => {
+    const globalBrand: BrandRecord = {
+      ...BRAND_A,
+      markets: BRAND_A.markets.map((m) =>
+        m.market === 'GLOBAL' ? { ...m, localCategory: 'Home NAS' } : m,
+      ),
+    };
+    useWorkspaceStore.setState({
+      brandsLoading: false,
+      brandsLoaded: true,
+      brands: [globalBrand],
+      activeBrandId: globalBrand.id,
+      activeMarket: 'GLOBAL',
+    });
+
+    vi.spyOn(homeApi, 'fetchActionHome').mockResolvedValueOnce(
+      makeHomeData(globalBrand.id, 'GLOBAL', 1),
+    );
+
+    render(
+      <ConsoleProvider value={makeConsoleContext()}>
+        <HomeWorkspace />
+      </ConsoleProvider>,
+    );
+
+    const explainBtn = await screen.findByRole('button', { name: '统计周期' });
+    fireEvent.click(explainBtn);
+    await waitFor(() => {
+      const tooltipText = document.body.textContent ?? '';
+      expect(tooltipText).toContain('Home NAS');
+      expect(tooltipText).not.toContain('家用 NAS');
+    });
+  });
 });

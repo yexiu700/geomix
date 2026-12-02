@@ -233,6 +233,17 @@ export function CommandPalette({
     node?.scrollIntoView?.({ block: 'nearest' });
   }, [activeIndex, filtered.length, open]);
 
+  useEffect(() => {
+    if (!open) return undefined;
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener('keydown', onWindowKeyDown);
+    return () => window.removeEventListener('keydown', onWindowKeyDown);
+  }, [open, onClose]);
+
   function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.key === 'ArrowDown') {
       event.preventDefault();
@@ -256,7 +267,9 @@ export function CommandPalette({
       return;
     }
     if (event.key === 'Escape') {
+      if (event.nativeEvent.isComposing) return;
       event.preventDefault();
+      event.stopPropagation();
       onClose();
     }
   }
@@ -267,6 +280,11 @@ export function CommandPalette({
       onCancel={onClose}
       footer={null}
       closable={false}
+      keyboard={false}
+      destroyOnHidden
+      afterOpenChange={(visible) => {
+        if (visible) inputRef.current?.focus();
+      }}
       width={640}
       className="gm-cmd-modal"
     >

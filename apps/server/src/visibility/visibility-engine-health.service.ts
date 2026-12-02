@@ -38,6 +38,8 @@ export type PersistedEngineHealth = {
   serviceReachable: boolean;
   /** Per-engine availability from the remote health endpoint (null = service-level only). */
   remoteEngines: Partial<Record<VisibilityEngineKey, boolean>> | null;
+  /** Engines explicitly reported status=disabled / hidden by the remote gateway (#360). */
+  remoteHiddenEngines?: VisibilityEngineKey[];
   /** Consecutive upstream/network failures recorded during real observation runs. */
   failureCounts: Partial<Record<VisibilityEngineKey, number>>;
   /** Engines tripped offline by runtime passive circuit breaker. */
@@ -61,7 +63,11 @@ export type VisibilityEngineHealthDeps = {
 export type ParsedRemoteHealth =
   | { kind: 'down' }
   | { kind: 'ok_all' }
-  | { kind: 'engines'; availability: Partial<Record<VisibilityEngineKey, boolean>> };
+  | {
+      kind: 'engines';
+      availability: Partial<Record<VisibilityEngineKey, boolean>>;
+      hiddenEngines?: VisibilityEngineKey[];
+    };
 
 function createEmptyState(): PersistedEngineHealth {
   return {
@@ -97,6 +103,12 @@ function createRedisHealthStore(redisUrl: string): EngineHealthStore {
         if (!raw) return null;
         const parsed = JSON.parse(raw) as Partial<PersistedEngineHealth>;
         if (!parsed || typeof parsed !== 'object') return null;
+        const remoteHiddenEngines = Array.isArray(parsed.remoteHiddenEngines)
+          ? parsed.remoteHiddenEngines.filter(
+              (item): item is VisibilityEngineKey =>
+                typeof item === 'string' && isVisibilityEngine(item),
+            )
+          : [];
         return {
           checkedAt: typeof parsed.checkedAt === 'string' ? parsed.checkedAt : null,
           serviceReachable: parsed.serviceReachable !== false,
@@ -104,6 +116,7 @@ function createRedisHealthStore(redisUrl: string): EngineHealthStore {
             parsed.remoteEngines && typeof parsed.remoteEngines === 'object'
               ? parsed.remoteEngines
               : null,
+          ...(remoteHiddenEngines.length > 0 ? { remoteHiddenEngines } : {}),
           failureCounts:
             parsed.failureCounts && typeof parsed.failureCounts === 'object'
               ? parsed.failureCounts
@@ -275,15 +288,18 @@ export class VisibilityEngineHealthService implements OnModuleDestroy {
     const hadFailure =
       (current.failureCounts[key] ?? 0) > 0 || Boolean(current.trippedOffline[key]);
     const remoteMarkedOff = current.remoteEngines?.[key] === false;
+    const remoteMarkedHidden = Boolean(current.remoteHiddenEngines?.includes(key));
 
-    if (!hadFailure && current.serviceReachable && !remoteMarkedOff) {
+    if (!hadFailure && current.serviceReachable && !remoteMarkedOff && !remoteMarkedHidden) {
       return;
     }
 
+    const nextHidden = current.remoteHiddenEngines?.filter((item) => item !== key) ?? [];
     const next: PersistedEngineHealth = {
       checkedAt: current.checkedAt ?? new Date(this.now()).toISOString(),
       serviceReachable: true,
       remoteEngines: current.remoteEngines ? { ...current.remoteEngines, [key]: true } : null,
+      ...(nextHidden.length > 0 ? { remoteHiddenEngines: nextHidden } : {}),
       failureCounts: { ...current.failureCounts, [key]: 0 },
       trippedOffline: omitEngineKey(current.trippedOffline, key),
     };
@@ -311,6 +327,9 @@ export class VisibilityEngineHealthService implements OnModuleDestroy {
       checkedAt: current.checkedAt ?? new Date(this.now()).toISOString(),
       serviceReachable: current.serviceReachable,
       remoteEngines: current.remoteEngines,
+      ...(current.remoteHiddenEngines?.length
+        ? { remoteHiddenEngines: current.remoteHiddenEngines }
+        : {}),
       failureCounts: { ...current.failureCounts, [key]: nextCount },
       trippedOffline: tripped,
     };
@@ -482,6 +501,9 @@ export class VisibilityEngineHealthService implements OnModuleDestroy {
         checkedAt,
         serviceReachable: true,
         remoteEngines: lastOutcome.availability,
+        ...(lastOutcome.hiddenEngines?.length
+          ? { remoteHiddenEngines: lastOutcome.hiddenEngines }
+          : {}),
         failureCounts: nextCounts,
         trippedOffline: nextTripped,
       };
@@ -520,15 +542,24 @@ export class VisibilityEngineHealthService implements OnModuleDestroy {
     const disabledOverride = this.config.disabledEngines
       ? new Set(this.config.disabledEngines)
       : null;
+    const hiddenSet = new Set<VisibilityEngineKey>(this.config.hiddenEngines ?? []);
+    if (this.config.collector === 'remote_scraper' && state.remoteHiddenEngines) {
+      for (const key of state.remoteHiddenEngines) {
+        hiddenSet.add(key);
+      }
+    }
 
     const targetEngines = market ? enginesMetaForMarket(market) : ACTIVE_VISIBILITY_ENGINES;
+    const visibleEngines = targetEngines.filter((eng) => !hiddenSet.has(eng.key));
+    const hiddenCount = targetEngines.length - visibleEngines.length;
 
     return {
       collector: this.config.collector,
       ...(market ? { market } : {}),
       checkedAt: state.checkedAt,
       refreshIntervalMs,
-      engines: targetEngines.map((eng) => {
+      hiddenCount,
+      engines: visibleEngines.map((eng) => {
         let available = isBaseAvailable(eng.key);
         if (enabledOverride) {
           available = enabledOverride.has(eng.key);
@@ -599,7 +630,7 @@ export function parseRemoteHealthPayload(payload: unknown): ParsedRemoteHealth {
     dataNode?.channels,
   ];
 
-  let parsedPrimary: Partial<Record<VisibilityEngineKey, boolean>> | null = null;
+  let parsedPrimary: ParsedEngineCollection | null = null;
   for (const field of candidateFields) {
     const parsed = parseEngineCollection(field);
     if (parsed) {
@@ -616,14 +647,39 @@ export function parseRemoteHealthPayload(payload: unknown): ParsedRemoteHealth {
     }
   }
 
-  if (parsedPrimary || plannedKeys.size > 0) {
-    const merged: Partial<Record<VisibilityEngineKey, boolean>> = { ...(parsedPrimary ?? {}) };
+  const hiddenKeys = new Set<VisibilityEngineKey>(parsedPrimary?.hiddenEngines ?? []);
+  const disabledFields = [
+    root.disabledEngines,
+    root.hiddenEngines,
+    dataNode?.disabledEngines,
+    dataNode?.hiddenEngines,
+  ];
+  for (const field of disabledFields) {
+    for (const key of parseEngineKeyList(field)) {
+      hiddenKeys.add(key);
+    }
+  }
+
+  if (parsedPrimary || plannedKeys.size > 0 || hiddenKeys.size > 0) {
+    const merged: Partial<Record<VisibilityEngineKey, boolean>> = parsedPrimary
+      ? { ...parsedPrimary.availability }
+      : plannedKeys.size > 0
+        ? {}
+        : Object.fromEntries(VISIBILITY_ENGINE_KEYS.map((key) => [key, true]));
     for (const key of plannedKeys) {
       if (merged[key] !== true) {
         merged[key] = false;
       }
     }
-    return { kind: 'engines', availability: merged };
+    for (const key of hiddenKeys) {
+      merged[key] = false;
+    }
+    const hiddenEngines = Array.from(hiddenKeys);
+    return {
+      kind: 'engines',
+      availability: merged,
+      ...(hiddenEngines.length > 0 ? { hiddenEngines } : {}),
+    };
   }
 
   return { kind: 'ok_all' };
@@ -671,15 +727,21 @@ function parseEngineKeyList(raw: unknown): VisibilityEngineKey[] {
   return keys;
 }
 
-function parseEngineCollection(raw: unknown): Partial<Record<VisibilityEngineKey, boolean>> | null {
+type ParsedEngineCollection = {
+  availability: Partial<Record<VisibilityEngineKey, boolean>>;
+  hiddenEngines: VisibilityEngineKey[];
+};
+
+function parseEngineCollection(raw: unknown): ParsedEngineCollection | null {
   if (Array.isArray(raw)) {
-    const result: Partial<Record<VisibilityEngineKey, boolean>> = {};
+    const availability: Partial<Record<VisibilityEngineKey, boolean>> = {};
+    const hiddenSet = new Set<VisibilityEngineKey>();
     let recognizedAny = false;
     for (const item of raw) {
       if (typeof item === 'string') {
         const key = item.trim().toLowerCase();
         if (isVisibilityEngine(key)) {
-          result[key] = true;
+          availability[key] = true;
           recognizedAny = true;
         }
         continue;
@@ -690,32 +752,59 @@ function parseEngineCollection(raw: unknown): Partial<Record<VisibilityEngineKey
         if (typeof rawKey !== 'string') continue;
         const key = rawKey.trim().toLowerCase();
         if (!isVisibilityEngine(key)) continue;
-        result[key] = interpretEngineValue(rec);
+        if (isHiddenEngineValue(rec)) {
+          hiddenSet.add(key);
+          availability[key] = false;
+        } else {
+          availability[key] = interpretEngineValue(rec);
+        }
         recognizedAny = true;
       }
     }
     if (recognizedAny || raw.length === 0) {
-      return result;
+      return { availability, hiddenEngines: Array.from(hiddenSet) };
     }
     return null;
   }
 
   if (raw && typeof raw === 'object') {
     const entries = Object.entries(raw as Record<string, unknown>);
-    const result: Partial<Record<VisibilityEngineKey, boolean>> = {};
+    const availability: Partial<Record<VisibilityEngineKey, boolean>> = {};
+    const hiddenSet = new Set<VisibilityEngineKey>();
     let recognizedAny = false;
     for (const [rawKey, value] of entries) {
       const key = rawKey.trim().toLowerCase();
       if (!isVisibilityEngine(key)) continue;
-      result[key] = interpretEngineValue(value);
+      if (isHiddenEngineValue(value)) {
+        hiddenSet.add(key);
+        availability[key] = false;
+      } else {
+        availability[key] = interpretEngineValue(value);
+      }
       recognizedAny = true;
     }
     if (recognizedAny || entries.length === 0) {
-      return result;
+      return { availability, hiddenEngines: Array.from(hiddenSet) };
     }
   }
 
   return null;
+}
+
+function isHiddenEngineValue(value: unknown): boolean {
+  if (typeof value === 'string') {
+    const lower = value.trim().toLowerCase();
+    return lower === 'disabled' || lower === 'hidden';
+  }
+  if (value && typeof value === 'object') {
+    const rec = value as Record<string, unknown>;
+    if (rec.hidden === true) return true;
+    if (typeof rec.status === 'string') {
+      const lower = rec.status.trim().toLowerCase();
+      if (lower === 'disabled' || lower === 'hidden') return true;
+    }
+  }
+  return false;
 }
 
 function interpretEngineValue(value: unknown): boolean {

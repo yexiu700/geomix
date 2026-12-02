@@ -442,8 +442,12 @@ export function BrandsWorkspace() {
         title="品牌资产"
         tags={
           <>
-            <Tag className="gm-brand-header-tag">{activeBrand.name}</Tag>
-            <Tag className="gm-brand-header-tag">{activeBrand.category}</Tag>
+            <Tag className="gm-brand-header-tag">
+              {activeBrandMarket?.localBrandName?.trim() || activeBrand.name}
+            </Tag>
+            <Tag className="gm-brand-header-tag">
+              {activeBrandMarket?.localCategory?.trim() || activeBrand.category}
+            </Tag>
             <StatusBadge
               tone="neutral"
               label={`${GEO_MARKET_SHORT[state.activeMarket]}${activeBrandMarket ? ` · ${activeBrandMarket.locale}` : ''}`}
