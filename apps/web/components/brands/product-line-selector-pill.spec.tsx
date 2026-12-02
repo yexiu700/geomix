@@ -121,4 +121,28 @@ describe('ProductLineSelectorPill (#387)', () => {
     expect(allBtn.getAttribute('aria-checked')).toBe('true');
     expect(new URLSearchParams(window.location.search).get('productLineId')).toBeNull();
   });
+
+  it('displays localized English labels on GLOBAL market instead of raw Chinese names', () => {
+    const brand = makeBrand('b-dji');
+    useWorkspaceStore.getState().upsertBrand(brand, {
+      activate: true,
+      market: 'GLOBAL',
+      persistStorage: window.localStorage,
+    });
+    useWorkspaceStore.getState().upsertProductLine({
+      ...makeLine('pl-drone', 'b-dji', '消费级航拍无人机', 0),
+      localNamesJson: { GLOBAL: 'Consumer Drones' },
+    });
+    useWorkspaceStore.getState().upsertProductLine({
+      ...makeLine('pl-gimbal', 'b-dji', '手持云台摄影', 1),
+      category: '手持云台摄影',
+    });
+
+    render(<ProductLineSelectorPill />);
+
+    expect(screen.getByTestId('product-line-option-pl-drone').textContent).toBe('Consumer Drones');
+    expect(screen.getByTestId('product-line-option-pl-gimbal').textContent).toBe(
+      'Handheld Gimbal Camera',
+    );
+  });
 });

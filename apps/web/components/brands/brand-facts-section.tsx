@@ -7,6 +7,7 @@ import {
   BRAND_TRUTH_CHECKBOX_LABEL,
   formatShanghaiDateTime,
   requiresBrandFactVectorIndex,
+  resolveProductLineDisplayLabel,
   type BrandFactCoreSlot,
   type BrandFactRecord,
   type BrandFactSlot,
@@ -142,14 +143,15 @@ export function BrandFactsSection({
   } | null>(null);
   const [applyMode, setApplyMode] = useState<'replace' | 'append'>('replace');
 
+  const activeMarket = activeBrandMarket?.market ?? 'CN';
   const hasProductLines = productLines.length > 0;
   const lineNameById = useMemo(() => {
     const map = new Map<string, string>();
     for (const line of productLines) {
-      map.set(line.id, line.name);
+      map.set(line.id, resolveProductLineDisplayLabel(line, activeMarket));
     }
     return map;
-  }, [productLines]);
+  }, [activeMarket, productLines]);
 
   const effectiveScopeId =
     selectedScopeId && lineNameById.has(selectedScopeId) ? selectedScopeId : null;
@@ -496,7 +498,7 @@ export function BrandFactsSection({
                       }
                       onClick={() => setSelectedScopeId(line.id)}
                     >
-                      <span>{line.name}</span>
+                      <span>{lineNameById.get(line.id) ?? line.name}</span>
                       {lineFactCount > 0 ? (
                         <span className="gm-brand-fact-scope-count gm-num">({lineFactCount})</span>
                       ) : null}
@@ -588,7 +590,7 @@ export function BrandFactsSection({
                           { value: GENERAL_SCOPE_VALUE, label: '品牌通用' },
                           ...productLines.map((line) => ({
                             value: line.id,
-                            label: line.name,
+                            label: lineNameById.get(line.id) ?? line.name,
                           })),
                         ]}
                         onChange={(val) =>

@@ -10,6 +10,7 @@ import {
   defaultHumanizePresetForFormat,
   defaultTargetFormatForMarket,
   resolveEffectiveLocale,
+  resolveProductLineDisplayLabel,
   targetFormatsForMarket,
   type BrandFactRecord,
   type BrandFactSlot,
@@ -2479,7 +2480,10 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
         articleId={activeArticle?.id ?? null}
         groups={missingSlotGroups}
         readOnly={readOnly}
-        productLines={state.productLines}
+        productLines={state.productLines.map((line) => ({
+          id: line.id,
+          name: resolveProductLineDisplayLabel(line, activeMarket),
+        }))}
         defaultProductLineId={activeArticle?.productLineId ?? activeProductLineId ?? null}
         onClose={() => setBatchTbdDrawerOpen(false)}
         onSubmit={handleBatchBackfillMissingFacts}

@@ -1,5 +1,6 @@
 'use client';
 
+import { resolveProductLineDisplayLabel } from '@geomix/shared';
 import type { JSX } from 'react';
 import { useWorkspaceStore } from '../../lib/workspace-store';
 
@@ -20,6 +21,7 @@ export function ProductLineSelectorPill({
   disabled = false,
 }: ProductLineSelectorPillProps): JSX.Element | null {
   const activeBrandId = useWorkspaceStore((s) => s.activeBrandId);
+  const activeMarket = useWorkspaceStore((s) => s.activeMarket);
   const productLinesBrandId = useWorkspaceStore((s) => s.productLinesBrandId);
   const productLines = useWorkspaceStore((s) => s.productLines);
   const activeProductLineId = useWorkspaceStore((s) => s.activeProductLineId);
@@ -59,6 +61,7 @@ export function ProductLineSelectorPill({
       </button>
       {productLines.map((line) => {
         const selected = activeProductLineId === line.id;
+        const displayLabel = resolveProductLineDisplayLabel(line, activeMarket);
         return (
           <button
             key={line.id}
@@ -70,7 +73,7 @@ export function ProductLineSelectorPill({
             className={selected ? 'gm-product-line-pill is-active' : 'gm-product-line-pill'}
             onClick={() => setActiveProductLine(line.id)}
           >
-            <span>{line.name}</span>
+            <span>{displayLabel}</span>
           </button>
         );
       })}

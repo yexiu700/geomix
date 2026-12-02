@@ -902,6 +902,10 @@ describe('HomeWorkspace 3-Block Action Home (M5 #333)', () => {
       </ConsoleProvider>,
     );
 
+    const categoryChip = await screen.findByTestId('home-category-chip');
+    expect(categoryChip.textContent).toBe('Home NAS');
+    expect(screen.getByTestId('home-workspace').textContent).not.toContain('家用 NAS');
+
     const explainBtn = await screen.findByRole('button', { name: '统计周期' });
     fireEvent.click(explainBtn);
     await waitFor(() => {

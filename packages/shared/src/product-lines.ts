@@ -251,6 +251,61 @@ export function resolveProductLineLocalName(
   return baseName;
 }
 
+function titleCaseEnglishLabel(label: string): string {
+  return label
+    .split(/\s+/)
+    .map((word) => {
+      if (!word) return word;
+      if (/[A-Z]{2,}/.test(word) || word.includes('-')) return word;
+      return word[0]!.toUpperCase() + word.slice(1);
+    })
+    .join(' ');
+}
+
+/**
+ * 解析产品线在当前市场下的前端展示名称（胶囊/标签/下拉框）：
+ * - CN：优先 localNamesJson.CN → name
+ * - GLOBAL：优先非中文 localNamesJson.GLOBAL → 非中文 name → 非中文 localCategoriesJson.GLOBAL →
+ *   非中文 category → resolveGlobalCategoryLabel 英文映射（非泛化 'product'）→ 兜底 name
+ */
+export function resolveProductLineDisplayLabel(
+  productLine: {
+    name?: string | null;
+    localNamesJson?: unknown;
+    category?: string | null;
+    localCategoriesJson?: unknown;
+  },
+  market: GeoMarket,
+): string {
+  const localizedName = resolveProductLineLocalName(productLine, market);
+  if (localizedName) return localizedName;
+
+  if (market === 'GLOBAL') {
+    const lineLocalCat = readProductLineMarketString(productLine.localCategoriesJson, 'GLOBAL');
+    if (lineLocalCat && !containsCjk(lineLocalCat)) {
+      return lineLocalCat;
+    }
+    const lineBaseCat = typeof productLine.category === 'string' ? productLine.category.trim() : '';
+    if (lineBaseCat && !containsCjk(lineBaseCat)) {
+      return lineBaseCat;
+    }
+    const mapped = resolveGlobalCategoryLabel(
+      lineBaseCat || productLine.name?.trim() || '',
+      lineLocalCat,
+    );
+    if (mapped && mapped !== 'product' && !containsCjk(mapped)) {
+      return titleCaseEnglishLabel(mapped);
+    }
+  }
+
+  return (
+    readProductLineMarketString(productLine.localNamesJson, market) ||
+    productLine.name?.trim() ||
+    productLine.category?.trim() ||
+    ''
+  );
+}
+
 export function readProductLineMarketSeedPrompts(rawMap: unknown, market: GeoMarket): string[] {
   if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return [];
   const rawList = (rawMap as Record<string, unknown>)[market];

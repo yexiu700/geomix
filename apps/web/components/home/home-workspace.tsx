@@ -1,12 +1,13 @@
 'use client';
 
-import type {
-  ActionHomeResponse,
-  BrandFactRecord,
-  GeoBriefRecord,
-  GeoBriefUpdateInput,
-  GeoMarket,
-  GeoPublishRecordDto,
+import {
+  resolveEffectiveCategory,
+  type ActionHomeResponse,
+  type BrandFactRecord,
+  type GeoBriefRecord,
+  type GeoBriefUpdateInput,
+  type GeoMarket,
+  type GeoPublishRecordDto,
 } from '@geomix/shared';
 import { Button, Skeleton } from 'antd';
 import type { JSX } from 'react';
@@ -22,6 +23,7 @@ import { fetchVisibilityRunDetail } from '../../lib/visibility';
 import {
   selectActiveBrand,
   selectActiveBrandMarket,
+  selectActiveProductLine,
   useWorkspaceStore,
 } from '../../lib/workspace-store';
 import { ProductLineSelectorPill } from '../brands/product-line-selector-pill';
@@ -48,6 +50,7 @@ export function HomeWorkspace(): JSX.Element {
   const state = useWorkspaceStore();
   const activeBrand = selectActiveBrand(state);
   const activeBrandMarket = selectActiveBrandMarket(state);
+  const activeProductLine = selectActiveProductLine(state);
   const activeBrandId = activeBrand?.id ?? null;
   const activeBrandMarketId = activeBrandMarket?.id ?? null;
   const activeMarket = state.activeMarket;
@@ -533,7 +536,11 @@ export function HomeWorkspace(): JSX.Element {
 
   const missingMarket: GeoMarket | null =
     activeBrand.markets.length < 2 ? (activeMarket === 'CN' ? 'GLOBAL' : 'CN') : null;
-  const displayCategory = activeBrandMarket.localCategory?.trim() || activeBrand.category;
+  const displayCategory = resolveEffectiveCategory(
+    activeBrand,
+    activeBrandMarket,
+    activeProductLine,
+  );
 
   return (
     <section className="gm-home-page" aria-label="行动首页" data-testid="home-workspace">
@@ -542,6 +549,11 @@ export function HomeWorkspace(): JSX.Element {
         tags={
           <>
             <span className="gm-home-chip">{activeBrandMarket.localBrandName}</span>
+            {displayCategory ? (
+              <span className="gm-home-chip" data-testid="home-category-chip">
+                {displayCategory}
+              </span>
+            ) : null}
             <span className="gm-home-chip">{activeMarket === 'GLOBAL' ? '海外' : '国内'}</span>
             <Explain
               text={`${displayCategory} · 近 ${resolvedData.health.days} 天（已完成 ${resolvedData.health.completedChecks} 次有效检测）`}
