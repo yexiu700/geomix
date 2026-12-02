@@ -41,6 +41,9 @@ const polar = (r: number, deg: number) => ({
   y: CY + r * Math.sin(deg * DEG),
 });
 const sectorPath = (r: number, a0: number, a1: number) => {
+  if (Math.abs(a1 - a0) >= 359.99) {
+    return `M ${CX} ${CY - r} A ${r} ${r} 0 1 1 ${CX} ${CY + r} A ${r} ${r} 0 1 1 ${CX} ${CY - r} Z`;
+  }
   const s = polar(r, a0);
   const e = polar(r, a1);
   const largeArc = Math.abs(a1 - a0) > 180 ? 1 : 0;

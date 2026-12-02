@@ -893,6 +893,30 @@ input:not([class*='ant-']):hover {
 }
 
 /* Global Modal & Table UX Foundation Guards */
+.ant-modal-mask,
+.ant-drawer-mask {
+  background: var(--gm-mask);
+}
+
+.ant-modal .ant-modal-content,
+.ant-modal .ant-modal-header,
+.ant-modal .ant-modal-footer {
+  background: var(--gm-bg-elevated);
+}
+
+.ant-modal .ant-modal-content {
+  box-shadow: var(--gm-shadow-pop);
+}
+
+.ant-drawer .ant-drawer-content {
+  background: var(--gm-bg-surface);
+}
+
+.ant-popover .ant-popover-inner {
+  background: var(--gm-bg-overlay);
+  box-shadow: var(--gm-shadow-pop);
+}
+
 .ant-modal .ant-modal-body {
   max-height: calc(100vh - 210px);
   overflow-y: auto;

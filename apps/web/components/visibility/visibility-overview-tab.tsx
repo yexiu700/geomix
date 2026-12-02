@@ -82,6 +82,10 @@ export function VisibilityOverviewTab({
   const availableMarketEngines = marketEngines
     ? marketEngines.filter((item) => item.available).length
     : 0;
+  const visibleEngineCount =
+    totalMarketEngines > 0 ? totalMarketEngines : activeMarket === 'CN' ? 4 : 5;
+  const visibleEngineKeys =
+    totalMarketEngines > 0 ? marketEngines!.map((item) => item.key) : undefined;
   const showEngineCoverageBadge =
     totalMarketEngines > 0 && availableMarketEngines < totalMarketEngines;
   const hasSimulatedObservations = Boolean(metrics?.hasSimulatedObservations);
@@ -158,7 +162,7 @@ export function VisibilityOverviewTab({
               <span className="gm-vis-chart-unit">单位：%</span>
               <span className="gm-vis-chart-range gm-num">近 {days} 天</span>
               <Explain
-                text={`当前市场引擎组：${activeMarket === 'CN' ? '国内 4 引擎' : '海外 5 引擎'}`}
+                text={`当前市场引擎组：${activeMarket === 'CN' ? '国内' : '海外'} ${visibleEngineCount} 引擎`}
               />
               {selectedEngine ? (
                 <Tag
@@ -205,6 +209,7 @@ export function VisibilityOverviewTab({
           ) : null}
           <SonarDial
             market={activeMarket}
+            engines={visibleEngineKeys}
             byEngine={overview?.byEngine}
             overallPct={metrics?.visibilityPct ?? 0}
             selectedEngine={selectedEngine}

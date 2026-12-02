@@ -533,6 +533,7 @@ export function HomeWorkspace(): JSX.Element {
 
   const missingMarket: GeoMarket | null =
     activeBrand.markets.length < 2 ? (activeMarket === 'CN' ? 'GLOBAL' : 'CN') : null;
+  const displayCategory = activeBrandMarket.localCategory?.trim() || activeBrand.category;
 
   return (
     <section className="gm-home-page" aria-label="行动首页" data-testid="home-workspace">
@@ -543,7 +544,7 @@ export function HomeWorkspace(): JSX.Element {
             <span className="gm-home-chip">{activeBrandMarket.localBrandName}</span>
             <span className="gm-home-chip">{activeMarket === 'GLOBAL' ? '海外' : '国内'}</span>
             <Explain
-              text={`${activeBrand.category} · 近 ${resolvedData.health.days} 天（已完成 ${resolvedData.health.completedChecks} 次有效检测）`}
+              text={`${displayCategory} · 近 ${resolvedData.health.days} 天（已完成 ${resolvedData.health.completedChecks} 次有效检测）`}
               label="统计周期"
             />
           </>

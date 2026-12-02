@@ -166,4 +166,38 @@ describe('CommandPalette (GeoMix 2.0)', () => {
     expect(onSelectBrand).toHaveBeenCalledWith('b-2');
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('closes reliably on Escape from focused input or window while respecting IME composing (#414)', () => {
+    const onClose = vi.fn();
+
+    render(
+      <CommandPalette
+        open={true}
+        onClose={onClose}
+        role="MERCHANT"
+        brands={sampleBrands}
+        activeBrandId="b-1"
+        activeMarket="CN"
+        onNavigate={vi.fn()}
+        onToggleMenu={vi.fn()}
+        onChangePassword={vi.fn()}
+        onLogout={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByRole('textbox', { name: '搜索页面或操作' });
+    input.focus();
+
+    // IME composing Escape must not close palette prematurely
+    fireEvent.keyDown(input, { key: 'Escape', isComposing: true });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Focused input Escape closes exactly once (no double fire with window listener)
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Window-level Escape (e.g. when focus sits on modal mask/body) also closes palette
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
 });

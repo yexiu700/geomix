@@ -377,7 +377,7 @@ export function VisibilityRunsTab(props: VisibilityRunsTabProps): JSX.Element {
         actions={
           <div className="gm-vis-fanout-bar">
             <Explain
-              text={`当前市场：${activeMarket === 'CN' ? '中国国内（4 引擎）' : '海外市场（5 引擎）'} · 默认仅勾选已上线健康引擎`}
+              text={`当前市场：${activeMarket === 'CN' ? '中国国内' : '海外市场'}（${marketEngines.length > 0 ? marketEngines.length : activeMarket === 'CN' ? 4 : 5} 引擎） · 默认仅勾选已上线健康引擎`}
             />
             {seedPrompts.length > 0 ? (
               <Button size="small" disabled={readOnly || submitting} onClick={handleFillAllSeeds}>

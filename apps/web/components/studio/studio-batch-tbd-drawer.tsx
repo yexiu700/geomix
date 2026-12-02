@@ -141,39 +141,47 @@ export function StudioBatchTbdDrawer({
         </div>
 
         <div className="gm-studio-batch-tbd-list">
-          {groups.map((group) => (
-            <div
-              key={group.key}
-              className="gm-studio-batch-tbd-item"
-              data-testid={`batch-tbd-group-${group.key}`}
-            >
-              <div className="gm-studio-batch-tbd-head">
-                <strong className="gm-studio-batch-tbd-hint">{group.hint}</strong>
-                {group.slots.length > 1 ? (
-                  <StatusBadge tone="warning" label={`出现 ${group.slots.length} 处`} />
-                ) : null}
-              </div>
+          {groups.map((group) => {
+            const inputLabel = group.scopeLabel
+              ? `${group.hint}（${group.scopeLabel}）`
+              : group.hint;
+            return (
+              <div
+                key={group.key}
+                className="gm-studio-batch-tbd-item"
+                data-testid={`batch-tbd-group-${group.key}`}
+              >
+                <div className="gm-studio-batch-tbd-head">
+                  <strong className="gm-studio-batch-tbd-hint">{group.hint}</strong>
+                  {group.scopeLabel ? (
+                    <StatusBadge tone="neutral" label={group.scopeLabel} />
+                  ) : null}
+                  {group.slots.length > 1 ? (
+                    <StatusBadge tone="warning" label={`出现 ${group.slots.length} 处`} />
+                  ) : null}
+                </div>
 
-              <div className="gm-studio-batch-tbd-contexts">
-                {group.contexts.slice(0, 3).map((ctx, idx) => (
-                  <div key={`${group.key}-ctx-${idx}`} className="gm-studio-batch-tbd-context">
-                    {ctx}
-                  </div>
-                ))}
-              </div>
+                <div className="gm-studio-batch-tbd-contexts">
+                  {group.contexts.slice(0, 3).map((ctx, idx) => (
+                    <div key={`${group.key}-ctx-${idx}`} className="gm-studio-batch-tbd-context">
+                      {ctx}
+                    </div>
+                  ))}
+                </div>
 
-              <Input
-                aria-label={group.hint}
-                placeholder="输入真实实测数值或参数"
-                value={valuesByKey[group.key] ?? ''}
-                disabled={readOnly || submitting}
-                onChange={(event) => {
-                  const nextVal = event.target.value;
-                  setValuesByKey((prev) => ({ ...prev, [group.key]: nextVal }));
-                }}
-              />
-            </div>
-          ))}
+                <Input
+                  aria-label={inputLabel}
+                  placeholder="输入真实实测数值或参数"
+                  value={valuesByKey[group.key] ?? ''}
+                  disabled={readOnly || submitting}
+                  onChange={(event) => {
+                    const nextVal = event.target.value;
+                    setValuesByKey((prev) => ({ ...prev, [group.key]: nextVal }));
+                  }}
+                />
+              </div>
+            );
+          })}
         </div>
 
         <div className="gm-studio-batch-tbd-sync-box">

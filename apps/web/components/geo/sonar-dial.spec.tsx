@@ -346,4 +346,52 @@ describe('SonarDial', () => {
       65,
     );
   });
+
+  it('supports explicit filtered engine subsets (e.g. 3 or 1 visible GLOBAL engines when hidden via #360)', () => {
+    const byEngine: VisibilityEngineBreakdownItem[] = [
+      {
+        engine: 'chatgpt',
+        completedChecks: 4,
+        mentionedChecks: 4,
+        visibilityPct: 100,
+        avgPosition: 1,
+      },
+      {
+        engine: 'claude',
+        completedChecks: 4,
+        mentionedChecks: 2,
+        visibilityPct: 50,
+        avgPosition: 2,
+      },
+    ];
+
+    const { rerender } = render(
+      <SonarDial
+        market="GLOBAL"
+        engines={['chatgpt', 'perplexity', 'gemini']}
+        byEngine={byEngine}
+        overallPct={75}
+        onSelectEngine={vi.fn()}
+      />,
+    );
+
+    expect(document.querySelector('.gm-sonar')?.getAttribute('data-engine-count')).toBe('3');
+    expect(document.querySelectorAll('[aria-label^="筛选引擎-"]')).toHaveLength(3);
+    expect(screen.queryByLabelText('筛选引擎-Claude')).toBeNull();
+    expect(screen.queryByLabelText('筛选引擎-Google AI Overviews')).toBeNull();
+
+    // Single visible engine still renders a valid hit-area path without NaN/degenerate arc
+    rerender(
+      <SonarDial
+        market="GLOBAL"
+        engines={['chatgpt']}
+        byEngine={byEngine}
+        overallPct={100}
+        onSelectEngine={vi.fn()}
+      />,
+    );
+    expect(document.querySelector('.gm-sonar')?.getAttribute('data-engine-count')).toBe('1');
+    const singleHit = screen.getByRole('button', { name: '筛选引擎-ChatGPT' });
+    expect(singleHit.getAttribute('d')).toContain('A 140 140');
+  });
 });

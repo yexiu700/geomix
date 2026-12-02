@@ -337,4 +337,126 @@ describe('VisibilityEngineHealthService', () => {
       unavailableReason: null,
     });
   });
+
+  it('parses status=disabled, hidden=true, and disabledEngines/hiddenEngines from remote gateway payloads (#360)', () => {
+    expect(
+      parseRemoteHealthPayload({
+        engines: [
+          { key: 'chatgpt', configured: true, status: 'ready' },
+          { key: 'perplexity', configured: true, status: 'ready' },
+          { key: 'gemini', configured: true, status: 'ready' },
+          { key: 'claude', configured: false, status: 'disabled' },
+          { key: 'google_aio', hidden: true, status: 'offline' },
+        ],
+      }),
+    ).toEqual({
+      kind: 'engines',
+      availability: {
+        chatgpt: true,
+        perplexity: true,
+        gemini: true,
+        claude: false,
+        google_aio: false,
+      },
+      hiddenEngines: ['claude', 'google_aio'],
+    });
+
+    expect(
+      parseRemoteHealthPayload({
+        providers: {
+          chatgpt: 'ready',
+          claude: 'disabled',
+        },
+        disabledEngines: ['google_aio'],
+      }),
+    ).toEqual({
+      kind: 'engines',
+      availability: {
+        chatgpt: true,
+        claude: false,
+        google_aio: false,
+      },
+      hiddenEngines: ['claude', 'google_aio'],
+    });
+  });
+
+  it('hides remote status=disabled engines with hiddenCount, blocks direct submission, and restores when gateway re-enables (#360)', async () => {
+    let claudeDisabled = true;
+    const transport: HttpTransport = async () =>
+      makeJsonResponse(200, {
+        status: 'ok',
+        engines: [
+          { key: 'deepseek', configured: true, status: 'ready' },
+          { key: 'doubao', configured: true, status: 'ready' },
+          { key: 'yuanbao', configured: true, status: 'ready' },
+          { key: 'tongyi', configured: true, status: 'ready' },
+          { key: 'chatgpt', configured: true, status: 'ready' },
+          { key: 'perplexity', configured: true, status: 'ready' },
+          { key: 'gemini', configured: true, status: 'ready' },
+          { key: 'google_aio', configured: true, status: 'ready' },
+          {
+            key: 'claude',
+            configured: !claudeDisabled,
+            status: claudeDisabled ? 'disabled' : 'ready',
+          },
+        ],
+      });
+
+    const store = makeMemoryStore();
+    const svc = VisibilityEngineHealthService.fromEnv(
+      {
+        VISIBILITY_COLLECTOR: 'remote_scraper',
+        VISIBILITY_REMOTE_URL: 'https://scraper.example.com/v1/collect',
+      },
+      { resolver: publicResolver, transport, store },
+    );
+
+    const globalHidden = await svc.getAvailability('GLOBAL');
+    expect(globalHidden.hiddenCount).toBe(1);
+    expect(globalHidden.engines.map((e) => e.key)).toEqual([
+      'chatgpt',
+      'perplexity',
+      'gemini',
+      'google_aio',
+    ]);
+    expect(globalHidden.engines.every((e) => e.available)).toBe(true);
+    expect(await svc.getUnavailableEngines(['chatgpt', 'claude'])).toEqual(['claude']);
+
+    const cnUnaffected = await svc.getAvailability('CN');
+    expect(cnUnaffected.hiddenCount).toBe(0);
+    expect(cnUnaffected.engines).toHaveLength(4);
+
+    // Gateway re-enables claude -> refreshHealth restores it automatically
+    claudeDisabled = false;
+    await svc.refreshHealth();
+    const globalRestored = await svc.getAvailability('GLOBAL');
+    expect(globalRestored.hiddenCount).toBe(0);
+    expect(globalRestored.engines.map((e) => e.key)).toEqual([
+      'chatgpt',
+      'perplexity',
+      'claude',
+      'gemini',
+      'google_aio',
+    ]);
+    expect(await svc.getUnavailableEngines(['chatgpt', 'claude'])).toEqual([]);
+  });
+
+  it('honors VISIBILITY_HIDDEN_ENGINES env override while preserving shared definitions (#360)', async () => {
+    const svc = VisibilityEngineHealthService.fromEnv({
+      VISIBILITY_COLLECTOR: 'fake',
+      VISIBILITY_HIDDEN_ENGINES: 'claude,google_aio',
+    });
+
+    const global = await svc.getAvailability('GLOBAL');
+    expect(global.hiddenCount).toBe(2);
+    expect(global.engines.map((e) => e.key)).toEqual(['chatgpt', 'perplexity', 'gemini']);
+    expect(await svc.getUnavailableEngines(['chatgpt', 'claude', 'google_aio'])).toEqual([
+      'claude',
+      'google_aio',
+    ]);
+
+    const cn = await svc.getAvailability('CN');
+    expect(cn.hiddenCount).toBe(0);
+    expect(cn.engines).toHaveLength(4);
+  });
 });

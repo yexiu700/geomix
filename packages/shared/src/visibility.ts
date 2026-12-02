@@ -3668,6 +3668,8 @@ export type VisibilityEngineAvailabilityResponse = {
   checkedAt: string | null;
   refreshIntervalMs: number;
   engines: VisibilityEngineAvailabilityItem[];
+  /** Number of market engines hidden via remote status=disabled or VISIBILITY_HIDDEN_ENGINES (#360). */
+  hiddenCount?: number;
 };
 
 export function formatVisibilityEngineDisplayLabel(label: string, available: boolean): string {
