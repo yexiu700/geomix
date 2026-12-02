@@ -16,9 +16,7 @@ const { createApiApp } = require(path.join(serverDist, 'common/create-api-app.js
 const { WorkerModule } = require(path.join(serverDist, 'worker.module.js'));
 const { WorkerRuntimeService } = require(path.join(serverDist, 'worker/worker-runtime.service.js'));
 const { PublicFetchService } = require(path.join(serverDist, 'infra/adapters.module.js'));
-const { fetchPublicPage, resetRobotsCache } = require(
-  path.join(serverDist, 'infra/public-fetch.js'),
-);
+const { resetRobotsCache } = require(path.join(serverDist, 'infra/public-fetch.js'));
 const { createDnsResolver } = require(path.join(serverDist, 'infra/guarded-request.js'));
 const { createUndiciTransport } = require(path.join(serverDist, 'infra/undici-transport.js'));
 const { OutboundHttpClient } = require(path.join(serverDist, 'infra/outbound-http.js'));
@@ -904,16 +902,16 @@ async function bootstrap() {
     return realTransport(request);
   };
 
-  const e2ePublicFetch = (url, signal) =>
-    fetchPublicPage(url, {
-      timeoutMs: 8_000,
-      maxBytes: 2_000_000,
-      maxRedirects: 2,
-      robotsCacheMs: 60_000,
-      signal,
-      resolver: e2eResolver,
-      transport: e2eTransport,
-    });
+  const e2ePublicFetchService = new PublicFetchService({
+    timeoutMs: 8_000,
+    maxBytes: 2_000_000,
+    maxRedirects: 2,
+    robotsCacheMs: 60_000,
+    resolver: e2eResolver,
+    transport: e2eTransport,
+  });
+  const e2ePublicFetch = (url, optionsOrSignal) =>
+    e2ePublicFetchService.fetch(url, optionsOrSignal);
 
   // Patch ONLY resolver & transport for virtual public hosts; preserve PUBLIC_ONLY_ALLOWLIST
   // so 127.0.0.1, localhost, 10.x, 169.254.169.254, sonargate & SSRF redirects stay strictly blocked.
