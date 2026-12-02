@@ -1588,12 +1588,15 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
 
   const handleBatchBackfillMissingFacts = async (
     entries: readonly BatchTbdSubmitEntry[],
-    options: { syncToFact: boolean; factSlot: BrandFactSlot },
+    options: { syncToFact: boolean; factSlot: BrandFactSlot; productLineId?: string | null },
   ) => {
     if (!activeArticle || !activeBrandId || readOnly || entries.length === 0) return;
     const targetArticle = activeArticle;
     const targetBrandId = activeBrandId;
-    const targetProductLineId = targetArticle.productLineId ?? activeProductLineId ?? null;
+    const targetProductLineId =
+      options.productLineId !== undefined
+        ? options.productLineId
+        : (targetArticle.productLineId ?? activeProductLineId ?? null);
     const targetTitle = draftTitle.trim() || targetArticle.title;
     const seq = contextSeqRef.current;
     const artSeq = articleSeqRef.current;
@@ -1633,7 +1636,11 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
           content: bucket.content.slice(0, BRAND_FACT_CARD_MAX),
           sourceType: 'STUDIO_FEEDBACK' as const,
           ...(bucket.existing?.sourceUrl ? { sourceUrl: bucket.existing.sourceUrl } : {}),
-          ...(targetProductLineId !== null ? { productLineId: targetProductLineId } : {}),
+          ...(options.productLineId !== undefined
+            ? { productLineId: targetProductLineId }
+            : targetProductLineId !== null
+              ? { productLineId: targetProductLineId }
+              : {}),
         }));
 
         const factRes = await saveBrandFacts(targetBrandId, {
@@ -2471,6 +2478,8 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
         articleId={activeArticle?.id ?? null}
         groups={missingSlotGroups}
         readOnly={readOnly}
+        productLines={state.productLines}
+        defaultProductLineId={activeArticle?.productLineId ?? activeProductLineId ?? null}
         onClose={() => setBatchTbdDrawerOpen(false)}
         onSubmit={handleBatchBackfillMissingFacts}
       />

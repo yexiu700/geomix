@@ -218,17 +218,35 @@ export class BrandFactIndexRunner implements FactIndexHandler {
     query: string,
     topK: number = BRAND_FACT_TOP_K_CHUNKS,
     productLineId?: string | null,
+    allowedProductLineIds?: readonly string[] | null,
   ): Promise<RetrievedBrandFactSnippet[]> {
     const normalizedProductLineId = productLineId?.trim() || null;
+    const scopedLineIds = normalizedProductLineId
+      ? [normalizedProductLineId]
+      : Array.from(
+          new Set(
+            (allowedProductLineIds ?? [])
+              .map((id) => (typeof id === 'string' ? id.trim() : ''))
+              .filter((id) => id.length > 0),
+          ),
+        );
+    const scopedLineSet = scopedLineIds.length > 0 ? new Set(scopedLineIds) : null;
 
     const facts = await this.prisma.base.brandFact.findMany({
-      where: normalizedProductLineId
-        ? {
-            tenantId,
-            brandId,
-            OR: [{ productLineId: null }, { productLineId: normalizedProductLineId }],
-          }
-        : { tenantId, brandId },
+      where:
+        scopedLineIds.length === 1
+          ? {
+              tenantId,
+              brandId,
+              OR: [{ productLineId: null }, { productLineId: scopedLineIds[0]! }],
+            }
+          : scopedLineIds.length > 1
+            ? {
+                tenantId,
+                brandId,
+                OR: [{ productLineId: null }, { productLineId: { in: scopedLineIds } }],
+              }
+            : { tenantId, brandId },
       select: {
         id: true,
         slot: true,
@@ -241,10 +259,8 @@ export class BrandFactIndexRunner implements FactIndexHandler {
       orderBy: [{ slot: 'asc' }, { updatedAt: 'desc' }],
     });
 
-    const scopedFacts = normalizedProductLineId
-      ? facts.filter(
-          (fact) => fact.productLineId == null || fact.productLineId === normalizedProductLineId,
-        )
+    const scopedFacts = scopedLineSet
+      ? facts.filter((fact) => fact.productLineId == null || scopedLineSet.has(fact.productLineId))
       : facts;
 
     if (scopedFacts.length === 0) {
@@ -252,9 +268,9 @@ export class BrandFactIndexRunner implements FactIndexHandler {
     }
 
     const sortedFacts = [...scopedFacts].sort((a, b) => {
-      if (normalizedProductLineId) {
-        const aScope = a.productLineId === normalizedProductLineId ? 0 : 1;
-        const bScope = b.productLineId === normalizedProductLineId ? 0 : 1;
+      if (scopedLineSet) {
+        const aScope = a.productLineId && scopedLineSet.has(a.productLineId) ? 0 : 1;
+        const bScope = b.productLineId && scopedLineSet.has(b.productLineId) ? 0 : 1;
         if (aScope !== bScope) return aScope - bScope;
       }
       const slotDiff = slotPriority(a.slot) - slotPriority(b.slot);
@@ -275,6 +291,7 @@ export class BrandFactIndexRunner implements FactIndexHandler {
           assertEmbeddingWidth(vector);
           const literal = `[${vector.join(',')}]`;
           const safeTopK = Math.max(1, Math.min(20, Math.floor(topK)));
+          const hasScopedLines = scopedLineIds.length > 0;
           const rows = await this.prisma.base.$queryRaw<VectorChunkRow[]>`
             SELECT c."factId", f."slot"::text AS "slot", f."title", f."productLineId", c."seq", c."content",
                    (c."embedding" <=> ${literal}::vector)::float8 AS "distance"
@@ -285,23 +302,23 @@ export class BrandFactIndexRunner implements FactIndexHandler {
               AND f."tenantId" = ${tenantId}
               AND f."brandId" = ${brandId}
               AND c."embedding" IS NOT NULL
-              AND (${normalizedProductLineId}::text IS NULL OR f."productLineId" IS NULL OR f."productLineId" = ${normalizedProductLineId}::text)
+              AND (${!hasScopedLines}::boolean OR f."productLineId" IS NULL OR f."productLineId" = ANY(${scopedLineIds}::text[]))
             ORDER BY
-              ((c."embedding" <=> ${literal}::vector)::float8 - CASE WHEN ${normalizedProductLineId}::text IS NOT NULL AND f."productLineId" = ${normalizedProductLineId}::text THEN 0.08 ELSE 0.0 END) ASC,
+              ((c."embedding" <=> ${literal}::vector)::float8 - CASE WHEN ${hasScopedLines}::boolean AND f."productLineId" = ANY(${scopedLineIds}::text[]) THEN 0.08 ELSE 0.0 END) ASC,
               (c."embedding" <=> ${literal}::vector)::float8 ASC
             LIMIT ${safeTopK}
           `;
-          const scopedRows = normalizedProductLineId
+          const scopedRows = scopedLineSet
             ? rows.filter(
-                (row) => row.productLineId == null || row.productLineId === normalizedProductLineId,
+                (row) => row.productLineId == null || scopedLineSet.has(row.productLineId),
               )
             : rows;
           if (scopedRows.length > 0) {
             return [...scopedRows]
               .sort((a, b) => {
-                if (normalizedProductLineId) {
-                  const aScope = a.productLineId === normalizedProductLineId ? 0 : 1;
-                  const bScope = b.productLineId === normalizedProductLineId ? 0 : 1;
+                if (scopedLineSet) {
+                  const aScope = a.productLineId && scopedLineSet.has(a.productLineId) ? 0 : 1;
+                  const bScope = b.productLineId && scopedLineSet.has(b.productLineId) ? 0 : 1;
                   if (aScope !== bScope) return aScope - bScope;
                 }
                 const slotDiff = slotPriority(a.slot) - slotPriority(b.slot);

@@ -10,6 +10,7 @@ import {
   buildRecommendedChannelsForMarket,
   defaultTemplateKeyForProvider,
   evaluateDistributionPreflight,
+  extractMissingFactSlots,
   formatShanghaiDateTime,
   isSafeDistributionHttpUrl,
   type ChannelConnectionDto,
@@ -1454,7 +1455,10 @@ export function StudioDistributionDrawer({
     }
   };
 
-  const handleCreatePrShare = async (task: ArticleDistributionTaskItem) => {
+  const executeCreatePrShare = async (
+    task: ArticleDistributionTaskItem,
+    allowIncompleteDraft = false,
+  ) => {
     if (readOnly || prActionTasksRef.current.has(task.id)) return;
     prActionTasksRef.current.add(task.id);
     const seq = sessionSeqRef.current;
@@ -1466,7 +1470,7 @@ export function StudioDistributionDrawer({
     try {
       const res = await createPrShareLink(
         task.id,
-        { ttlDays: 30 },
+        allowIncompleteDraft ? { ttlDays: 30, allowIncompleteDraft: true } : { ttlDays: 30 },
         { storage: window.sessionStorage, signal: ctrl.signal },
       );
       if (ctrl.signal.aborted || seq !== sessionSeqRef.current) return;
@@ -1498,6 +1502,30 @@ export function StudioDistributionDrawer({
         }
       }
     }
+  };
+
+  const handleCreatePrShare = (task: ArticleDistributionTaskItem) => {
+    if (readOnly || prActionTasksRef.current.has(task.id)) return;
+    const missingSlots = collectPrTaskMissingFactSlots(task, variantDrafts[task.id]);
+    if (missingSlots.length === 0) {
+      void executeCreatePrShare(task, false);
+      return;
+    }
+    const seq = sessionSeqRef.current;
+    const sampleText = missingSlots
+      .slice(0, 3)
+      .map((slot) => slot.raw)
+      .join('、');
+    feedback.confirm({
+      title: '协作包仍含未补全参数，确定对外分享？',
+      content: `当前参考正文包含 ${missingSlots.length} 处未补全占位符（如 ${sampleText}），外部供稿页将标注「未完稿」状态。建议先补填真实数据并保存后再分享。`,
+      okText: '仍以未完稿分享',
+      cancelText: '返回补填',
+      onOk: async () => {
+        if (seq !== sessionSeqRef.current) return;
+        await executeCreatePrShare(task, true);
+      },
+    });
   };
 
   const handleRevokePrShare = (task: ArticleDistributionTaskItem) => {
@@ -2315,7 +2343,7 @@ export function StudioDistributionDrawer({
                   aria-label="已发布社区链接"
                   className="gm-dist-flex-input"
                   disabled={readOnly}
-                  placeholder="粘贴人工发帖后的公开链接，例如 https://www.reddit.com/r/..."
+                  placeholder={resolveQuickRegisterPlaceholder(market, task.provider)}
                   value={quickRegisterUrls[task.id] ?? ''}
                   onChange={(e) =>
                     setQuickRegisterUrls((prev) => ({ ...prev, [task.id]: e.target.value }))
@@ -2340,110 +2368,139 @@ export function StudioDistributionDrawer({
           </div>
         ) : null}
 
-        {task.mode === 'L3_PR_PACKET' ? (
-          <div className="gm-dist-panel-box">
-            {factSheet ? (
-              <div className="gm-dist-col gm-dist-col--md gm-dist-min0">
-                <div className="gm-dist-subhead">结构化媒体 Fact Sheet 预览</div>
-                {factSheet.keyAngles.length > 0 ? (
-                  <div className="gm-dist-row gm-dist-row--tight gm-dist-min0">
-                    {factSheet.keyAngles.map((angle) => (
-                      <Tag key={angle} className="gm-studio-tag-wrap">
-                        {angle}
-                      </Tag>
-                    ))}
-                  </div>
-                ) : null}
-                {factSheet.verifiedFacts.length > 0 ? (
-                  <div className="gm-dist-col gm-dist-col--xs gm-dist-min0">
-                    {factSheet.verifiedFacts.map((fact) => (
-                      <div key={fact.title} className="gm-dist-fact-row">
-                        <strong className="gm-dist-text-primary">{fact.title}：</strong>
-                        {fact.summary}
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-
-            <div className="gm-dist-row">
-              <Button
-                autoInsertSpace={false}
-                data-testid="distribution-save-variant-btn"
-                loading={savingTaskId === task.id}
-                disabled={isTaskLocked}
-                className="gm-dist-nowrap"
-                onClick={() => void handleSaveVariantDraft(task)}
-              >
-                保存
-              </Button>
-              <Button
-                type={primaryStage === 'task' && !generatedShare ? 'primary' : 'default'}
-                data-testid="distribution-pr-share-btn"
-                loading={prActionTaskId === task.id}
-                disabled={readOnly || task.status === 'ARCHIVED'}
-                className="gm-dist-nowrap"
-                onClick={() => void handleCreatePrShare(task)}
-              >
-                {task.shareLinkActive || generatedShare ? '重签链接' : '生成链接'}
-              </Button>
-              <span className="gm-vis-count-muted">30 天</span>
-              {task.shareLinkActive || generatedShare ? (
-                <Button
-                  danger
-                  data-testid="distribution-pr-revoke-btn"
-                  loading={prActionTaskId === task.id}
-                  disabled={readOnly}
-                  className="gm-dist-nowrap"
-                  onClick={() => handleRevokePrShare(task)}
-                >
-                  撤销
-                </Button>
-              ) : null}
-            </div>
-
-            {generatedShare ? (
-              <div className="gm-dist-pr-share-box">
-                <div className="gm-dist-check-label">
-                  免登录外部供稿链接（仅生成时明文展示一次，有效期至{' '}
-                  {formatShanghaiDateTime(generatedShare.expiresAt)}）：
-                </div>
-                <div className="gm-dist-row">
-                  <code data-testid="distribution-pr-share-url" className="gm-mono gm-dist-pr-code">
-                    {generatedShare.shareUrl}
-                  </code>
-                  <Button
-                    size="small"
-                    type={primaryStage === 'task' ? 'primary' : 'default'}
-                    className="gm-dist-nowrap"
-                    onClick={() => {
-                      void copyTextToClipboard(generatedShare.shareUrl).then((ok) => {
-                        if (ok) feedback.notifySuccess('已复制 30 天免登录供稿链接');
-                        else feedback.notifyError('复制失败，请手动复制');
-                      });
-                    }}
-                  >
-                    复制链接
-                  </Button>
-                </div>
-              </div>
-            ) : task.shareLinkActive ? (
-              <Alert
-                type="info"
-                showIcon
-                message={
-                  <span className="gm-vis-alert-row">
-                    <span>链接生效</span>
-                    <Explain
-                      text={`当前已有生效中的免登录供稿链接（有效期至 ${formatShanghaiDateTime(task.shareExpiresAt)}）。系统仅保存哈希值，如需明文请点击「重签链接」。`}
+        {task.mode === 'L3_PR_PACKET'
+          ? (() => {
+              const prMissingSlots = collectPrTaskMissingFactSlots(task, draft);
+              return (
+                <div className="gm-dist-panel-box">
+                  {prMissingSlots.length > 0 ? (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      data-testid="distribution-pr-missing-alert"
+                      message={
+                        <span className="gm-vis-alert-row">
+                          <span>未完稿 · 待补 {prMissingSlots.length} 处</span>
+                          <Explain
+                            text={`当前 PR 协作包仍包含 ${prMissingSlots.length} 处未补全占位符（如 ${prMissingSlots
+                              .slice(0, 3)
+                              .map((slot) => slot.raw)
+                              .join(
+                                '、',
+                              )}）。建议先补填真实参数并保存后再对外分享，否则对外链接将标注未完稿状态。`}
+                          />
+                        </span>
+                      }
                     />
-                  </span>
-                }
-              />
-            ) : null}
-          </div>
-        ) : null}
+                  ) : null}
+
+                  {factSheet ? (
+                    <div className="gm-dist-col gm-dist-col--md gm-dist-min0">
+                      <div className="gm-dist-subhead">结构化媒体 Fact Sheet 预览</div>
+                      {factSheet.keyAngles.length > 0 ? (
+                        <div className="gm-dist-row gm-dist-row--tight gm-dist-min0">
+                          {factSheet.keyAngles.map((angle) => (
+                            <Tag key={angle} className="gm-studio-tag-wrap">
+                              {angle}
+                            </Tag>
+                          ))}
+                        </div>
+                      ) : null}
+                      {factSheet.verifiedFacts.length > 0 ? (
+                        <div className="gm-dist-col gm-dist-col--xs gm-dist-min0">
+                          {factSheet.verifiedFacts.map((fact) => (
+                            <div key={fact.title} className="gm-dist-fact-row">
+                              <strong className="gm-dist-text-primary">{fact.title}：</strong>
+                              {fact.summary}
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  <div className="gm-dist-row">
+                    <Button
+                      autoInsertSpace={false}
+                      data-testid="distribution-save-variant-btn"
+                      loading={savingTaskId === task.id}
+                      disabled={isTaskLocked}
+                      className="gm-dist-nowrap"
+                      onClick={() => void handleSaveVariantDraft(task)}
+                    >
+                      保存
+                    </Button>
+                    <Button
+                      type={primaryStage === 'task' && !generatedShare ? 'primary' : 'default'}
+                      data-testid="distribution-pr-share-btn"
+                      loading={prActionTaskId === task.id}
+                      disabled={readOnly || task.status === 'ARCHIVED'}
+                      className="gm-dist-nowrap"
+                      onClick={() => void handleCreatePrShare(task)}
+                    >
+                      {task.shareLinkActive || generatedShare ? '重签链接' : '生成链接'}
+                    </Button>
+                    <span className="gm-vis-count-muted">30 天</span>
+                    {task.shareLinkActive || generatedShare ? (
+                      <Button
+                        danger
+                        data-testid="distribution-pr-revoke-btn"
+                        loading={prActionTaskId === task.id}
+                        disabled={readOnly}
+                        className="gm-dist-nowrap"
+                        onClick={() => handleRevokePrShare(task)}
+                      >
+                        撤销
+                      </Button>
+                    ) : null}
+                  </div>
+
+                  {generatedShare ? (
+                    <div className="gm-dist-pr-share-box">
+                      <div className="gm-dist-check-label">
+                        免登录外部供稿链接（仅生成时明文展示一次，有效期至{' '}
+                        {formatShanghaiDateTime(generatedShare.expiresAt)}）：
+                      </div>
+                      <div className="gm-dist-row">
+                        <code
+                          data-testid="distribution-pr-share-url"
+                          className="gm-mono gm-dist-pr-code"
+                        >
+                          {generatedShare.shareUrl}
+                        </code>
+                        <Button
+                          size="small"
+                          type={primaryStage === 'task' ? 'primary' : 'default'}
+                          className="gm-dist-nowrap"
+                          onClick={() => {
+                            void copyTextToClipboard(generatedShare.shareUrl).then((ok) => {
+                              if (ok) feedback.notifySuccess('已复制 30 天免登录供稿链接');
+                              else feedback.notifyError('复制失败，请手动复制');
+                            });
+                          }}
+                        >
+                          复制链接
+                        </Button>
+                      </div>
+                    </div>
+                  ) : task.shareLinkActive ? (
+                    <Alert
+                      type="info"
+                      showIcon
+                      message={
+                        <span className="gm-vis-alert-row">
+                          <span>链接生效</span>
+                          <Explain
+                            text={`当前已有生效中的免登录供稿链接（有效期至 ${formatShanghaiDateTime(task.shareExpiresAt)}）。系统仅保存哈希值，如需明文请点击「重签链接」。`}
+                          />
+                        </span>
+                      }
+                    />
+                  ) : null}
+                </div>
+              );
+            })()
+          : null}
       </div>
     );
   };
@@ -3213,4 +3270,60 @@ export function DistributionWorkbench(
   },
 ): JSX.Element | null {
   return <StudioDistributionDrawer {...props} onClose={props.onClose ?? (() => undefined)} />;
+}
+
+export function resolveQuickRegisterPlaceholder(
+  market: GeoMarket,
+  provider: ChannelProvider,
+): string {
+  switch (provider) {
+    case 'ZHIHU_EXT':
+      return '粘贴人工发帖后的公开链接，例如 https://www.zhihu.com/question/...';
+    case 'TOUTIAO_EXT':
+      return '粘贴人工发帖后的公开链接，例如 https://www.toutiao.com/article/...';
+    case 'SMZDM_EXT':
+      return '粘贴人工发帖后的公开链接，例如 https://post.smzdm.com/p/...';
+    case 'WECHAT_OFFICIAL':
+      return '粘贴公众号文章公开链接，例如 https://mp.weixin.qq.com/s/...';
+    case 'CN_COMMUNITY_ASSIST':
+      return '粘贴人工发帖后的公开链接，例如 https://www.zhihu.com/question/...';
+    case 'REDDIT_ASSIST':
+      return '粘贴人工发帖后的公开链接，例如 https://www.reddit.com/r/...';
+    case 'QUORA_ASSIST':
+      return '粘贴人工发帖后的公开链接，例如 https://www.quora.com/...';
+    case 'SOCIAL_THREAD_ASSIST':
+      return '粘贴人工发帖后的公开链接，例如 https://www.linkedin.com/posts/...';
+    default:
+      return market === 'CN'
+        ? '粘贴人工发帖后的公开链接，例如 https://www.zhihu.com/question/...'
+        : '粘贴人工发帖后的公开链接，例如 https://www.reddit.com/r/...';
+  }
+}
+
+function collectPrTaskMissingFactSlots(
+  task: ArticleDistributionTaskItem,
+  draft?: { variantTitle?: string; variantMarkdown?: string },
+) {
+  const parts: string[] = [
+    draft?.variantTitle ?? task.variantTitle,
+    draft?.variantMarkdown ?? task.variantMarkdown,
+  ];
+  const extras = task.variantExtrasJson;
+  if (extras && typeof extras === 'object' && !Array.isArray(extras)) {
+    const factSheetRaw = (extras as Record<string, unknown>).factSheet;
+    if (factSheetRaw && typeof factSheetRaw === 'object' && !Array.isArray(factSheetRaw)) {
+      const verifiedFacts = (factSheetRaw as Record<string, unknown>).verifiedFacts;
+      if (Array.isArray(verifiedFacts)) {
+        for (const item of verifiedFacts) {
+          if (item && typeof item === 'object' && !Array.isArray(item)) {
+            const summary = (item as Record<string, unknown>).summary;
+            if (typeof summary === 'string' && summary.trim()) {
+              parts.push(summary);
+            }
+          }
+        }
+      }
+    }
+  }
+  return extractMissingFactSlots(parts.join('\n'));
 }

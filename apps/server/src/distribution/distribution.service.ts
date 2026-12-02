@@ -9,6 +9,7 @@ import {
   DISTRIBUTION_TEMPLATE_KEYS,
   defaultTemplateKeyForProvider,
   evaluateDistributionPreflight,
+  extractMissingFactSlots,
   extractPlainTextFromHtml,
   isL1ChannelProvider,
   isSupportedLocale,
@@ -954,6 +955,36 @@ export class DistributionService {
 
     if (task.status === 'ARCHIVED') {
       throw new ApiError(400, API_ERROR.BAD_REQUEST, '已归档的分发任务无法生成外部协作链接');
+    }
+
+    const prCheckParts: string[] = [task.variantTitle, task.variantMarkdown];
+    if (
+      task.variantExtrasJson &&
+      typeof task.variantExtrasJson === 'object' &&
+      !Array.isArray(task.variantExtrasJson)
+    ) {
+      const factSheetRaw = (task.variantExtrasJson as Record<string, unknown>).factSheet;
+      if (factSheetRaw && typeof factSheetRaw === 'object' && !Array.isArray(factSheetRaw)) {
+        const verifiedFacts = (factSheetRaw as Record<string, unknown>).verifiedFacts;
+        if (Array.isArray(verifiedFacts)) {
+          for (const item of verifiedFacts) {
+            if (item && typeof item === 'object' && !Array.isArray(item)) {
+              const summary = (item as Record<string, unknown>).summary;
+              if (typeof summary === 'string' && summary.trim()) {
+                prCheckParts.push(summary);
+              }
+            }
+          }
+        }
+      }
+    }
+    const missingSlots = extractMissingFactSlots(prCheckParts.join('\n'));
+    if (missingSlots.length > 0 && !input.allowIncompleteDraft) {
+      throw new ApiError(
+        422,
+        API_ERROR.BAD_REQUEST,
+        `当前 PR 协作包仍包含 ${missingSlots.length} 处未补全的待补充参数占位符，请先补齐后再分享给外部媒体（或明确确认以未完稿状态分享）`,
+      );
     }
 
     const ttlDays = input.ttlDays ?? DEFAULT_PR_SHARE_TTL_DAYS;

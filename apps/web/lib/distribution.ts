@@ -104,6 +104,7 @@ export type PublishDistributionTaskRequest = {
 
 export type CreatePrShareLinkRequest = {
   ttlDays?: number;
+  allowIncompleteDraft?: boolean;
 };
 
 export type RunArticlePreflightRequest = {

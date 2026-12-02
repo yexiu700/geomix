@@ -11,6 +11,7 @@ import {
   htmlToExportMarkdown,
   isEngineAllowedForMarket,
   resolveEffectiveCategory,
+  resolveProductLineLocalName,
   stripHtmlToText,
   type ActionHomeQueryInput,
   type ActionHomeResponse,
@@ -223,15 +224,23 @@ export class GeoDeliveryService {
       ? article.brief.matchedFactIds
       : scopedFacts.map((f) => f.id);
     const brandFactTexts = scopedFacts.map((f) => `${f.title} ${f.content}`);
+    const articleProductLine =
+      (
+        article as {
+          productLine?: {
+            name?: string | null;
+            localNamesJson?: unknown;
+            category?: string | null;
+            localCategoriesJson?: unknown;
+          } | null;
+        }
+      ).productLine ?? null;
     const effectiveCategory = resolveEffectiveCategory(
       article.brand,
       { market, localCategory: article.brandMarket.localCategory },
-      (
-        article as {
-          productLine?: { category?: string | null; localCategoriesJson?: unknown } | null;
-        }
-      ).productLine ?? null,
+      articleProductLine,
     );
+    const resolvedLineName = resolveProductLineLocalName(articleProductLine, market);
 
     const evaluation = evaluateGeoArticle({
       market,
@@ -239,6 +248,7 @@ export class GeoDeliveryService {
       localBrandName: article.brandMarket.localBrandName,
       category: effectiveCategory,
       localCategory: effectiveCategory,
+      productLineName: resolvedLineName || articleProductLine?.name || null,
       ownedDomains: article.brandMarket.ownedDomains,
       title: evalTitle,
       targetPrompt: article.targetPrompt,

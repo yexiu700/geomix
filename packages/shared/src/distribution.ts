@@ -521,6 +521,7 @@ export type PublishDistributionTaskInput = z.infer<typeof publishDistributionTas
 export const createPrShareLinkSchema = z
   .object({
     ttlDays: z.number().int().min(1).max(90).optional().default(DEFAULT_PR_SHARE_TTL_DAYS),
+    allowIncompleteDraft: z.boolean().optional(),
   })
   .optional()
   .default({});
