@@ -17,11 +17,13 @@ import {
   isPrivateOrReservedHostLiteral,
   isSafeDistributionHttpUrl,
   matchesDomain,
+  normalizeCitationUrl,
   normalizeFanOutQueries,
   normalizeVisibilityDomain,
   recommendBriefTargetFormat,
   recommendChannelsForMarket,
   targetFormatsForMarket,
+  unwrapSearchRedirectUrl,
   type BrandFactSlot,
   type ChannelProvider,
   type CitationSourceKind,
@@ -140,6 +142,7 @@ export type BriefSynthesisContext = {
   observations: readonly BriefSignalObservation[];
   citations: readonly BriefSignalCitation[];
   ownedDomains?: readonly string[];
+  boundChannelProviders?: readonly ChannelProvider[];
   matchedFacts: readonly BriefMatchedFact[];
   presentFactSlots: ReadonlySet<BrandFactSlot>;
   nearMiss?: {
@@ -631,6 +634,37 @@ function buildEvidenceBackedChannelReason(
   return `该问句下 AI 引擎共引用 ${count} 次 ${bucket.channel} 相关讨论/内容（${domainsSample}），建议优先产出合规实测内容切入高引用信源。`;
 }
 
+function cleanCitationExampleUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  // If this is a known search/platform redirect, unwrap & normalize the target URL completely
+  const unwrapped = unwrapSearchRedirectUrl(trimmed);
+  if (unwrapped && unwrapped !== trimmed) {
+    return normalizeCitationUrl(unwrapped);
+  }
+  const hashIdx = trimmed.indexOf('#');
+  if (hashIdx < 0) {
+    return trimmed;
+  }
+  const base = trimmed.slice(0, hashIdx);
+  let hash = trimmed.slice(hashIdx);
+  const textFragIdx = hash.indexOf(':~:text=');
+  if (textFragIdx >= 0) {
+    hash = hash.slice(0, textFragIdx);
+  }
+  hash = hash.replace(/(?:#\d+)+$/g, '');
+  if (
+    !hash ||
+    hash === '#' ||
+    /^#(?:respond|comments?|reply|leave-a-reply|disqus_thread|top|back-to-top|header|footer|nav|content|main)(?:[-_]\d+)?$/i.test(
+      hash,
+    )
+  ) {
+    return base;
+  }
+  return `${base}${hash}`;
+}
+
 function aggregateCitationDrivenChannels(
   ctx: BriefSynthesisContext,
 ): GeoBriefChannelRecommendation[] {
@@ -639,7 +673,7 @@ function aggregateCitationDrivenChannels(
     .filter((d): d is string => Boolean(d));
   const sourceCitationKey =
     ctx.sourceCitationUrl && isSafePublicCitationUrl(ctx.sourceCitationUrl)
-      ? canonicalizeCitationUrlKey(ctx.sourceCitationUrl)
+      ? canonicalizeCitationUrlKey(cleanCitationExampleUrl(ctx.sourceCitationUrl))
       : null;
 
   const buckets = new Map<string, CitationChannelBucket>();
@@ -648,10 +682,15 @@ function aggregateCitationDrivenChannels(
     if (cite.sourceKind === 'OWNED' || cite.sourceKind === 'ECOMMERCE') {
       continue;
     }
-    const rawUrl = cite.url.trim();
-    if (rawUrl && /^[a-z][a-z0-9+.-]*:/i.test(rawUrl) && !/^https?:/i.test(rawUrl)) {
+    const trimmedRawUrl = cite.url.trim();
+    if (
+      trimmedRawUrl &&
+      /^[a-z][a-z0-9+.-]*:/i.test(trimmedRawUrl) &&
+      !/^https?:/i.test(trimmedRawUrl)
+    ) {
       continue;
     }
+    const rawUrl = trimmedRawUrl ? cleanCitationExampleUrl(trimmedRawUrl) : '';
     if (rawUrl && hasPrivateOrInternalUrlHost(rawUrl)) {
       continue;
     }
@@ -666,7 +705,7 @@ function aggregateCitationDrivenChannels(
         continue;
       }
     }
-    const domain = safeNormalizeCitationDomain(cite.domain) || urlDomain;
+    const domain = urlDomain || safeNormalizeCitationDomain(cite.domain);
     if (!domain || !isSafePublicCitationHost(domain)) continue;
     if (isEcommerceDomain(domain)) {
       continue;
@@ -736,12 +775,16 @@ function aggregateCitationDrivenChannels(
     return [];
   }
 
+  const boundProviders = new Set<ChannelProvider>(ctx.boundChannelProviders ?? []);
   const rankedBuckets = [...buckets.values()].sort((a, b) => {
     const aHigh = a.citationCount >= 2 || a.containsSourceCitationUrl ? 1 : 0;
     const bHigh = b.citationCount >= 2 || b.containsSourceCitationUrl ? 1 : 0;
+    const aBound = boundProviders.has(a.providerHint) ? 1 : 0;
+    const bBound = boundProviders.has(b.providerHint) ? 1 : 0;
     return (
       b.citationCount - a.citationCount ||
       bHigh - aHigh ||
+      bBound - aBound ||
       a.bestPosition - b.bestPosition ||
       a.channel.localeCompare(b.channel)
     );
@@ -813,6 +856,9 @@ export function buildCitationDrivenRecommendedChannels(
     competitorCitations: citationCounts.COMPETITOR,
     ecommerceCitations: citationCounts.ECOMMERCE,
     citationsEmpty: ctx.citations.length === 0,
+    ...(ctx.boundChannelProviders && ctx.boundChannelProviders.length > 0
+      ? { boundChannelProviders: ctx.boundChannelProviders }
+      : {}),
   });
 
   const seen = new Set<string>();

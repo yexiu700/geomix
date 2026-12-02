@@ -5,10 +5,12 @@ import {
   FAKE_MARK,
   VISIBILITY_ENGINE_LABELS,
   classifyCitationSource,
+  cleanCitationTitle,
   computeVisibilityPct,
   isEngineAllowedForMarket,
   isSimulatedCollectorKind,
   isVisibilityEngine,
+  normalizeCitationUrl,
   normalizeFanOutQueries,
   normalizeVisibilityDomain,
   type CitationSourceKind,
@@ -17,6 +19,7 @@ import {
   type VisibilityCitationListResponse,
   type VisibilityCitationSourceBreakdown,
   type VisibilityCitationSummaryItem,
+  type VisibilityCompetitor,
   type VisibilityEngineKey,
   type VisibilityFanOutItem,
   type VisibilityOpportunitiesResponse,
@@ -41,8 +44,9 @@ import {
   computeOverviewMetricsAndGroups,
   higherPrioritySourceKind,
   isEffectiveBrandMention,
+  mergeAllProductLinesBrandAliases,
   mergeProductLineBrandAliases,
-  parseProfileCompetitors,
+  mergeVisibilityCompetitorsForAllLines,
   parseStoredCompetitorHits,
   resolveEffectiveVisibilityCompetitors,
   shanghaiWindowFromQuery,
@@ -79,14 +83,13 @@ function buildSingleMarketOverviewContext(market: {
   localBrandName: string;
   aliases: string[];
   ownedDomains: string[];
-  competitors: unknown;
+  competitors: VisibilityCompetitor[];
 }): OverviewProfileContext {
-  const competitors = parseProfileCompetitors(market.competitors);
   const profileForMetrics: ProfileForMetrics = {
     brandName: market.localBrandName,
     brandAliases: market.aliases,
     ownedDomains: market.ownedDomains,
-    competitors,
+    competitors: market.competitors,
   };
   return {
     resolvedProfileId: market.id,
@@ -137,19 +140,49 @@ export class VisibilityAnalyticsService {
     );
   }
 
-  private async loadOptionalProductLine(
+  private async resolveProductLineVisibilityScope(
     brandId: string,
+    market: { market: GeoMarket; competitors: unknown; aliases?: string[] | null },
     productLineId?: string,
-  ): Promise<ProductLineVisibilityContext | null> {
-    if (!productLineId) return null;
+  ): Promise<{
+    competitors: ReturnType<typeof resolveEffectiveVisibilityCompetitors>;
+    aliases: string[];
+  }> {
     const delegate = this.prisma.scoped.brandProductLine;
-    if (typeof delegate?.findFirst !== 'function') return null;
-    return (
-      (await delegate.findFirst({
-        where: { id: productLineId, brandId },
-        select: { id: true, name: true, localNamesJson: true, competitorsJson: true },
-      })) ?? null
-    );
+    if (productLineId) {
+      const productLine: ProductLineVisibilityContext | null =
+        typeof delegate?.findFirst === 'function'
+          ? ((await delegate.findFirst({
+              where: { id: productLineId, brandId },
+              select: { id: true, name: true, localNamesJson: true, competitorsJson: true },
+            })) ?? null)
+          : null;
+      return {
+        competitors: resolveEffectiveVisibilityCompetitors(
+          market.competitors,
+          productLine,
+          market.market,
+        ),
+        aliases: mergeProductLineBrandAliases(market.aliases ?? [], productLine, market.market),
+      };
+    }
+
+    const allLines: ProductLineVisibilityContext[] =
+      typeof delegate?.findMany === 'function'
+        ? await delegate.findMany({
+            where: { brandId },
+            orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+            select: { id: true, name: true, localNamesJson: true, competitorsJson: true },
+          })
+        : [];
+    return {
+      competitors: mergeVisibilityCompetitorsForAllLines(
+        market.competitors,
+        allLines,
+        market.market,
+      ),
+      aliases: mergeAllProductLinesBrandAliases(market.aliases ?? [], allLines, market.market),
+    };
   }
 
   async overview(
@@ -162,24 +195,14 @@ export class VisibilityAnalyticsService {
     const { brand, market } = await this.brands.resolveBrandMarket(brandId, query.market);
     assertMarketEngine(query.engine, market.market);
 
-    const [ownedDomains, productLine] = await Promise.all([
+    const [ownedDomains, scope] = await Promise.all([
       this.resolveBrandOwnedDomains(brand.id, market.ownedDomains ?? []),
-      this.loadOptionalProductLine(brand.id, query.productLineId),
+      this.resolveProductLineVisibilityScope(brand.id, market, query.productLineId),
     ]);
-    const effectiveCompetitors = resolveEffectiveVisibilityCompetitors(
-      market.competitors,
-      productLine,
-      market.market,
-    );
-    const effectiveAliases = mergeProductLineBrandAliases(
-      market.aliases ?? [],
-      productLine,
-      market.market,
-    );
     const overviewCtx = buildSingleMarketOverviewContext({
       ...market,
-      aliases: effectiveAliases,
-      competitors: effectiveCompetitors,
+      aliases: scope.aliases,
+      competitors: scope.competitors,
       ownedDomains,
     });
     const window = shanghaiWindowFromQuery({
@@ -242,16 +265,11 @@ export class VisibilityAnalyticsService {
     const { brand, market } = await this.brands.resolveBrandMarket(brandId, query.market);
     assertMarketEngine(query.engine, market.market);
 
-    const [ownedDomains, productLine] = await Promise.all([
+    const [ownedDomains, scope] = await Promise.all([
       this.resolveBrandOwnedDomains(brand.id, market.ownedDomains ?? []),
-      this.loadOptionalProductLine(brand.id, query.productLineId),
+      this.resolveProductLineVisibilityScope(brand.id, market, query.productLineId),
     ]);
-    const competitors = resolveEffectiveVisibilityCompetitors(
-      market.competitors,
-      productLine,
-      market.market,
-    );
-    const competitorDomains = competitors.flatMap((comp) => comp.domains ?? []);
+    const competitorDomains = scope.competitors.flatMap((comp) => comp.domains ?? []);
 
     const window = shanghaiWindowFromQuery({
       days: query.days,
@@ -308,11 +326,12 @@ export class VisibilityAnalyticsService {
     let filteredCitationsCount = 0;
 
     for (const row of rows) {
-      const domain = normalizeVisibilityDomain(row.domain || row.url);
+      const normalizedUrl = row.url ? normalizeCitationUrl(row.url) : row.url;
+      const domain = normalizeVisibilityDomain(normalizedUrl || row.domain);
       if (!domain) continue;
 
-      // Always reclassify dynamically against live BrandMarket owned/competitor domains (T3-21).
-      const resolvedKind: CitationSourceKind = classifyCitationSource(row.url || domain, {
+      // Always reclassify dynamically against live BrandMarket + product-line owned/competitor domains (T3-21 / #435).
+      const resolvedKind: CitationSourceKind = classifyCitationSource(normalizedUrl || domain, {
         ownedDomains,
         competitorDomains,
       });
@@ -325,6 +344,7 @@ export class VisibilityAnalyticsService {
 
       filteredCitationsCount += 1;
       const promptKey = `p:${normalizePromptKey(row.observation.promptText)}`;
+      const cleanedTitle = cleanCitationTitle(row.title);
 
       let bucket = domainAgg.get(domain);
       if (!bucket) {
@@ -342,17 +362,17 @@ export class VisibilityAnalyticsService {
       bucket.citationCount += 1;
       bucket.questionKeys.add(promptKey);
 
-      const urlEntry = bucket.urls.get(row.url);
+      const urlEntry = bucket.urls.get(normalizedUrl);
       if (urlEntry) {
         urlEntry.count += 1;
         urlEntry.questionKeys.add(promptKey);
-        if (!urlEntry.title && row.title) {
-          urlEntry.title = row.title;
+        if (!urlEntry.title && cleanedTitle) {
+          urlEntry.title = cleanedTitle;
         }
       } else {
-        bucket.urls.set(row.url, {
-          url: row.url,
-          title: row.title ?? null,
+        bucket.urls.set(normalizedUrl, {
+          url: normalizedUrl,
+          title: cleanedTitle,
           count: 1,
           questionKeys: new Set([promptKey]),
         });
@@ -415,15 +435,15 @@ export class VisibilityAnalyticsService {
     const { brand, market } = await this.brands.resolveBrandMarket(brandId, query.market);
     assertMarketEngine(query.engine, market.market);
 
-    const productLine = await this.loadOptionalProductLine(brand.id, query.productLineId);
+    const scope = await this.resolveProductLineVisibilityScope(
+      brand.id,
+      market,
+      query.productLineId,
+    );
     const overviewCtx = buildSingleMarketOverviewContext({
       ...market,
-      aliases: mergeProductLineBrandAliases(market.aliases ?? [], productLine, market.market),
-      competitors: resolveEffectiveVisibilityCompetitors(
-        market.competitors,
-        productLine,
-        market.market,
-      ),
+      aliases: scope.aliases,
+      competitors: scope.competitors,
     });
     const window = shanghaiWindowFromQuery({
       days: query.days,

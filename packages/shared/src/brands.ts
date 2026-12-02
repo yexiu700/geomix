@@ -932,6 +932,7 @@ export const extractBrandFactsSchema = z
     rawText: z.string().trim().min(10, '资料内容至少 10 字').max(50_000).optional(),
     text: z.string().trim().min(10, '资料内容至少 10 字').max(50_000).optional(),
     fileName: z.string().trim().max(160).optional(),
+    market: z.enum(GEO_MARKETS).optional(),
   })
   .refine((data) => Boolean(data.url || data.rawText || data.text), '请提供官网链接或粘贴产品资料');
 
@@ -1069,6 +1070,9 @@ export type ExtractBrandFactsResponse = {
   facts: ExtractedBrandFactDraft[];
   fake: boolean;
   warnings?: string[];
+  emptySlots?: BrandFactCoreSlot[];
+  redirectedFromUrl?: string | null;
+  languageMismatch?: boolean;
 };
 
 export type BrandMediaListResponse = {

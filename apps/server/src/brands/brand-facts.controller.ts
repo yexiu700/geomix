@@ -86,10 +86,17 @@ export class BrandFactsController {
     const brandId = parseBrandId(id);
 
     const firstFile = Array.isArray(files) && files.length > 0 ? files[0] : undefined;
+    const rawBodyMarket =
+      body && typeof body === 'object' && 'market' in body
+        ? (body as { market?: unknown }).market
+        : undefined;
+    const uploadMarket =
+      rawBodyMarket === 'CN' || rawBodyMarket === 'GLOBAL' ? rawBodyMarket : undefined;
     if (firstFile) {
       return ok(
         await this.brandFacts.extractFacts(auth.tenantId, auth.userId, brandId, {
           sourceType: 'DOC_UPLOAD',
+          ...(uploadMarket ? { market: uploadMarket } : {}),
           file: {
             filename: decodeUploadFilename(firstFile.originalname),
             mimetype: firstFile.mimetype,
@@ -107,6 +114,7 @@ export class BrandFactsController {
         rawText: parsed.rawText,
         text: parsed.text,
         fileName: parsed.fileName,
+        market: parsed.market,
       }),
     );
   }

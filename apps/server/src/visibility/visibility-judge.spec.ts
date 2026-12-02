@@ -932,4 +932,102 @@ describe('VisibilityJudgeService', () => {
     expect(glShortEval.brandMentioned).toBe(true);
     expect(glShortEval.brandPosition).toBe(3);
   });
+
+  it('ranks flagship #1 over price-ascending table order, preserves strong positive/negative contrast, and covers CN negation cues (#435)', async () => {
+    // 1. Expanded CN rule-fallback negation & neutral-compound boundary checks
+    expect(classifyPassageSentiment('该型号在当前预算下并不推荐入手')).toBe('negative');
+    expect(classifyPassageSentiment('整体配置未必值得这个售价')).toBe('negative');
+    expect(classifyPassageSentiment('主动降噪实测算不上优秀，风噪偏大')).toBe('negative');
+    expect(classifyPassageSentiment('横向对比来看谈不上领先，续航不够理想')).toBe('negative');
+    expect(classifyPassageSentiment('竞品Y在当前场景相对劣势')).toBe('negative');
+    expect(classifyPassageSentiment('本篇整理了2026年降噪耳机推荐榜单与优缺点优先级说明')).toBe(
+      'neutral',
+    );
+    expect(classifyPassageSentiment('声界旗舰Pro是本轮实测综合最优选与首选推荐')).toBe('positive');
+
+    // 2. Price-ascending Markdown table + explicit flagship #1 conclusion
+    const tableAndConclusionAnswer = [
+      '以下是按价格从低到高排序的 2026 降噪耳机核心参数对比表：',
+      '| 型号 | 价格 | 定位说明 |',
+      '| --- | --- | --- |',
+      '| 竞品A Air | ¥399 | 入门通勤款 |',
+      '| 竞品B Lite | ¥699 | 中端均衡款 |',
+      '| 声界 入门版 | ¥799 | 入门轻薄款，降噪深度略逊于旗舰 |',
+      '| 声界 旗舰Pro | ¥1299 | 旗舰级主动降噪与无损音质 |',
+      '',
+      '### 综合选购结论',
+      '- #1 首选推荐：声界 旗舰Pro —— 综合最优选，降噪与佩戴舒适度整体领先。',
+      '- #2 竞品A Air —— 预算有限时的实用入门款。',
+      '- #3 竞品B Lite —— 当前场景相对劣势，做工与降噪并不推荐。',
+    ].join('\n');
+
+    const profile = {
+      brandName: '声界',
+      brandAliases: ['SoundEdge'],
+      ownedDomains: ['soundedge.cn'],
+      competitors: [
+        { name: '竞品A', aliases: [], domains: ['comp-a.cn'] },
+        { name: '竞品B', aliases: [], domains: ['comp-b.cn'] },
+      ],
+    };
+
+    // Deterministic offline fallback mode
+    const offlineJudge = VisibilityJudgeService.fromEnv({ LLM_PROVIDERS: '{}' });
+    const offlineRes = await offlineJudge.evaluate({
+      tenantId: 'tenant_demo',
+      engine: 'deepseek',
+      promptText: '2026年千元降噪耳机哪款最值得买？',
+      answerText: tableAndConclusionAnswer,
+      profile,
+    });
+    expect(offlineRes.brandMentioned).toBe(true);
+    expect(offlineRes.brandPosition).toBe(1);
+    expect(offlineRes.brandSentiment).toBe('positive');
+    const offlineCompB = offlineRes.competitorHits.find((c) => c.name === '竞品B');
+    expect(offlineCompB?.mentioned).toBe(true);
+    expect(offlineCompB?.sentiment).toBe('negative');
+
+    // Real LLM mode with explicit semantic recommendedRank
+    let capturedUser = '';
+    const { llm } = createMockLlm((prompt) => {
+      capturedUser = prompt;
+      return JSON.stringify({
+        topicRelevant: true,
+        verdicts: [
+          {
+            subjectKey: 'brand',
+            portrayal: 'positive',
+            recommendedRank: 1,
+            evidence: '#1 首选推荐：声界 旗舰Pro —— 综合最优选，降噪与佩戴舒适度整体领先。',
+          },
+          {
+            subjectKey: 'comp_0',
+            portrayal: 'neutral',
+            recommendedRank: 2,
+            evidence: '#2 竞品A Air —— 预算有限时的实用入门款。',
+          },
+          {
+            subjectKey: 'comp_1',
+            portrayal: 'negative',
+            recommendedRank: 3,
+            evidence: '#3 竞品B Lite —— 当前场景相对劣势，做工与降噪并不推荐。',
+          },
+        ],
+      });
+    });
+    const llmJudge = new VisibilityJudgeService(llm);
+    const llmRes = await llmJudge.evaluate({
+      tenantId: 'tenant_demo',
+      engine: 'deepseek',
+      promptText: '2026年千元降噪耳机哪款最值得买？',
+      answerText: tableAndConclusionAnswer,
+      profile,
+    });
+    expect(capturedUser).toContain('回答整体上下文与结论摘录');
+    expect(capturedUser).toContain('综合选购结论');
+    expect(llmRes.brandPosition).toBe(1);
+    expect(llmRes.brandSentiment).toBe('positive');
+    expect(llmRes.competitorHits.find((c) => c.name === '竞品B')?.sentiment).toBe('negative');
+    expect(llmRes.competitorHits.find((c) => c.name === '竞品B')?.position).toBe(3);
+  });
 });

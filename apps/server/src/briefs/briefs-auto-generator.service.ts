@@ -4,6 +4,7 @@ import type { Prisma } from '@prisma/client';
 import {
   API_ERROR,
   BRAND_FACT_TOP_K_CHUNKS,
+  CHANNEL_PROVIDERS,
   NEAR_MISS_TIER_LABELS,
   compareGeoBriefPriority,
   computeGeoBriefPriorityScore,
@@ -11,6 +12,7 @@ import {
   readProductLineMarketCompetitors,
   resolveEffectiveCategory,
   type BrandFactSlot,
+  type ChannelProvider,
   type CitationSourceKind,
   type GeoBriefSource,
   type GeoMarket,
@@ -545,6 +547,10 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
               localCategory: true,
               competitors: true,
               ownedDomains: true,
+              channelConnections: {
+                where: { status: 'ACTIVE' },
+                select: { provider: true },
+              },
             },
           },
           observations: {
@@ -597,6 +603,21 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
         ],
         30,
       );
+      const validProviderSet = new Set<string>(CHANNEL_PROVIDERS);
+      const rawBoundConns = (
+        run.brandMarket as { channelConnections?: ReadonlyArray<{ provider?: string }> }
+      ).channelConnections;
+      const boundChannelProviders: ChannelProvider[] = Array.isArray(rawBoundConns)
+        ? Array.from(
+            new Set(
+              rawBoundConns
+                .map((c) => c.provider)
+                .filter(
+                  (p): p is ChannelProvider => typeof p === 'string' && validProviderSet.has(p),
+                ),
+            ),
+          )
+        : [];
       const scopedBrandFacts = effectiveProductLineId
         ? run.brand.facts.filter(
             (f) => f.productLineId == null || f.productLineId === effectiveProductLineId,
@@ -678,6 +699,7 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
           observations: candidate.observations,
           citations: candidate.citations,
           ownedDomains,
+          ...(boundChannelProviders.length > 0 ? { boundChannelProviders } : {}),
           matchedFacts,
           presentFactSlots,
         };

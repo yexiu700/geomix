@@ -2460,6 +2460,7 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
         open={quickExtractModalOpen}
         brandId={activeBrand.id}
         brandName={activeBrand.name}
+        market={activeMarket}
         productLineId={activeProductLineId}
         productLineName={activeProductLine?.name ?? null}
         defaultDomain={activeBrandMarket.ownedDomains[0] ?? null}

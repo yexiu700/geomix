@@ -24,6 +24,8 @@ export type BrandQuickCreateExtractStepProps = {
   drafts: ExtractedBrandFactDraft[] | null;
   truthAgreed: boolean;
   extractError: string | null;
+  extractWarnings?: readonly string[];
+  extractHighRiskWarning?: boolean;
   onModeChange: (mode: ExtractSourceMode) => void;
   onUrlChange: (url: string) => void;
   onTextChange: (text: string) => void;
@@ -51,6 +53,8 @@ export function BrandQuickCreateExtractStep({
   drafts,
   truthAgreed,
   extractError,
+  extractWarnings = [],
+  extractHighRiskWarning = false,
   onModeChange,
   onUrlChange,
   onTextChange,
@@ -136,6 +140,26 @@ export function BrandQuickCreateExtractStep({
 
       {drafts ? (
         <div className="gm-brand-draft-list">
+          {extractWarnings.length > 0 ? (
+            <Alert
+              data-testid="brand-quick-create-extract-warning"
+              type={extractHighRiskWarning ? 'warning' : 'info'}
+              showIcon
+              message={extractWarnings.join(' ')}
+              action={
+                extractHighRiskWarning && extractMode === 'URL_EXTRACT' ? (
+                  <Button
+                    size="small"
+                    autoInsertSpace={false}
+                    onClick={() => onModeChange('MANUAL')}
+                  >
+                    改用粘贴
+                  </Button>
+                ) : undefined
+              }
+              className="gm-brand-mb-sm"
+            />
+          ) : null}
           {drafts.map((item) => (
             <div key={item.slot} className="gm-brand-draft-item">
               <div className="gm-brand-draft-head">

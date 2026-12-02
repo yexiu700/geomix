@@ -1785,4 +1785,55 @@ describe('BriefsAutoGeneratorService & briefs.mapper unit tests', () => {
       'https://www.reddit.com/r/HomeServer/comments/clean_thread/',
     ]);
   });
+
+  it('normalizes dirty #1#1#1 citation URLs in citedExampleUrls and boosts boundChannelProviders (#435)', () => {
+    const channels = buildCitationDrivenRecommendedChannels({
+      market: 'GLOBAL',
+      brandName: '声界',
+      localBrandName: 'SoundEdge',
+      category: 'ANC Headphones',
+      sourceType: 'AUTO_GAP',
+      priorityScore: 95,
+      targetPrompt: 'Best ANC headphones 2026',
+      sourceRunId: 'run_435',
+      sourceObservationIds: ['obs_435'],
+      sourceCitationUrl: null,
+      competitorFocus: ['Sony'],
+      targetFanOuts: ['best anc headphones'],
+      observations: [],
+      matchedFacts: [],
+      presentFactSlots: new Set<BrandFactSlot>(),
+      ownedDomains: ['soundedge.io'],
+      boundChannelProviders: ['QUORA_ASSIST', 'WORDPRESS'],
+      citations: [
+        {
+          url: 'https://www.reddit.com/r/headphones/comments/abc/best_anc/#1#1#1',
+          domain: 'reddit.com',
+          title: 'Reddit ANC',
+          sourceKind: 'SOCIAL',
+          position: 1,
+        },
+        {
+          url: 'https://www.quora.com/What-are-the-best-ANC-headphones-2026/#respond#1',
+          domain: 'quora.com',
+          title: 'Quora ANC',
+          sourceKind: 'SOCIAL',
+          position: 1,
+        },
+      ],
+    });
+
+    const quora = channels.find((c) => c.channel === 'Quora');
+    const reddit = channels.find((c) => c.channel === 'Reddit');
+    expect(quora).toBeDefined();
+    expect(reddit).toBeDefined();
+    // Both have 1 citation at position 1; bound QUORA_ASSIST wins tie-break ahead of unbound Reddit
+    expect(channels.indexOf(quora!)).toBeLessThan(channels.indexOf(reddit!));
+    expect(quora?.citedExampleUrls).toEqual([
+      'https://www.quora.com/What-are-the-best-ANC-headphones-2026/',
+    ]);
+    expect(reddit?.citedExampleUrls).toEqual([
+      'https://www.reddit.com/r/headphones/comments/abc/best_anc/',
+    ]);
+  });
 });

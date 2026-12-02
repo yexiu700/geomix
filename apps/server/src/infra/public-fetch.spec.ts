@@ -490,6 +490,35 @@ describe('public fetch charset decoding', () => {
       decodeHtmlBuffer(Buffer.from('<html>中文 UTF-8 内容</html>', 'utf8'), 'text/html'),
     ).toContain('中文 UTF-8 内容');
   });
+
+  it('forwards custom accept-language headers from FetchDeps while stripping cookies (#435)', async () => {
+    const seenHeaders: Array<Record<string, string>> = [];
+    const deps = mockDeps(
+      { 'cn-site.example': [{ address: '192.0.2.50', family: 4 }] },
+      (request) => {
+        if (request.url.pathname === '/cn') {
+          seenHeaders.push({ ...request.headers });
+        }
+      },
+      {
+        'https://cn-site.example/robots.txt': { status: 404 },
+        'https://cn-site.example/cn': {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+          body: '<html><head><title>中文官网</title></head><body>旗舰产品参数说明</body></html>',
+        },
+      },
+    );
+
+    const page = await fetchPublicPage('https://cn-site.example/cn', {
+      ...deps,
+      headers: { 'accept-language': 'zh-CN,zh;q=0.9', cookie: 'secret=1' },
+    });
+    expect(page.body).toContain('旗舰产品参数说明');
+    expect(seenHeaders).toHaveLength(1);
+    expect(seenHeaders[0]?.['accept-language']).toBe('zh-CN,zh;q=0.9');
+    expect(seenHeaders[0]?.cookie).toBeUndefined();
+  });
 });
 
 function mockDeps(

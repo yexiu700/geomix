@@ -37,6 +37,19 @@ const NON_MENTION_PORTRAYALS = new Set<JudgePortrayal>([
 ]);
 
 const POSITIVE_CUES = [
+  '综合最优选',
+  '最优选',
+  '首选推荐',
+  '第一推荐',
+  '强烈推荐',
+  '优先推荐',
+  '值得优先',
+  '体验极佳',
+  '表现亮眼',
+  '整体领先',
+  '全面领先',
+  '综合领先',
+  '明显优势',
   '推荐',
   '首选',
   '出色',
@@ -56,6 +69,14 @@ const POSITIVE_CUES = [
   '标杆',
   '优先',
   '优异',
+  '胜出',
+  'top pick',
+  'best overall',
+  'overall winner',
+  'highly recommended',
+  'clear winner',
+  'standout',
+  'outperforms',
   'top',
   'best',
   'leading',
@@ -66,13 +87,37 @@ const POSITIVE_CUES = [
 ] as const;
 
 const NEGATIVE_CUES = [
+  '相对劣势',
+  '明显劣势',
+  '处于劣势',
+  '劣势明显',
+  '并不推荐',
+  '暂不推荐',
   '不推荐',
+  '不建议',
+  '并不值得',
+  '未必值得',
+  '未必推荐',
+  '不值得买',
   '不值得',
+  '算不上优秀',
+  '算不上出色',
+  '谈不上领先',
+  '谈不上优势',
+  '不够理想',
+  '难言优秀',
+  '难以推荐',
   '不够稳定',
   '不够出色',
   '不够优秀',
   '不够可靠',
   '不可靠',
+  '表现偏弱',
+  '落后于',
+  '逊色于',
+  '性价比偏低',
+  '性价比不高',
+  '不适合',
   '慎选',
   '缺陷',
   '故障',
@@ -88,6 +133,7 @@ const NEGATIVE_CUES = [
   '受限',
   '较慢',
   '局限',
+  '劣势',
   '需结合业务规范配置',
   'poor',
   'bad',
@@ -95,6 +141,13 @@ const NEGATIVE_CUES = [
   'expensive',
   'unstable',
   'unreliable',
+  'inferior',
+  'disadvantage',
+  'falls short',
+  'lags behind',
+  'underperforms',
+  'hard to recommend',
+  'not worth buying',
   'not recommended',
   'not reliable',
   'not worth',
@@ -138,10 +191,21 @@ const COMPILED_POSITIVE_CUES = compileSentimentCues(POSITIVE_CUES);
 const COMPILED_NEGATIVE_CUES = compileSentimentCues(NEGATIVE_CUES);
 const COMPILED_CONTRAST_CUES = compileSentimentCues(CONTRAST_CUES);
 
+// 中文常见否定 + 正面词句式（涵盖「并不推荐 / 未必值得 / 算不上优秀 / 谈不上领先 / 不够理想 / 远不如…」）
 const CN_NEGATED_POSITIVE_PATTERN =
-  /不推荐|不值得|不够稳定|不稳定|不够出色|不够优秀|不够可靠|不可靠/gu;
+  /(?:并?不|未必|绝非|并非|算不上|谈不上|难言|难以|不够|不再|毫无|缺乏|缺少|远不如|没有|没那么)(?:很|太|够|足够|算|特别|非常|那么|真正|过于)?(?:性价比突出|高性价比|优先推荐|强烈推荐|首选推荐|值得买|推荐|值得|稳定|出色|优秀|可靠|领先|优势|高效|便捷|突出|标杆|优异|理想|满意|成熟|划算|首选|最优|好评|青睐|优先)/gu;
+
+// 中文中性复合名词（防止「推荐榜」「优先级」「优缺点」误触发正面词）
+const CN_NEUTRAL_COMPOUND_SCRUB_PATTERN =
+  /推荐榜单|推荐榜|推荐清单|推荐算法|推荐系统|推荐理由|优先级|优势与劣势|优劣对比|优缺点|稳定性测试|稳定版/gu;
+
 const EN_NEGATED_POSITIVE_PATTERN =
-  /\b(?:not|never|hardly|barely|rarely|no\s+longer)\s+(?:the\s+)?(?:recommended|reliable|stable|strong|excellent|best|top|leading|worth)\b/gi;
+  /\b(?:not|never|hardly|barely|rarely|no\s+longer|far\s+from|fails?\s+to\s+be)\s+(?:the\s+|a\s+|very\s+|particularly\s+|really\s+)?(?:highly\s+recommended|recommended|reliable|stable|strong|excellent|best|top|leading|worth|standout|superior)\b/gi;
+
+const STRONG_CONCLUSION_PASSAGE_RE =
+  /综合最优选|最优选|首选推荐|第一推荐|强烈推荐|最终(?:选购)?结论|相对劣势|明显劣势|处于劣势|并不推荐|暂不推荐|不建议|慎选|#1|top\s+pick|best\s+overall|overall\s+winner|final\s+verdict|disadvantage|inferior/iu;
+
+const TABLE_PIPE_LINE_RE = /^\s*\|.+\|\s*$/;
 
 function matchesCompiledCue(text: string, compiled: readonly CompiledCue[]): boolean {
   for (const entry of compiled) {
@@ -161,6 +225,7 @@ const llmJudgeVerdictSchema = z.object({
       z.object({
         subjectKey: z.string().min(1).max(64),
         portrayal: z.enum(JUDGE_PORTRAYAL_VALUES),
+        recommendedRank: z.number().int().min(1).max(20).nullable().optional(),
         evidence: z.string().max(500).optional(),
       }),
     )
@@ -337,6 +402,12 @@ export class VisibilityJudgeService {
             textMatchedCandidates.map((c) => c.subject.name),
           );
 
+    const userPromptContent = buildJudgeUserPrompt(
+      input.promptText,
+      textMatchedCandidates,
+      answerText,
+    );
+
     const llmResult = await this.llm.complete({
       tenantId: input.tenantId,
       scene: 'distill',
@@ -348,22 +419,23 @@ export class VisibilityJudgeService {
         {
           role: 'system',
           content: [
-            '你是企业品牌可见性与声誉评测裁判（Mention & Sentiment Judge）。',
-            '请根据用户问题与候选实体在 AI 回答中的原文片段，判断每个候选词是否确指该目标品牌/公司，并给出情感倾向：',
-            '- positive：正面推荐、肯定优势或积极评价；',
-            '- neutral：客观陈述、无明显褒贬；',
-            '- mixed：同时指出优点与局限/缺点；',
-            '- negative：负面批评、提示风险或不建议选择；',
+            '你是企业品牌可见性与声誉评测裁判（Mention, Rank & Sentiment Judge）。',
+            '请根据用户问题、候选实体证据片段及整体选购结论，判断每个候选词是否确指目标品牌/公司，并给出情感倾向与语义推荐顺位：',
+            '- positive：明确正面推荐、肯定核心优势、列为首选/综合最优选或强对比胜出（严禁将「综合最优选」「#1 首选推荐」「Top Pick」压平为 neutral）；',
+            '- neutral：纯客观参数陈述、无明显褒贬倾向；',
+            '- mixed：针对主力型号同时明确指出显著优点与实质缺陷；若仅因对比表中顺带提到入门款的基础定位，而最终结论明确将该品牌旗舰列为首选推荐，仍应判为 positive 而非 mixed；',
+            '- negative：负面批评、明确指出当前场景相对劣势/短板、风险警示或不建议选择（严禁将「相对劣势」「不推荐」「慎选」压平为 neutral）；',
             '- other_meaning：同名普通词汇歧义（如水果“苹果”而非品牌）；',
             '- other_company：同名但明显指代另一家无关主体；',
             '- no_info：未真正提及该实体，或仅在复述/转述用户提问词时顺带出现而正文未对该品牌进行推荐、评价或对比。',
+            '关于 recommendedRank（可选 1-20 整数，无明确推荐顺位时填 null）：必须以「语义推荐顺位与最终选购结论」为准，严禁机械照搬按价格升序/字母顺序排列的参数对比表出现顺位。',
             '若候选片段明显跑题（未围绕用户提问的实际主题展开），请将 topicRelevant 设为 false。',
-            '仅输出严格 JSON：{"topicRelevant":true,"verdicts":[{"subjectKey":"brand","portrayal":"positive","evidence":"原文关键句"}]}',
+            '仅输出严格 JSON：{"topicRelevant":true,"verdicts":[{"subjectKey":"brand","portrayal":"positive","recommendedRank":1,"evidence":"原文关键句"}]}',
           ].join('\n'),
         },
         {
           role: 'user',
-          content: buildJudgeUserPrompt(input.promptText, textMatchedCandidates),
+          content: userPromptContent,
         },
       ],
     });
@@ -415,11 +487,11 @@ export class VisibilityJudgeService {
             {
               role: 'system',
               content:
-                '你是严格的 JSON 裁判器。请仅返回一个合法的 JSON 对象（以 { 开头、以 } 结尾，禁止 Markdown 代码块或任何解释文字），格式：{"topicRelevant":true,"verdicts":[{"subjectKey":"brand","portrayal":"positive|neutral|mixed|negative|other_meaning|other_company|no_info","evidence":"原文关键句"}]}',
+                '你是严格的 JSON 裁判器。请仅返回一个合法的 JSON 对象（以 { 开头、以 } 结尾，禁止 Markdown 代码块或任何解释文字），语义推荐顺位优先于价格对比表顺位且不压平强褒贬，格式：{"topicRelevant":true,"verdicts":[{"subjectKey":"brand","portrayal":"positive|neutral|mixed|negative|other_meaning|other_company|no_info","recommendedRank":1,"evidence":"原文关键句"}]}',
             },
             {
               role: 'user',
-              content: buildJudgeUserPrompt(input.promptText, textMatchedCandidates),
+              content: userPromptContent,
             },
           ],
         });
@@ -459,10 +531,14 @@ export class VisibilityJudgeService {
       relevance.reason ??
       (llmSaysOffTopic ? '裁判模型判定回答正文未围绕监测问题核心主题展开' : null);
 
-    const verdictMap = new Map<string, { portrayal: JudgePortrayal; evidence?: string }>();
+    const verdictMap = new Map<
+      string,
+      { portrayal: JudgePortrayal; recommendedRank?: number | null; evidence?: string }
+    >();
     for (const row of parsedVerdicts.data.verdicts) {
       verdictMap.set(row.subjectKey, {
         portrayal: row.portrayal,
+        recommendedRank: row.recommendedRank ?? null,
         evidence: row.evidence?.trim(),
       });
     }
@@ -500,7 +576,7 @@ function scanCandidate(
     subject.domains.length > 0 &&
     citedUrls.some((url) => subject.domains.some((dom) => matchesDomain(url, dom)));
   const passages =
-    textOffsets.length > 0 ? extractEvidencePassages(answerText, subject, 3, mentionOptions) : [];
+    textOffsets.length > 0 ? extractEvidencePassages(answerText, subject, 4, mentionOptions) : [];
 
   return {
     subjectKey,
@@ -515,10 +591,35 @@ function scanCandidate(
   };
 }
 
+function selectDeterministicSentimentSource(cand: CandidateScan): string {
+  if (cand.structuredPassage) {
+    return cand.structuredPassage;
+  }
+  if (cand.passages.length <= 1) {
+    return cand.passages[0] ?? '';
+  }
+  // Prefer explicit non-table conclusion/verdict passages over price-table rows so an entry-level SKU
+  // table remark does not flatten or contradict a flagship recommendation verdict.
+  const verdictPassages = cand.passages.filter(
+    (p) => !TABLE_PIPE_LINE_RE.test(p) && STRONG_CONCLUSION_PASSAGE_RE.test(p),
+  );
+  if (verdictPassages.length > 0) {
+    return verdictPassages.join(' ');
+  }
+  const nonTablePassages = cand.passages.filter((p) => !TABLE_PIPE_LINE_RE.test(p));
+  if (nonTablePassages.length > 0) {
+    return nonTablePassages.join(' ');
+  }
+  return cand.passages.join(' ');
+}
+
 function finalizeVerdicts(input: {
   brandCandidate: CandidateScan;
   competitorCandidates: readonly CandidateScan[];
-  verdictMap: ReadonlyMap<string, { portrayal: JudgePortrayal; evidence?: string }>;
+  verdictMap: ReadonlyMap<
+    string,
+    { portrayal: JudgePortrayal; recommendedRank?: number | null; evidence?: string }
+  >;
   useDeterministicFallback: boolean;
   topicRelevant: boolean;
   relevanceReason: string | null;
@@ -574,22 +675,26 @@ function finalizeVerdicts(input: {
         llmVerdict.evidence && llmVerdict.evidence.length > 0
           ? llmVerdict.evidence
           : (cand.structuredPassage ?? cand.passages[0] ?? null);
+      const effectiveRank =
+        typeof llmVerdict.recommendedRank === 'number' &&
+        Number.isInteger(llmVerdict.recommendedRank) &&
+        llmVerdict.recommendedRank >= 1
+          ? llmVerdict.recommendedRank
+          : cand.structuredRank;
 
       return {
         subjectKey: cand.subjectKey,
         name: cand.subject.name,
         mentioned: true,
         firstMention: cand.offsets[0] ?? null,
-        structuredRank: cand.structuredRank,
+        structuredRank: effectiveRank,
         sentiment,
         passage: evidence,
       };
     }
 
     // 确定性情感与提及兜底（离线 fake 模式或 LLM 未返回对应项）
-    const sentimentSource = cand.structuredPassage
-      ? cand.structuredPassage
-      : cand.passages.join(' ');
+    const sentimentSource = selectDeterministicSentimentSource(cand);
     const deterministicSentiment = sentimentSource
       ? classifyPassageSentiment(sentimentSource)
       : 'neutral';
@@ -635,11 +740,18 @@ function finalizeVerdicts(input: {
 
 export function classifyPassageSentiment(passageText: string): VisibilitySentiment {
   const lower = passageText.toLowerCase();
-  const hasNeg = matchesCompiledCue(lower, COMPILED_NEGATIVE_CUES);
-  // 排除中英文否定表达（如“不够稳定 / not recommended”）对正面词的误匹配干扰
+  const hasNegatedPositive =
+    CN_NEGATED_POSITIVE_PATTERN.test(lower) || EN_NEGATED_POSITIVE_PATTERN.test(lower);
+  CN_NEGATED_POSITIVE_PATTERN.lastIndex = 0;
+  EN_NEGATED_POSITIVE_PATTERN.lastIndex = 0;
+
+  const hasNeg = hasNegatedPositive || matchesCompiledCue(lower, COMPILED_NEGATIVE_CUES);
+  // 排除中英文否定表达（如“并不推荐 / 未必值得 / 算不上优秀 / 谈不上领先 / 不够稳定 / not recommended”）
+  // 以及中性复合词（如“推荐榜 / 优先级 / 优缺点”）对正面词的误匹配干扰
   const scrubbedForPos = lower
     .replace(CN_NEGATED_POSITIVE_PATTERN, ' ')
-    .replace(EN_NEGATED_POSITIVE_PATTERN, ' ');
+    .replace(EN_NEGATED_POSITIVE_PATTERN, ' ')
+    .replace(CN_NEUTRAL_COMPOUND_SCRUB_PATTERN, ' ');
   const hasPos = matchesCompiledCue(scrubbedForPos, COMPILED_POSITIVE_CUES);
   const hasContrast = matchesCompiledCue(lower, COMPILED_CONTRAST_CUES);
 
@@ -649,7 +761,11 @@ export function classifyPassageSentiment(passageText: string): VisibilitySentime
   return 'neutral';
 }
 
-function buildJudgeUserPrompt(promptText: string, candidates: readonly CandidateScan[]): string {
+function buildJudgeUserPrompt(
+  promptText: string,
+  candidates: readonly CandidateScan[],
+  answerText = '',
+): string {
   const lines: string[] = [
     `【用户问题】\n${promptText.trim()}`,
     '',
@@ -664,6 +780,12 @@ function buildJudgeUserPrompt(promptText: string, candidates: readonly Candidate
     cand.passages.forEach((p, idx) => {
       lines.push(`  片段${idx + 1}：${p}`);
     });
+  }
+  const trimmedAnswer = answerText.trim();
+  if (trimmedAnswer.length > 0) {
+    const tailExcerpt =
+      trimmedAnswer.length > 900 ? `…${trimmedAnswer.slice(-900).trim()}` : trimmedAnswer;
+    lines.push('', '【回答整体上下文与结论摘录】', tailExcerpt);
   }
   return lines.join('\n');
 }

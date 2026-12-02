@@ -18,6 +18,7 @@ import {
   type ExtractedBrandFactDraft,
   type FactIndexStatus,
   type FactSourceType,
+  type GeoMarket,
   type ParsedUpsertBrandFactsInput,
 } from '@geomix/shared';
 import { z } from 'zod';
@@ -71,6 +72,7 @@ export type FactExtractInput = {
   rawText?: string;
   text?: string;
   fileName?: string;
+  market?: GeoMarket;
   file?: {
     filename: string;
     mimetype?: string;
@@ -348,7 +350,8 @@ export class BrandFactsService {
 
     this.rateLimiter.assertAllowed('brand_fact_extract', tenantId, readFactExtractRateLimit());
 
-    const resolved = await this.resolveExtractSource(input);
+    const effectiveMarket = await this.resolveEffectiveExtractMarket(brandId, input);
+    const resolved = await this.resolveExtractSource(input, effectiveMarket);
 
     await this.compliance.assertAllowed({
       text: resolved.sourceText,
@@ -359,6 +362,11 @@ export class BrandFactsService {
 
     const truncatedForLlm = resolved.sourceText.slice(0, MAX_LLM_EXTRACT_PROMPT_CHARS);
     const warnings: string[] = [];
+    if (resolved.redirectedFromUrl && resolved.sourceUrl) {
+      warnings.push(
+        `检测到官网发生海外区域重定向（${resolved.redirectedFromUrl} → ${resolved.sourceUrl}），可能受 GeoIP 影响返回了海外站点页面。建议核对下方内容，或复制中文产品页正文使用「粘贴资料」提炼。`,
+      );
+    }
     if (resolved.sourceText.length > MAX_LLM_EXTRACT_PROMPT_CHARS) {
       warnings.push(
         `原始资料较长（${resolved.sourceText.length} 字），已取前 ${MAX_LLM_EXTRACT_PROMPT_CHARS} 字参与 AI 提炼，完整资料可贴入「补充长文档区」。`,
@@ -421,9 +429,33 @@ export class BrandFactsService {
       throw new ApiError(502, API_ERROR.UPSTREAM_UNAVAILABLE, 'AI 事实提炼失败，请稍后重试');
     }
 
-    const facts: ExtractedBrandFactDraft[] = completion.fake
+    const rawFacts: ExtractedBrandFactDraft[] = completion.fake
       ? extractDeterministicFactsFromSource(resolved.sourceText, brand.name, resolved.sourceTitle)
       : parseLlmExtractedFacts(completion.text);
+
+    // 过滤空内容槽位，避免返回 content: "" 的空白事实卡并静默提示全部抽取完成（#435）
+    const facts = rawFacts.filter((item) => item.content.trim().length > 0);
+    const emptySlots = BRAND_FACT_CORE_SLOTS.filter(
+      (slot) => !facts.some((item) => item.slot === slot),
+    );
+    if (emptySlots.length > 0) {
+      const missingLabels = emptySlots.map((slot) => BRAND_FACT_SLOT_LABELS[slot]).join('、');
+      warnings.push(
+        `当前页面未提取到以下维度的具体事实，已自动跳过空槽位：${missingLabels}，可后续手动补充或粘贴更完整的产品资料。`,
+      );
+    }
+
+    const languageMismatch = detectCnLanguageMismatch(
+      effectiveMarket,
+      input.url,
+      facts,
+      resolved.sourceText,
+    );
+    if (languageMismatch) {
+      warnings.push(
+        '当前目标为国内（CN）市场，但抓取到的页面与提炼结果几乎全为外文（可能因官网 GeoIP 重定向至海外区域站）。为避免污染中文品牌事实卡与写作语料，建议复制中文官网正文改用「粘贴资料」提炼，或在确认后再替换。',
+      );
+    }
 
     return {
       sourceType: resolved.sourceType,
@@ -433,7 +465,34 @@ export class BrandFactsService {
       facts,
       fake: completion.fake,
       ...(warnings.length > 0 ? { warnings } : {}),
+      ...(emptySlots.length > 0 ? { emptySlots } : {}),
+      ...(resolved.redirectedFromUrl ? { redirectedFromUrl: resolved.redirectedFromUrl } : {}),
+      ...(languageMismatch ? { languageMismatch: true } : {}),
     };
+  }
+
+  private async resolveEffectiveExtractMarket(
+    brandId: string,
+    input: FactExtractInput,
+  ): Promise<GeoMarket | null> {
+    if (input.market === 'CN' || input.market === 'GLOBAL') {
+      return input.market;
+    }
+    if (input.url && isCnTargetedUrl(input.url)) {
+      return 'CN';
+    }
+    const marketDelegate = this.prisma.scoped.brandMarket;
+    if (typeof marketDelegate?.findMany === 'function') {
+      const rows = await marketDelegate.findMany({
+        where: { brandId },
+        select: { market: true },
+      });
+      const distinct = Array.from(new Set(rows.map((r) => r.market)));
+      if (distinct.length === 1 && (distinct[0] === 'CN' || distinct[0] === 'GLOBAL')) {
+        return distinct[0];
+      }
+    }
+    return null;
   }
 
   retrieveRelevantBrandFacts(
@@ -486,21 +545,28 @@ export class BrandFactsService {
     }
   }
 
-  private async resolveExtractSource(input: FactExtractInput): Promise<{
+  private async resolveExtractSource(
+    input: FactExtractInput,
+    effectiveMarket: GeoMarket | null,
+  ): Promise<{
     sourceType: FactSourceType;
     sourceUrl: string | null;
+    redirectedFromUrl: string | null;
     fileName: string | null;
     sourceTitle: string;
     sourceText: string;
   }> {
     if (input.file) {
-      return this.resolveUploadedFileSource(input.file);
+      return { ...this.resolveUploadedFileSource(input.file), redirectedFromUrl: null };
     }
 
     if (input.url) {
+      const preferCnLocale = effectiveMarket === 'CN' || isCnTargetedUrl(input.url);
       let page;
       try {
-        page = await this.publicFetch.fetch(input.url);
+        page = preferCnLocale
+          ? await this.publicFetch.fetch(input.url, { acceptLanguage: 'zh-CN,zh;q=0.9' })
+          : await this.publicFetch.fetch(input.url);
       } catch (error) {
         if (error instanceof ProviderError) {
           if (error.kind === PROVIDER_KIND.SSRF) {
@@ -531,9 +597,14 @@ export class BrandFactsService {
           '网页未提取到足够的正文内容，请改用粘贴资料或上传文档',
         );
       }
+      const finalUrl = page.url || input.url;
+      const redirectedFromUrl = detectCnGeoIpRedirect(input.url, finalUrl, effectiveMarket)
+        ? input.url
+        : null;
       return {
         sourceType: 'URL_EXTRACT',
-        sourceUrl: page.url || input.url,
+        sourceUrl: finalUrl,
+        redirectedFromUrl,
         fileName: null,
         sourceTitle: extracted.title,
         sourceText: text,
@@ -548,6 +619,7 @@ export class BrandFactsService {
     return {
       sourceType: input.sourceType === 'DOC_UPLOAD' ? 'DOC_UPLOAD' : 'MANUAL',
       sourceUrl: null,
+      redirectedFromUrl: null,
       fileName: input.fileName?.trim() || null,
       sourceTitle: '',
       sourceText,
@@ -956,4 +1028,74 @@ function buildFactsResponse(
     vectorIndexed,
     items,
   };
+}
+
+const CN_PATH_PREFIX_RE = /^\/(?:cn|zh|zh-cn|zh_cn|zh-hans|china)(?:\/|$)/i;
+const CN_HOST_PREFIX_RE = /^(?:cn|zh|zh-cn|china)\./i;
+const OVERSEAS_PATH_PREFIX_RE =
+  /^\/(?:sg|en|en-[a-z]{2}|us|uk|gb|eu|global|intl|jp|ja|de|fr|es|it|au|ca|kr|ko|in|my|th|vn|id)(?:\/|$)/i;
+const OVERSEAS_HOST_PREFIX_RE = /^(?:en|us|uk|sg|global|intl|eu|jp|de|fr|au|ca)\./i;
+
+export function isCnTargetedUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname.toLowerCase();
+    if (host.endsWith('.cn') || CN_HOST_PREFIX_RE.test(host)) {
+      return true;
+    }
+    if (CN_PATH_PREFIX_RE.test(path)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function detectCnGeoIpRedirect(
+  requestedUrl: string,
+  finalUrl: string,
+  effectiveMarket: GeoMarket | null,
+): boolean {
+  const cnIntent = effectiveMarket === 'CN' || isCnTargetedUrl(requestedUrl);
+  if (!cnIntent) return false;
+  try {
+    const reqParsed = new URL(requestedUrl.trim());
+    const finParsed = new URL(finalUrl.trim());
+    const reqHost = reqParsed.hostname.toLowerCase().replace(/^www\./, '');
+    const finHost = finParsed.hostname.toLowerCase().replace(/^www\./, '');
+    const reqPath = reqParsed.pathname.replace(/\/+$/, '') || '/';
+    const finPath = finParsed.pathname.replace(/\/+$/, '') || '/';
+    if (reqHost === finHost && reqPath === finPath) {
+      return false;
+    }
+    if (OVERSEAS_PATH_PREFIX_RE.test(finPath) || OVERSEAS_HOST_PREFIX_RE.test(finHost)) {
+      return true;
+    }
+    // Requested URL had an explicit CN path/domain, but redirected away from CN
+    if (isCnTargetedUrl(requestedUrl) && !isCnTargetedUrl(finalUrl)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function detectCnLanguageMismatch(
+  effectiveMarket: GeoMarket | null,
+  requestedUrl: string | undefined,
+  facts: readonly ExtractedBrandFactDraft[],
+  sourceText: string,
+): boolean {
+  const cnIntent =
+    effectiveMarket === 'CN' || Boolean(requestedUrl && isCnTargetedUrl(requestedUrl));
+  if (!cnIntent) return false;
+  const sample =
+    facts.length > 0 ? facts.map((item) => item.content).join('\n') : sourceText.slice(0, 4000);
+  const cjkCount = (sample.match(/[\u4e00-\u9fff]/g) ?? []).length;
+  const latinCount = (sample.match(/[A-Za-z]/g) ?? []).length;
+  if (latinCount < 40) return false;
+  return cjkCount / (cjkCount + latinCount) < 0.05;
 }

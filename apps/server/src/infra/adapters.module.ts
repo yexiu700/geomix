@@ -10,11 +10,30 @@ import { fetchPublicPage, type FetchDeps } from './public-fetch';
 import { SearchService } from './search';
 import { StorageService } from './storage';
 
+export type PublicFetchOptions = {
+  signal?: AbortSignal;
+  acceptLanguage?: string;
+};
+
 export class PublicFetchService {
   constructor(private readonly deps: FetchDeps) {}
 
-  fetch(url: string, signal?: AbortSignal) {
-    return fetchPublicPage(url, { ...this.deps, signal });
+  fetch(url: string, optionsOrSignal?: AbortSignal | PublicFetchOptions) {
+    const isSignal =
+      optionsOrSignal !== undefined &&
+      optionsOrSignal !== null &&
+      typeof optionsOrSignal === 'object' &&
+      'aborted' in optionsOrSignal;
+    const signal = isSignal
+      ? (optionsOrSignal as AbortSignal)
+      : (optionsOrSignal as PublicFetchOptions | undefined)?.signal;
+    const acceptLanguage = isSignal
+      ? undefined
+      : (optionsOrSignal as PublicFetchOptions | undefined)?.acceptLanguage?.trim();
+    const headers = acceptLanguage
+      ? { ...(this.deps.headers ?? {}), 'accept-language': acceptLanguage }
+      : this.deps.headers;
+    return fetchPublicPage(url, { ...this.deps, signal, ...(headers ? { headers } : {}) });
   }
 }
 

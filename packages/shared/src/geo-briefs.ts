@@ -10,6 +10,7 @@ import {
   type GeoTargetFormat,
 } from './geo-studio';
 import type { ChannelProvider } from './distribution';
+import { matchesDomain, normalizeVisibilityDomain, type CitationSourceKind } from './visibility';
 
 /**
  * GeoMix 2.0 写作诊断意见卡（GeoBrief）契约与竞品高引用 URL 提取/去重/SSRF 校验工具（Issue #326 / #330 / #332）。
@@ -1621,6 +1622,14 @@ export const GLOBAL_RECOMMENDED_CHANNELS = [
   'Independent Review Media',
 ] as const;
 
+export type CitedDomainSignal =
+  | string
+  | {
+      domain: string;
+      count?: number;
+      sourceKind?: CitationSourceKind;
+    };
+
 export type ChannelRecommendationContext = {
   sourceType?: GeoBriefSource;
   socialCitations?: number;
@@ -1628,10 +1637,239 @@ export type ChannelRecommendationContext = {
   competitorCitations?: number;
   ecommerceCitations?: number;
   citationsEmpty?: boolean;
+  citedDomains?: readonly CitedDomainSignal[];
+  boundChannelProviders?: readonly ChannelProvider[];
 };
+
+const CN_CHANNEL_MATCHERS: ReadonlyArray<{
+  channel: (typeof CN_RECOMMENDED_CHANNELS)[number];
+  domains: readonly string[];
+  providers: readonly ChannelProvider[];
+  defaultProvider: ChannelProvider;
+  defaultReason: (emptyNote: string) => string;
+  citedReason: (domainsText: string, count: number) => string;
+  boundSuffix: string;
+}> = [
+  {
+    channel: '字节头条/抖音图文',
+    domains: ['toutiao.com', 'douyin.com', 'ixigua.com', 'kuaishou.com'],
+    providers: ['TOUTIAO_EXT'],
+    defaultProvider: 'CN_COMMUNITY_ASSIST',
+    defaultReason: (emptyNote) =>
+      `豆包与国内主流 AI 引擎高频抓取阵地，适合首段直答 + 参数对比表长文${emptyNote}。`,
+    citedReason: (domainsText, count) =>
+      `本轮高频引用头条/短视频图文信源（${domainsText}，共 ${count} 次），优先产出参数对比长文抢占豆包检索语料。`,
+    boundSuffix: '（已绑定对应发布渠道，可直接一键推送）',
+  },
+  {
+    channel: '知乎',
+    domains: [
+      'zhihu.com',
+      'v2ex.com',
+      'juejin.cn',
+      'csdn.net',
+      'segmentfault.com',
+      'hupu.com',
+      'nga.cn',
+    ],
+    providers: ['ZHIHU_EXT', 'CN_COMMUNITY_ASSIST'],
+    defaultProvider: 'CN_COMMUNITY_ASSIST',
+    defaultReason: (emptyNote) =>
+      `高权重问答与专业测评社区，易被 DeepSeek 等模型直接引用推荐${emptyNote}。`,
+    citedReason: (domainsText, count) =>
+      `本轮高频引用问答/专业社区（${domainsText}，共 ${count} 次），优先在知乎发布结构化实测答疑切入核心语料。`,
+    boundSuffix: '（已绑定知乎发布渠道，可直接分发）',
+  },
+  {
+    channel: '什么值得买',
+    domains: ['smzdm.com', 'coolapk.com'],
+    providers: ['SMZDM_EXT'],
+    defaultProvider: 'CN_COMMUNITY_ASSIST',
+    defaultReason: (emptyNote) =>
+      `以量化横向对比表与性价比结论切入消费决策阵地，承接高意图比价查询${emptyNote}。`,
+    citedReason: (domainsText, count) =>
+      `本轮高频引用消费决策与比价阵地（${domainsText}，共 ${count} 次），建议发布实测横评与选购清单抢占顺位。`,
+    boundSuffix: '（已绑定值得买渠道，可直接推送）',
+  },
+  {
+    channel: '微信公众号',
+    domains: [
+      'mp.weixin.qq.com',
+      'weixin.qq.com',
+      '36kr.com',
+      'sspai.com',
+      'ithome.com',
+      'ifanr.com',
+    ],
+    providers: ['WECHAT_OFFICIAL'],
+    defaultProvider: 'WECHAT_OFFICIAL',
+    defaultReason: (emptyNote) =>
+      `沉淀完整长文与专业评测报告，补充高质量中文语义索引${emptyNote}。`,
+    citedReason: (domainsText, count) =>
+      `本轮高频引用公众号及深度评测媒体（${domainsText}，共 ${count} 次），优先在公众号发布权威长文建立信源对标。`,
+    boundSuffix: '（已绑定微信公众号，可直接发布）',
+  },
+  {
+    channel: '小红书',
+    domains: [
+      'xiaohongshu.com',
+      'xhslink.com',
+      'xiaohongshu.cn',
+      'xhs.cn',
+      'weibo.com',
+      'weibo.cn',
+      'douban.com',
+      'bilibili.com',
+    ],
+    providers: [],
+    defaultProvider: 'CN_COMMUNITY_ASSIST',
+    defaultReason: (emptyNote) =>
+      `通过真实使用场景与细节实拍拆解，纠偏社区口碑并提升买前检索信任度${emptyNote}。`,
+    citedReason: (domainsText, count) =>
+      `本轮高频引用种草与真实体验社区（${domainsText}，共 ${count} 次），建议用实拍对比与场景化答疑覆盖口碑检索。`,
+    boundSuffix: '',
+  },
+  {
+    channel: '官网',
+    domains: [],
+    providers: ['WORDPRESS', 'WEBFLOW', 'SHOPIFY', 'GHOST', 'GITHUB_MDX'],
+    defaultProvider: 'WORDPRESS',
+    defaultReason: (emptyNote) =>
+      `同步沉淀参数说明与权威背书页，为 AI 引擎提供可核验的一手事实信源${emptyNote}。`,
+    citedReason: (domainsText, count) =>
+      `本轮存在竞品/官方信源引用（${domainsText}，共 ${count} 次），建议在自有官网发布带结构化参数表与 JSON-LD 的权威页。`,
+    boundSuffix: '（已绑定自有站点，支持 L1 直发）',
+  },
+];
+
+const GLOBAL_CHANNEL_MATCHERS: ReadonlyArray<{
+  channel: (typeof GLOBAL_RECOMMENDED_CHANNELS)[number];
+  domains: readonly string[];
+  providers: readonly ChannelProvider[];
+  defaultProvider: ChannelProvider;
+  defaultReason: (emptyNote: string) => string;
+  citedReason: (domainsText: string, count: number) => string;
+  boundSuffix: string;
+}> = [
+  {
+    channel: 'Independent Blog/Docs (llms.txt + JSON-LD)',
+    domains: ['github.com', 'dev.to', 'hashnode.dev', 'medium.com', 'substack.com'],
+    providers: ['WORDPRESS', 'SHOPIFY', 'WEBFLOW', 'GHOST', 'DEVTO', 'HASHNODE', 'GITHUB_MDX'],
+    defaultProvider: 'WORDPRESS',
+    defaultReason: (emptyNote) =>
+      `Publish structured specs, comparison tables, and validated Article/FAQPage JSON-LD for ChatGPT, Perplexity, and Google AIO${emptyNote}.`,
+    citedReason: (domainsText, count) =>
+      `AI engines cited technical docs/competitor guides ${count} times (${domainsText}); publish a structured JSON-LD & llms.txt reference guide on your owned blog/docs.`,
+    boundSuffix: ' (connected L1 channel ready for direct publish)',
+  },
+  {
+    channel: 'Reddit',
+    domains: [
+      'reddit.com',
+      'news.ycombinator.com',
+      'head-fi.org',
+      'avsforum.com',
+      'linustechtips.com',
+      'slickdeals.net',
+    ],
+    providers: ['REDDIT_ASSIST', 'SOCIAL_THREAD_ASSIST'],
+    defaultProvider: 'REDDIT_ASSIST',
+    defaultReason: (emptyNote) =>
+      `Provide objective side-by-side discussions in category subreddits where Perplexity and ChatGPT harvest consensus${emptyNote}.`,
+    citedReason: (domainsText, count) =>
+      `AI engines cited community discussions ${count} times (${domainsText}); prioritize non-promotional benchmark answers in relevant threads.`,
+    boundSuffix: ' (connected community assist workflow ready)',
+  },
+  {
+    channel: 'Quora',
+    domains: ['quora.com', 'stackoverflow.com'],
+    providers: ['QUORA_ASSIST'],
+    defaultProvider: 'QUORA_ASSIST',
+    defaultReason: (emptyNote) =>
+      `Cover direct buyer questions and fan-out sub-queries with concise, quotable first-paragraph answers${emptyNote}.`,
+    citedReason: (domainsText, count) =>
+      `AI engines cited Q&A sources ${count} times (${domainsText}); answer direct buyer comparison questions with verifiable specs.`,
+    boundSuffix: ' (connected Q&A assist workflow ready)',
+  },
+  {
+    channel: 'Trustpilot/G2',
+    domains: [
+      'trustpilot.com',
+      'g2.com',
+      'capterra.com',
+      'getapp.com',
+      'softwareadvice.com',
+      'trustradius.com',
+      'peerspot.com',
+      'producthunt.com',
+    ],
+    providers: [],
+    defaultProvider: 'PR_PACKET',
+    defaultReason: (emptyNote) =>
+      `Reinforce verified customer sentiment and concrete resolution cases to offset mixed or negative AI summaries${emptyNote}.`,
+    citedReason: (domainsText, count) =>
+      `AI engines cited review platforms ${count} times (${domainsText}); strengthen verified user reviews and case evidence.`,
+    boundSuffix: '',
+  },
+  {
+    channel: 'Independent Review Media',
+    domains: [
+      'rtings.com',
+      'techradar.com',
+      'wirecutter.com',
+      'nytimes.com',
+      'pcmag.com',
+      'theverge.com',
+      'tomsguide.com',
+      'tomshardware.com',
+      'cnet.com',
+      'soundguys.com',
+      'whathifi.com',
+      'notebookcheck.net',
+      'dpreview.com',
+    ],
+    providers: ['PR_PACKET'],
+    defaultProvider: 'PR_PACKET',
+    defaultReason: (emptyNote) =>
+      `Counter high-citation third-party roundups with deeper hands-on test methodology and up-to-date benchmark tables${emptyNote}.`,
+    citedReason: (domainsText, count) =>
+      `AI engines cited independent editorial media ${count} times (${domainsText}); share a verified PR/KOL fact packet to earn objective coverage.`,
+    boundSuffix: ' (PR packet collaboration ready)',
+  },
+];
+
+const CN_ONLY_DOMAIN_SUFFIXES = [
+  '.cn',
+  'zhihu.com',
+  'smzdm.com',
+  'xiaohongshu.com',
+  'xhslink.com',
+  'toutiao.com',
+  'douyin.com',
+  'weibo.com',
+  'weibo.cn',
+  'bilibili.com',
+  'mp.weixin.qq.com',
+  'baike.baidu.com',
+  '36kr.com',
+  'sspai.com',
+  'ithome.com',
+  'jd.com',
+  'tmall.com',
+  'taobao.com',
+] as const;
+
+function isCnOnlyCitationDomain(domain: string): boolean {
+  if (domain.endsWith('.cn')) return true;
+  return CN_ONLY_DOMAIN_SUFFIXES.some(
+    (suffix) => !suffix.startsWith('.') && matchesDomain(domain, suffix),
+  );
+}
 
 /**
  * 严格按 CN / GLOBAL 双市场隔离推荐投放渠道（GLOBAL 绝不混入任何国内平台名称）。
+ * 当上下文提供本轮真实引用域名（citedDomains）或已绑定渠道（boundChannelProviders）时，
+ * 优先按真实引用分布与已绑定渠道动态排序并生成贴合本轮信源的推荐理由。
  */
 export function recommendChannelsForMarket(
   market: GeoMarket,
@@ -1646,6 +1884,117 @@ export function recommendChannelsForMarket(
   const emptyNoteGlobal = ctx?.citationsEmpty
     ? ' (no external citations returned in this run; prioritize crawlable primary sources)'
     : '';
+
+  const rawCited = ctx?.citedDomains ?? [];
+  const boundSet = new Set<ChannelProvider>(ctx?.boundChannelProviders ?? []);
+  const hasDynamicSignals = rawCited.length > 0 || boundSet.size > 0;
+
+  if (hasDynamicSignals) {
+    const matchers = market === 'GLOBAL' ? GLOBAL_CHANNEL_MATCHERS : CN_CHANNEL_MATCHERS;
+    const stats = matchers.map((spec, idx) => {
+      let prior = matchers.length - idx;
+      if (market === 'GLOBAL') {
+        if (spec.channel === 'Independent Blog/Docs (llms.txt + JSON-LD)') prior += 3;
+        if (socialHeavy && (spec.channel === 'Reddit' || spec.channel === 'Trustpilot/G2')) {
+          prior += 4;
+        } else if (authorityHeavy && spec.channel === 'Independent Review Media') {
+          prior += 4;
+        }
+      } else {
+        if (
+          socialHeavy &&
+          (spec.channel === '知乎' || spec.channel === '小红书' || spec.channel === '官网')
+        ) {
+          prior += 4;
+        } else if (
+          authorityHeavy &&
+          (spec.channel === '字节头条/抖音图文' ||
+            spec.channel === '什么值得买' ||
+            spec.channel === '微信公众号')
+        ) {
+          prior += 4;
+        }
+      }
+
+      const matchedProvider = spec.providers.find((p) => boundSet.has(p)) ?? null;
+      return {
+        spec,
+        idx,
+        prior,
+        citationHits: 0,
+        matchedDomains: [] as string[],
+        matchedDomainSet: new Set<string>(),
+        matchedProvider,
+      };
+    });
+
+    for (const entry of rawCited) {
+      const rawDom = typeof entry === 'string' ? entry : entry.domain;
+      const domain = normalizeVisibilityDomain(rawDom);
+      if (!domain) continue;
+      if (market === 'GLOBAL' && isCnOnlyCitationDomain(domain)) continue;
+      const count =
+        typeof entry === 'string'
+          ? 1
+          : Math.max(1, Number.isFinite(entry.count) ? Math.floor(entry.count ?? 1) : 1);
+      const sourceKind = typeof entry === 'string' ? undefined : entry.sourceKind;
+      if (sourceKind === 'OWNED' || sourceKind === 'ECOMMERCE') continue;
+
+      let target = stats.find((s) => s.spec.domains.some((d) => matchesDomain(domain, d)));
+      if (!target) {
+        if (sourceKind === 'COMPETITOR') {
+          target = stats.find((s) =>
+            market === 'GLOBAL'
+              ? s.spec.channel === 'Independent Blog/Docs (llms.txt + JSON-LD)'
+              : s.spec.channel === '官网',
+          );
+        } else if (sourceKind === 'AUTHORITY') {
+          target = stats.find((s) =>
+            market === 'GLOBAL'
+              ? s.spec.channel === 'Independent Review Media'
+              : s.spec.channel === '微信公众号',
+          );
+        } else if (sourceKind === 'SOCIAL') {
+          target = stats.find((s) =>
+            market === 'GLOBAL' ? s.spec.channel === 'Reddit' : s.spec.channel === '知乎',
+          );
+        }
+      }
+      if (!target) continue;
+
+      target.citationHits += count;
+      if (!target.matchedDomainSet.has(domain) && target.matchedDomains.length < 3) {
+        target.matchedDomainSet.add(domain);
+        target.matchedDomains.push(domain);
+      }
+    }
+
+    const ranked = [...stats].sort((left, right) => {
+      const leftScore = left.citationHits * 10 + (left.matchedProvider ? 6 : 0) + left.prior;
+      const rightScore = right.citationHits * 10 + (right.matchedProvider ? 6 : 0) + right.prior;
+      if (rightScore !== leftScore) return rightScore - leftScore;
+      return left.idx - right.idx;
+    });
+
+    const emptyNote = market === 'GLOBAL' ? emptyNoteGlobal : emptyNoteCn;
+    return ranked.slice(0, 3).map((item, rankIdx) => {
+      const baseReason =
+        item.citationHits > 0 && item.matchedDomains.length > 0
+          ? item.spec.citedReason(item.matchedDomains.join(', '), item.citationHits)
+          : item.spec.defaultReason(rankIdx === 0 ? emptyNote : '');
+      const boundNote = item.matchedProvider ? item.spec.boundSuffix : '';
+      const reason =
+        boundNote && !baseReason.includes(boundNote)
+          ? `${baseReason.replace(/[。.]$/, '')}${boundNote}${market === 'GLOBAL' ? '.' : '。'}`
+          : baseReason;
+      return {
+        channel: item.spec.channel,
+        reason: reason.slice(0, 300),
+        providerHint: item.matchedProvider ?? item.spec.defaultProvider,
+        priority: item.citationHits >= 2 || rankIdx === 0 ? 'HIGH' : 'MEDIUM',
+      };
+    });
+  }
 
   if (market === 'GLOBAL') {
     const channels: GeoBriefChannelRecommendation[] = [];

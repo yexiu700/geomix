@@ -18,6 +18,8 @@ import {
   evaluateObservationRelevance,
   higherPrioritySourceKind,
   isEffectiveBrandMention,
+  mergeAllProductLinesBrandAliases,
+  mergeVisibilityCompetitorsForAllLines,
   normalizeCompetitorsList,
   normalizeOwnedDomainsList,
   parseProfileCompetitors,
@@ -817,6 +819,91 @@ describe('visibility.mapper', () => {
       for (const file of sourceFiles) {
         visit(file, []);
       }
+    });
+  });
+
+  describe('Issue #435 — multi-product-line competitor union & citation presentation cleanup', () => {
+    it('merges brandMarket + multiple product lines competitors case-insensitively without 10-item cap and unions aliases & domains', () => {
+      const merged = mergeVisibilityCompetitorsForAllLines(
+        [{ name: 'Sony', aliases: ['索尼'], domains: ['sony.com'] }],
+        [
+          {
+            id: 'pl_a',
+            name: '头戴降噪',
+            localNamesJson: { CN: '头戴降噪', GLOBAL: 'ANC Over-Ear' },
+            competitorsJson: {
+              CN: [
+                { name: 'sony', aliases: ['Sony Audio'], domains: ['sony.com.cn'] },
+                ...Array.from({ length: 7 }, (_, i) => ({
+                  name: `LineA_Comp_${i + 1}`,
+                  aliases: [],
+                  domains: [`linea-${i + 1}.example.com`],
+                })),
+              ],
+            },
+          },
+          {
+            id: 'pl_b',
+            name: '运动蓝牙',
+            localNamesJson: { CN: '运动蓝牙', GLOBAL: 'Sport Earbuds' },
+            competitorsJson: {
+              CN: Array.from({ length: 6 }, (_, i) => ({
+                name: `LineB_Comp_${i + 1}`,
+                aliases: [],
+                domains: [`lineb-${i + 1}.example.com`],
+              })),
+            },
+          },
+        ],
+        'CN',
+      );
+
+      // 1 (Sony merged) + 7 + 6 = 14 (> 10 cap preserved!)
+      expect(merged).toHaveLength(14);
+      const sony = merged.find((c) => c.name === 'Sony');
+      expect(sony?.aliases).toEqual(['索尼', 'Sony Audio']);
+      expect(sony?.domains).toEqual(['sony.com', 'sony.com.cn']);
+
+      // GLOBAL aliases exclude CJK names while keeping English local names
+      const globalAliases = mergeAllProductLinesBrandAliases(
+        ['SoundEdge'],
+        [
+          {
+            id: 'pl_a',
+            name: '头戴降噪',
+            localNamesJson: { CN: '头戴降噪', GLOBAL: 'ANC Over-Ear' },
+          },
+          {
+            id: 'pl_b',
+            name: '运动蓝牙',
+            localNamesJson: { CN: '运动蓝牙', GLOBAL: 'Sport Earbuds' },
+          },
+        ],
+        'GLOBAL',
+      );
+      expect(globalAliases).toEqual(['SoundEdge', 'ANC Over-Ear', 'Sport Earbuds']);
+    });
+
+    it('presentCitationRecord strips repeated #1#1#1 fragments, unwraps search redirects, and cleans duplicated titles', () => {
+      const now = new Date('2026-11-20T00:00:00.000Z');
+      const presented = presentCitationRecord(
+        {
+          id: 'cit_dirty',
+          url: 'https://www.google.com/url?q=https%3A%2F%2Fcompetitor-a.example.com%2Fspecs%231%231%231',
+          domain: 'google.com',
+          title: '[1] 旗舰降噪耳机评测旗舰降噪耳机评测',
+          snippet: null,
+          sourceKind: 'OTHER',
+          position: 1,
+          createdAt: now,
+        },
+        { ownedDomains: ['soundedge.cn'], competitorDomains: ['competitor-a.example.com'] },
+      );
+
+      expect(presented.url).toBe('https://competitor-a.example.com/specs');
+      expect(presented.domain).toBe('competitor-a.example.com');
+      expect(presented.title).toBe('旗舰降噪耳机评测');
+      expect(presented.sourceKind).toBe('COMPETITOR');
     });
   });
 });
