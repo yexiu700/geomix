@@ -914,4 +914,104 @@ describe('HomeWorkspace 3-Block Action Home (M5 #333)', () => {
       expect(tooltipText).not.toContain('家用 NAS');
     });
   });
+
+  it('navigates from HomeWorkspace GeoBriefDrawer 去监测 to /visibility?tab=runs&runId=...&observationId=... (#444)', async () => {
+    useWorkspaceStore.setState({
+      brandsLoading: false,
+      brandsLoaded: true,
+      brands: [BRAND_A],
+      activeBrandId: BRAND_A.id,
+      activeMarket: 'CN',
+    });
+
+    vi.spyOn(homeApi, 'fetchActionHome').mockResolvedValueOnce(makeHomeData(BRAND_A.id, 'CN', 1));
+    vi.spyOn(briefsApi, 'getBrief').mockResolvedValueOnce({
+      id: 'brief_brand_home_a_1',
+      brandId: BRAND_A.id,
+      brandMarketId: BRAND_A.markets[0]!.id,
+      market: 'CN',
+      sourceType: 'SENTIMENT_RISK',
+      sourceRunId: 'vrun_home_1',
+      sourceObservationIds: ['obs_home_neg_1'],
+      sourceCitationUrl: null,
+      targetPrompt: '家用四盘位静音 NAS 推荐',
+      priorityScore: 91,
+      diagnosisSummary: 'DeepSeek 评价偏弱，建议补充静音实测参数。',
+      recommendedRecipe: 'AUTHORITY_GUIDE',
+      targetFormat: 'CN_DEEP_REVIEW',
+      suggestedTitle: '家用四盘位静音 NAS 权威实测指南',
+      outlineH2: [{ heading: '一、静音实测结论', intent: '首段直答' }],
+      targetFanOuts: ['静音NAS实测'],
+      competitorFocus: ['竞品甲'],
+      matchedFactIds: [],
+      missingFactHints: [],
+      recommendedChannels: [{ channel: '知乎', reason: '问答阵地' }],
+      status: 'OPEN',
+      createdAt: '2026-11-20T01:00:00.000Z',
+      updatedAt: '2026-11-20T01:00:00.000Z',
+    });
+    vi.spyOn(brandsApi, 'getBrandFacts').mockResolvedValueOnce({
+      brandId: BRAND_A.id,
+      truthAgreementSignedAt: null,
+      totalChars: 0,
+      vectorIndexRequired: false,
+      vectorIndexed: false,
+      items: [],
+    });
+    vi.spyOn(briefsApi, 'fetchBriefObservations').mockResolvedValueOnce({
+      briefId: 'brief_brand_home_a_1',
+      sourceRunId: 'vrun_home_1',
+      runDeleted: false,
+      brand: { name: '极光NAS', aliases: [] },
+      competitors: [],
+      items: [
+        {
+          id: 'obs_home_neg_1',
+          runId: 'vrun_home_1',
+          profileId: 'bm_a_cn',
+          brandId: BRAND_A.id,
+          brandMarketId: 'bm_a_cn',
+          market: 'CN',
+          questionId: null,
+          promptText: '家用四盘位静音 NAS 推荐',
+          engine: 'deepseek',
+          status: 'SUCCESS',
+          collectorKind: 'llm_api',
+          answerText: '竞品甲更静音，极光NAS暂无明显优势。',
+          brandMentioned: true,
+          brandPosition: 3,
+          brandSentiment: 'negative',
+          brandPassage: '极光NAS暂无明显优势',
+          competitorHits: [],
+          fanOutQueries: [],
+          judgeModel: 'deepseek-chat',
+          tokensIn: 100,
+          tokensOut: 100,
+          error: null,
+          checkedAt: '2026-11-20T01:00:00.000Z',
+          createdAt: '2026-11-20T01:00:00.000Z',
+          citations: [],
+        },
+      ],
+    });
+
+    const navigateWorkspace = vi.fn();
+    render(
+      <ConsoleProvider value={makeConsoleContext({ navigateWorkspace })}>
+        <HomeWorkspace />
+      </ConsoleProvider>,
+    );
+
+    const viewBtns = await screen.findAllByRole('button', { name: '查看意见' });
+    fireEvent.click(viewBtns[0]!);
+    const drawer = await screen.findByTestId('geo-brief-drawer');
+
+    fireEvent.click(within(drawer).getByTestId('brief-source-observations-toggle'));
+    const jumpBtn = await within(drawer).findByTestId('brief-obs-jump-run-btn');
+    fireEvent.click(jumpBtn);
+
+    expect(navigateWorkspace).toHaveBeenCalledWith(
+      '/visibility?tab=runs&runId=vrun_home_1&observationId=obs_home_neg_1',
+    );
+  });
 });

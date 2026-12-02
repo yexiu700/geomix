@@ -29,6 +29,7 @@ import {
   type GeoBriefGenerateInput,
   type GeoBriefListQuery,
   type GeoBriefListResponse,
+  type GeoBriefObservationsResponse,
   type GeoBriefRecord,
   type GeoBriefUpdateInput,
   type GeoMarket,
@@ -47,6 +48,13 @@ import { ComplianceService } from '../infra/compliance';
 import { PROVIDER_KIND, ProviderError } from '../infra/provider-error';
 import { UrlPolicyError, assertPublicUrl, parseSsrfAllowlist } from '../infra/ssrf';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  mergeProductLineBrandAliases,
+  mergeVisibilityCompetitorsForAllLines,
+  presentObservationRecord,
+  resolveEffectiveVisibilityCompetitors,
+  type ProductLineVisibilityContext,
+} from '../visibility/visibility.mapper';
 import { BriefsAutoGeneratorService } from './briefs-auto-generator.service';
 import {
   cleanPromptForDisplay,
@@ -235,6 +243,142 @@ export class BriefsService {
       throw new ApiError(404, AUTH_ERROR.NOT_FOUND, '写作意见不存在');
     }
     return presentBrief(row);
+  }
+
+  async getObservations(briefId: string): Promise<GeoBriefObservationsResponse> {
+    const row = await this.prisma.scoped.geoBrief.findFirst({
+      where: { id: briefId },
+      include: {
+        productLine: true,
+        brandMarket: {
+          include: {
+            brand: {
+              select: {
+                name: true,
+                markets: { select: { ownedDomains: true } },
+                productLines: {
+                  select: {
+                    id: true,
+                    name: true,
+                    localNamesJson: true,
+                    competitorsJson: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!row) {
+      throw new ApiError(404, AUTH_ERROR.NOT_FOUND, '写作意见不存在');
+    }
+
+    const brandMarket = row.brandMarket;
+    const market: GeoMarket = brandMarket?.market === 'GLOBAL' ? 'GLOBAL' : 'CN';
+    const localBrandName = brandMarket?.localBrandName?.trim() || brandMarket?.brand?.name || '';
+    const rawProductLine = (row as { productLine?: ProductLineVisibilityContext | null })
+      .productLine;
+    const allProductLines =
+      (
+        brandMarket?.brand as {
+          productLines?: ProductLineVisibilityContext[];
+        } | null
+      )?.productLines ?? [];
+
+    const competitors = rawProductLine
+      ? resolveEffectiveVisibilityCompetitors(brandMarket?.competitors, rawProductLine, market)
+      : allProductLines.length > 0
+        ? mergeVisibilityCompetitorsForAllLines(brandMarket?.competitors, allProductLines, market)
+        : resolveEffectiveVisibilityCompetitors(brandMarket?.competitors, null, market);
+
+    let brandAliases = brandMarket?.aliases ?? [];
+    if (rawProductLine) {
+      brandAliases = mergeProductLineBrandAliases(brandAliases, rawProductLine, market);
+    } else if (allProductLines.length > 0) {
+      for (const line of allProductLines) {
+        brandAliases = mergeProductLineBrandAliases(brandAliases, line, market);
+      }
+    }
+
+    const siblingMarkets =
+      (brandMarket?.brand as { markets?: Array<{ ownedDomains?: string[] }> } | null)?.markets ??
+      [];
+    const ownedDomains = Array.from(
+      new Set([
+        ...(brandMarket?.ownedDomains ?? []),
+        ...siblingMarkets.flatMap((m) => m.ownedDomains ?? []),
+      ]),
+    );
+    const competitorDomains = competitors.flatMap((comp) => comp.domains);
+
+    const obsIds = Array.from(
+      new Set((row.sourceObservationIds ?? []).map((id) => id.trim()).filter(Boolean)),
+    ).slice(0, 50);
+
+    const brandSubject = {
+      name: localBrandName,
+      aliases: brandAliases,
+    };
+    const competitorSubjects = competitors.map((comp) => ({
+      name: comp.name,
+      aliases: comp.aliases,
+    }));
+
+    if (obsIds.length === 0) {
+      return {
+        briefId: row.id,
+        sourceRunId: row.sourceRunId ?? null,
+        runDeleted: false,
+        brand: brandSubject,
+        competitors: competitorSubjects,
+        items: [],
+      };
+    }
+
+    const loaded = await this.prisma.scoped.visibilityObservation.findMany({
+      where: {
+        id: { in: obsIds },
+        brandId: row.brandId,
+        brandMarketId: row.brandMarketId,
+      },
+      include: {
+        citations: {
+          orderBy: [{ position: 'asc' }, { id: 'asc' }],
+        },
+      },
+    });
+
+    const orderMap = new Map<string, number>();
+    obsIds.forEach((id, index) => orderMap.set(id, index));
+    loaded.sort((a, b) => {
+      const idxA = orderMap.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+      const idxB = orderMap.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+      if (idxA !== idxB) return idxA - idxB;
+      return a.createdAt.getTime() - b.createdAt.getTime();
+    });
+
+    const relevanceCtx = {
+      brandName: localBrandName,
+      brandAliases,
+      competitorNames: competitors.map((comp) => comp.name),
+    };
+    const citationContext = { ownedDomains, competitorDomains };
+    const items = loaded.map((obs) =>
+      presentObservationRecord(obs, relevanceCtx, {
+        market,
+        citationContext,
+      }),
+    );
+
+    return {
+      briefId: row.id,
+      sourceRunId: row.sourceRunId ?? items[0]?.runId ?? null,
+      runDeleted: items.length === 0,
+      brand: brandSubject,
+      competitors: competitorSubjects,
+      items,
+    };
   }
 
   async generate(

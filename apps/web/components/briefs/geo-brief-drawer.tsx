@@ -2,6 +2,7 @@
 
 import type {
   BrandFactRecord,
+  GeoBriefObservationsResponse,
   GeoBriefRecord,
   GeoBriefUpdateInput,
   GeoOutlineHeading,
@@ -16,7 +17,8 @@ import {
 } from '@geomix/shared';
 import { Alert, Button, Drawer, Input, Skeleton, Tag, Typography } from 'antd';
 import type { JSX } from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { fetchBriefObservations } from '../../lib/briefs';
 import { truncateMiddle } from '../../lib/design-tokens';
 import {
   BRAND_FACT_SLOT_SHORT,
@@ -28,6 +30,7 @@ import {
 import { isSafeHttpUrl } from '../../lib/visibility';
 import { useUxFeedback } from '../crud/ux-feedback';
 import { CostChip, StatusBadge, type StatusTone } from '../ui';
+import { BriefSourceObservations } from './brief-source-observations';
 
 export type GeoBriefDrawerProps = {
   open: boolean;
@@ -39,6 +42,7 @@ export type GeoBriefDrawerProps = {
   onSave: (briefId: string, patch: GeoBriefUpdateInput) => Promise<GeoBriefRecord>;
   onDismiss: (brief: GeoBriefRecord) => Promise<void>;
   onWrite: (brief: GeoBriefRecord) => void;
+  onNavigateToObservation?: (target: { runId: string; observationId: string }) => void;
 };
 
 type DraftOutlineRow = {
@@ -107,6 +111,7 @@ export function GeoBriefDrawer({
   onSave,
   onDismiss,
   onWrite,
+  onNavigateToObservation,
 }: GeoBriefDrawerProps): JSX.Element {
   const feedback = useUxFeedback();
   const [draftTitle, setDraftTitle] = useState('');
@@ -117,6 +122,13 @@ export function GeoBriefDrawer({
   const [dismissing, setDismissing] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  const [obsExpanded, setObsExpanded] = useState(false);
+  const [obsLoading, setObsLoading] = useState(false);
+  const [obsError, setObsError] = useState<string | null>(null);
+  const [obsData, setObsData] = useState<GeoBriefObservationsResponse | null>(null);
+  const obsCtrlRef = useRef<AbortController | null>(null);
+  const obsSeqRef = useRef(0);
+
   useEffect(() => {
     if (!brief) return;
     setDraftTitle(brief.suggestedTitle);
@@ -125,6 +137,49 @@ export function GeoBriefDrawer({
     setDraftOutline(cloneOutline(brief.outlineH2));
     setSaveError(null);
   }, [brief?.id, brief?.updatedAt, brief]);
+
+  useEffect(() => {
+    obsCtrlRef.current?.abort();
+    obsCtrlRef.current = null;
+    obsSeqRef.current += 1;
+    setObsExpanded(false);
+    setObsLoading(false);
+    setObsError(null);
+    setObsData(null);
+  }, [open, brief?.id]);
+
+  useEffect(() => {
+    return () => {
+      obsCtrlRef.current?.abort();
+    };
+  }, []);
+
+  const loadSourceObservations = useCallback(async (briefId: string) => {
+    obsCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    obsCtrlRef.current = ctrl;
+    const seq = ++obsSeqRef.current;
+
+    setObsLoading(true);
+    setObsError(null);
+    try {
+      const res = await fetchBriefObservations(briefId, { signal: ctrl.signal });
+      if (seq !== obsSeqRef.current) return;
+      setObsData(res);
+    } catch (err) {
+      if (seq !== obsSeqRef.current) return;
+      if (err && typeof err === 'object' && (err as { name?: string }).name === 'AbortError') {
+        return;
+      }
+      const msg =
+        err instanceof Error && err.message.trim() ? err.message.trim() : '加载原始 AI 回复失败';
+      setObsError(msg);
+    } finally {
+      if (seq === obsSeqRef.current) {
+        setObsLoading(false);
+      }
+    }
+  }, []);
 
   const normalizedDraftOutline = useMemo(() => normalizeDraftOutline(draftOutline), [draftOutline]);
 
@@ -263,6 +318,36 @@ export function GeoBriefDrawer({
 
   const marketFormats = brief ? targetFormatsForMarket(brief.market) : [];
   const citationUrlSafe = brief?.sourceCitationUrl ? isSafeHttpUrl(brief.sourceCitationUrl) : false;
+  const sourceObsCount = brief ? brief.sourceObservationIds.length : 0;
+  const hasSourceObservations = Boolean(brief && (sourceObsCount > 0 || brief.sourceRunId));
+
+  const handleToggleObservations = () => {
+    if (!brief) return;
+    if (obsExpanded) {
+      setObsExpanded(false);
+      return;
+    }
+    setObsExpanded(true);
+    if (!obsData || obsData.briefId !== brief.id || obsError) {
+      void loadSourceObservations(brief.id);
+    }
+  };
+
+  const handleJumpToRun = (target: { runId: string; observationId: string }) => {
+    if (!onNavigateToObservation) return;
+    if (isDirty && !readOnly) {
+      feedback.confirm({
+        title: '有未保存的修改',
+        content: '前往监测详情将关闭当前抽屉并放弃未保存的编辑内容，确认继续？',
+        okText: '确认前往',
+        onOk: () => {
+          onNavigateToObservation(target);
+        },
+      });
+      return;
+    }
+    onNavigateToObservation(target);
+  };
 
   return (
     <Drawer
@@ -317,8 +402,36 @@ export function GeoBriefDrawer({
               </div>
 
               <div className="gm-brief-prompt-box">
-                <span className="gm-brief-meta-label">目标用户问题</span>
+                <div className="gm-brief-prompt-head">
+                  <span className="gm-brief-meta-label">目标用户问题</span>
+                  {hasSourceObservations ? (
+                    <Button
+                      size="small"
+                      autoInsertSpace={false}
+                      data-testid="brief-source-observations-toggle"
+                      aria-expanded={obsExpanded}
+                      aria-label={obsExpanded ? '收起原始回复' : '原答复'}
+                      onClick={handleToggleObservations}
+                    >
+                      {obsExpanded
+                        ? '收起'
+                        : sourceObsCount > 0
+                          ? `原答复 ${sourceObsCount}`
+                          : '原答复'}
+                    </Button>
+                  ) : null}
+                </div>
                 <div className="gm-brief-prompt-text">{brief.targetPrompt}</div>
+                {hasSourceObservations && obsExpanded ? (
+                  <BriefSourceObservations
+                    briefTargetPrompt={brief.targetPrompt}
+                    loading={obsLoading}
+                    error={obsError}
+                    data={obsData}
+                    onRetry={() => void loadSourceObservations(brief.id)}
+                    onJumpToRun={onNavigateToObservation ? handleJumpToRun : undefined}
+                  />
+                ) : null}
               </div>
 
               <p className="gm-brief-diagnosis-text">{brief.diagnosisSummary}</p>

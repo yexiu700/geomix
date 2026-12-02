@@ -7,6 +7,7 @@ import {
   AUTH_ERROR,
   parseEnv,
   type GeoBriefListResponse,
+  type GeoBriefObservationsResponse,
   type GeoBriefRecord,
 } from '@geomix/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -412,7 +413,26 @@ function createFakeStore() {
 
   function withMarket(row: BriefRow) {
     const bm = brandMarkets.find((m) => m.id === row.brandMarketId);
-    return { ...row, brandMarket: bm ? { market: bm.market } : null };
+    const brand = bm ? brands.find((b) => b.id === bm.brandId) : null;
+    const siblingMarkets = brand
+      ? brandMarkets.filter((m) => m.brandId === brand.id && m.tenantId === brand.tenantId)
+      : [];
+    return {
+      ...row,
+      productLine: null,
+      brandMarket: bm
+        ? {
+            ...bm,
+            brand: brand
+              ? {
+                  name: brand.name,
+                  markets: siblingMarkets.map((m) => ({ ownedDomains: m.ownedDomains })),
+                  productLines: [],
+                }
+              : null,
+          }
+        : null,
+    };
   }
 
   const scoped = {
@@ -444,13 +464,29 @@ function createFakeStore() {
         where: { id: { in: string[] }; brandId: string; brandMarketId: string };
       }) => {
         const tid = requireTenant();
-        return observations.filter(
-          (o) =>
-            o.tenantId === tid &&
-            o.brandId === where.brandId &&
-            o.brandMarketId === where.brandMarketId &&
-            where.id.in.includes(o.id),
-        );
+        return observations
+          .filter(
+            (o) =>
+              o.tenantId === tid &&
+              o.brandId === where.brandId &&
+              o.brandMarketId === where.brandMarketId &&
+              where.id.in.includes(o.id),
+          )
+          .map((o) => ({
+            ...o,
+            collectorKind: 'llm_api',
+            brandPassage: null,
+            judgeModel: null,
+            tokensIn: null,
+            tokensOut: null,
+            error: null,
+            checkedAt: o.createdAt,
+            citations: o.citations.map((c) => ({
+              ...c,
+              snippet: null,
+              createdAt: o.createdAt,
+            })),
+          }));
       },
     },
     visibilityCitation: {
@@ -1429,5 +1465,117 @@ describe('Briefs HTTP API & ApiModule/WorkerModule DI boot checks', () => {
       }
       fetchSpy.mockRestore();
     }
+  });
+
+  it('GET /api/v2/briefs/:id/observations returns source answers & citations, enforces tenant isolation, and distinguishes MANUAL vs deleted runs (#444)', async () => {
+    // 1. Create a brief linked to two CN observations (in specific order)
+    const genRes = await req<GeoBriefRecord>(
+      'POST',
+      '/api/v2/brands/brand_dual/briefs/generate',
+      tokenA,
+      {
+        market: 'CN',
+        sourceType: 'LOW_RANK',
+        observationIds: ['obs_a_cn_lowrank', 'obs_a_cn_nocite'],
+      },
+    );
+    expect(genRes.status).toBe(200);
+    const briefId = genRes.body.data.id;
+
+    const obsRes = await req<GeoBriefObservationsResponse>(
+      'GET',
+      `/api/v2/briefs/${briefId}/observations`,
+      tokenA,
+    );
+    expect(obsRes.status).toBe(200);
+    expect(obsRes.body.code).toBe(0);
+    expect(obsRes.body.data.briefId).toBe(briefId);
+    expect(obsRes.body.data.sourceRunId).toBe('run_a_cn');
+    expect(obsRes.body.data.runDeleted).toBe(false);
+    expect(obsRes.body.data.brand.name).toBe('星云存储');
+    expect(obsRes.body.data.competitors.map((c) => c.name)).toContain('竞品甲');
+    expect(obsRes.body.data.items.map((item) => item.id)).toEqual([
+      'obs_a_cn_lowrank',
+      'obs_a_cn_nocite',
+    ]);
+    expect(obsRes.body.data.items[0]?.citations).toHaveLength(1);
+    expect(obsRes.body.data.items[0]?.citations[0]?.url).toBe('https://review.example/nas-2026');
+
+    // 2. Cross-tenant isolation -> 404
+    const foreignRes = await req('GET', `/api/v2/briefs/${briefId}/observations`, tokenB);
+    expect(foreignRes.status).toBe(404);
+
+    // 3. Invalid briefId -> 400
+    const badIdRes = await req('GET', '/api/v2/briefs/bad$id/observations', tokenA);
+    expect(badIdRes.status).toBe(400);
+
+    // 4. MANUAL brief with no sourceObservationIds -> empty list with runDeleted=false
+    const manualRes = await req<GeoBriefRecord>(
+      'POST',
+      '/api/v2/brands/brand_dual/briefs/generate',
+      tokenA,
+      {
+        market: 'CN',
+        sourceType: 'MANUAL',
+        customPrompt: '自由选题无观测测试',
+      },
+    );
+    expect(manualRes.status).toBe(200);
+    const manualObsRes = await req<GeoBriefObservationsResponse>(
+      'GET',
+      `/api/v2/briefs/${manualRes.body.data.id}/observations`,
+      tokenA,
+    );
+    expect(manualObsRes.status).toBe(200);
+    expect(manualObsRes.body.data.items).toEqual([]);
+    expect(manualObsRes.body.data.runDeleted).toBe(false);
+    expect(manualObsRes.body.data.sourceRunId).toBeNull();
+
+    // 5. Expired tenant can still read GET /briefs/:id/observations (read-only allowed)
+    const expReadRes = await req<GeoBriefObservationsResponse>(
+      'GET',
+      '/api/v2/briefs/brief_exp_1/observations',
+      tokenExp,
+    );
+    expect(expReadRes.status).toBe(200);
+    expect(expReadRes.body.data.items).toEqual([]);
+    expect(expReadRes.body.data.runDeleted).toBe(false);
+
+    // 6. When source observations were cascade-deleted with the run -> runDeleted=true
+    store.briefs.push({
+      id: 'brief_deleted_run_1',
+      tenantId: 't_a',
+      brandId: 'brand_dual',
+      brandMarketId: 'bm_a_cn',
+      sourceType: 'AUTO_GAP',
+      sourceRunId: null,
+      sourceObservationIds: ['obs_deleted_1'],
+      sourceCitationUrl: null,
+      targetPrompt: '原监测已删除问题',
+      priorityScore: 90,
+      diagnosisSummary: '归因摘要',
+      recommendedRecipe: 'AUTHORITY_GUIDE',
+      targetFormat: 'CN_DEEP_REVIEW',
+      suggestedTitle: '原监测已删除标题',
+      outlineH2: [{ heading: '一、结论', intent: '说明' }],
+      targetFanOuts: [],
+      competitorFocus: [],
+      matchedFactIds: [],
+      missingFactHints: [],
+      recommendedChannels: [{ channel: '知乎', reason: '问答' }],
+      status: 'OPEN',
+      createdAt: new Date('2026-11-20T00:00:00.000Z'),
+      updatedAt: new Date('2026-11-20T00:00:00.000Z'),
+    });
+
+    const deletedRunRes = await req<GeoBriefObservationsResponse>(
+      'GET',
+      '/api/v2/briefs/brief_deleted_run_1/observations',
+      tokenA,
+    );
+    expect(deletedRunRes.status).toBe(200);
+    expect(deletedRunRes.body.data.items).toEqual([]);
+    expect(deletedRunRes.body.data.sourceRunId).toBeNull();
+    expect(deletedRunRes.body.data.runDeleted).toBe(true);
   });
 });

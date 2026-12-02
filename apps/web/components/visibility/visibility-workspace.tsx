@@ -113,9 +113,16 @@ function readInitialExcludedDomains(): string[] {
   return parseExcludedDomainsParam(raw);
 }
 
+function readInitialObservationId(): string | null {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search).get('observationId')?.trim();
+  return raw || null;
+}
+
 function syncUrlParams(updates: {
   tab?: VisibilityTabKey;
   runId?: string | null;
+  observationId?: string | null;
   excludeDomains?: readonly string[] | null;
 }): void {
   if (typeof window === 'undefined') return;
@@ -127,6 +134,10 @@ function syncUrlParams(updates: {
     if (updates.runId !== undefined) {
       if (updates.runId) url.searchParams.set('runId', updates.runId);
       else url.searchParams.delete('runId');
+    }
+    if (updates.observationId !== undefined) {
+      if (updates.observationId) url.searchParams.set('observationId', updates.observationId);
+      else url.searchParams.delete('observationId');
     }
     if (updates.excludeDomains !== undefined) {
       const serialized = updates.excludeDomains
@@ -212,6 +223,19 @@ export function VisibilityWorkspace(): JSX.Element {
     activeRunState &&
     (activeRunState.contextKey === null || activeRunState.contextKey === currentContextKey)
       ? activeRunState.id
+      : null;
+  const [targetObservationState, setTargetObservationState] = useState<{
+    id: string;
+    contextKey: string | null;
+  } | null>(() => {
+    const initialObsId = readInitialObservationId();
+    return initialObsId ? { id: initialObsId, contextKey: null } : null;
+  });
+  const targetObservationId =
+    targetObservationState &&
+    (targetObservationState.contextKey === null ||
+      targetObservationState.contextKey === currentContextKey)
+      ? targetObservationState.id
       : null;
   const [activeRunDetail, setActiveRunDetail] = useState<VisibilityRunDetailRecord | null>(null);
   const [runDetailLoading, setRunDetailLoading] = useState(false);
@@ -673,10 +697,14 @@ export function VisibilityWorkspace(): JSX.Element {
 
     if (contextChanged) {
       setActiveRunState(null);
+      setTargetObservationState(null);
       setExcludedDomains([]);
-      syncUrlParams({ runId: null, excludeDomains: null });
+      syncUrlParams({ runId: null, observationId: null, excludeDomains: null });
     } else if (nextContextKey) {
       setActiveRunState((curr) =>
+        curr && curr.contextKey === null ? { id: curr.id, contextKey: nextContextKey } : curr,
+      );
+      setTargetObservationState((curr) =>
         curr && curr.contextKey === null ? { id: curr.id, contextKey: nextContextKey } : curr,
       );
     }
@@ -980,10 +1008,38 @@ export function VisibilityWorkspace(): JSX.Element {
     const isSameRunRetry =
       runId === activeRunId && Boolean(runDetailError) && Boolean(activeBrandId);
     setActiveRunState({ id: runId, contextKey: currentContextKey });
+    setTargetObservationState(null);
     setObsEngineFilter('');
     setObsMentionFilter('all');
     setObsSentimentFilter('');
-    syncUrlParams({ runId });
+    syncUrlParams({ runId, observationId: null });
+    if (isSameRunRetry && activeBrandId) {
+      void loadRunDetail(activeBrandId, runId, activeMarket, contextSeqRef.current, false);
+    }
+  };
+
+  const handleSelectObservation = (observationId: string) => {
+    setTargetObservationState({ id: observationId, contextKey: currentContextKey });
+    syncUrlParams({ observationId });
+  };
+
+  const handleNavigateToObservation = ({
+    runId,
+    observationId,
+  }: {
+    runId: string;
+    observationId: string;
+  }) => {
+    const isSameRunRetry =
+      runId === activeRunId && Boolean(runDetailError) && Boolean(activeBrandId);
+    setActiveBrief(null);
+    setActiveTab('runs');
+    setActiveRunState({ id: runId, contextKey: currentContextKey });
+    setTargetObservationState({ id: observationId, contextKey: currentContextKey });
+    setObsEngineFilter('');
+    setObsMentionFilter('all');
+    setObsSentimentFilter('');
+    syncUrlParams({ tab: 'runs', runId, observationId });
     if (isSameRunRetry && activeBrandId) {
       void loadRunDetail(activeBrandId, runId, activeMarket, contextSeqRef.current, false);
     }
@@ -1302,8 +1358,9 @@ export function VisibilityWorkspace(): JSX.Element {
           feedback.notifySuccess('监测任务已删除');
           if (activeRunId === run.id) {
             setActiveRunState(null);
+            setTargetObservationState(null);
             setActiveRunDetail(null);
-            syncUrlParams({ runId: null });
+            syncUrlParams({ runId: null, observationId: null });
           }
           void loadRuns(
             activeBrandId,
@@ -1907,6 +1964,8 @@ export function VisibilityWorkspace(): JSX.Element {
             setObsMentionFilter('all');
             setObsSentimentFilter('');
           }}
+          selectedObservationId={targetObservationId}
+          onSelectObservation={handleSelectObservation}
           renderObservationAction={(obs) => {
             const notSuccess = obs.status !== 'SUCCESS';
             const emptyAnswer = !obs.answerText?.trim();
@@ -2095,6 +2154,7 @@ export function VisibilityWorkspace(): JSX.Element {
         onSave={handleSaveBrief}
         onDismiss={handleDismissBrief}
         onWrite={handleNavigateToStudioWithBrief}
+        onNavigateToObservation={handleNavigateToObservation}
       />
 
       {/* M4-B Anti-Scrape Pasted-Content Fallback Modal */}

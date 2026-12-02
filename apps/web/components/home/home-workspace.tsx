@@ -683,6 +683,13 @@ export function HomeWorkspace(): JSX.Element {
         onSave={handleSaveDrawerBrief}
         onDismiss={handleDismissDrawerBrief}
         onWrite={(savedBrief) => handleWriteBrief(savedBrief.id)}
+        onNavigateToObservation={({ runId, observationId }) => {
+          setDrawerOpen(false);
+          setDrawerBrief(null);
+          consoleCtx?.navigateWorkspace(
+            `/visibility?tab=runs&runId=${encodeURIComponent(runId)}&observationId=${encodeURIComponent(observationId)}`,
+          );
+        }}
       />
     </section>
   );
