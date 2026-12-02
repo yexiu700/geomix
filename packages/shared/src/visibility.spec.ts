@@ -1641,7 +1641,7 @@ describe('Issue #435 — citation URL/title cleaning, redirect unwrapping, long-
     expect(unwrapSearchRedirectUrl(ssrfRedirect)).toBe(ssrfRedirect);
   });
 
-  it('cleans duplicated, badge-prefixed, and truncated citation titles cleanly', () => {
+  it('cleans duplicated, badge-prefixed, JS-residue, and truncated citation titles cleanly', () => {
     expect(cleanCitationTitle('[1] 降噪耳机横评实测')).toBe('降噪耳机横评实测');
     expect(cleanCitationTitle('降噪耳机横评实测降噪耳机横评实测')).toBe('降噪耳机横评实测');
     expect(cleanCitationTitle('Best Quiet NAS Review | Best Quiet NAS Review')).toBe(
@@ -1650,12 +1650,30 @@ describe('Issue #435 — citation URL/title cleaning, redirect unwrapping, long-
     expect(cleanCitationTitle('Best Quiet 4-Bay Home NAS Guide Best Quiet 4-Bay Home...')).toBe(
       'Best Quiet 4-Bay Home NAS Guide',
     );
+    // Non-consecutive & ellipsis-separated duplicates (e.g. uavcoach.com)
+    expect(cleanCitationTitle('UAV Coach - Best DJI Drones 2026 - UAV Coach')).toBe(
+      'UAV Coach - Best DJI Drones 2026',
+    );
+    expect(
+      cleanCitationTitle(
+        'Best Drones for Beginners... - Best Drones for Beginners (2026) | UAV Coach',
+      ),
+    ).toBe('Best Drones for Beginners (2026) - UAV Coach');
+    expect(
+      cleanCitationTitle('Best Drones for Sale | UAV Coach | Best Drones for Sale | UAV Coach'),
+    ).toBe('Best Drones for Sale | UAV Coach');
+    // Truncated trailing fragments (e.g. pconline.com.cn "...- 问" / "- 问")
+    expect(cleanCitationTitle('大疆无人机怎么选...- 问')).toBe('大疆无人机怎么选');
+    expect(cleanCitationTitle('大疆无人机怎么选... - 问')).toBe('大疆无人机怎么选');
+    expect(cleanCitationTitle('大疆无人机怎么选 - 问')).toBe('大疆无人机怎么选');
+    expect(cleanCitationTitle('大疆无人机怎么选 - 问答')).toBe('大疆无人机怎么选 - 问答');
     expect(cleanCitationTitle('2026 旗舰耳机横向实测 - ')).toBe('2026 旗舰耳机横向实测');
     expect(cleanCitationTitle('2026 旗舰耳机横向实测（附参数')).toBe('2026 旗舰耳机横向实测');
+    expect(cleanCitationTitle('Best Drones &amp; Gimbals"); //-->')).toBe('Best Drones & Gimbals');
     expect(cleanCitationTitle('   ')).toBeNull();
   });
 
-  it('classifies expanded CN & GLOBAL long-tail ECOMMERCE and SOCIAL domains accurately', () => {
+  it('classifies expanded CN & GLOBAL long-tail ECOMMERCE, SOCIAL, and AUTHORITY domains accurately', () => {
     for (const url of [
       'https://www.bhphotovideo.com/c/product/123',
       'https://www.sweetwater.com/store/detail/xyz',
@@ -1669,8 +1687,19 @@ describe('Issue #435 — citation URL/title cleaning, redirect unwrapping, long-
       'https://www.v2ex.com/t/123456',
       'https://www.head-fi.org/showcase/model-x.1234/reviews',
       'https://www.avsforum.com/threads/home-nas.123/',
+      'https://mp.weixin.qq.com/s/keep-social-priority',
     ]) {
       expect(classifyCitationSource(url)).toBe('SOCIAL');
+    }
+    for (const url of [
+      'https://news.sohu.com/a/123456789_123456',
+      'https://uavcoach.com/best-drones-for-sale/',
+      'https://dronexl.co/2026/05/01/dji-mini-review/',
+      'https://dronedj.com/2026/05/01/dji-air-3s/',
+      'https://news.163.com/26/0501/12/ABC.html',
+      'https://news.qq.com/rain/a/20260501A0123400',
+    ]) {
+      expect(classifyCitationSource(url)).toBe('AUTHORITY');
     }
   });
 

@@ -4,6 +4,7 @@ import {
   AUTH_ERROR,
   CITATION_SOURCE_PRIORITY,
   classifyCitationSource,
+  cleanCitationTitle,
   normalizeVisibilityDomain,
   type CitationSourceKind,
   type NearMissItemDto,
@@ -513,7 +514,7 @@ export class VisibilityNearMissService {
       });
       const seenMs = (row.observation?.checkedAt ?? row.createdAt).getTime();
       const rowEngine = (row.engine || row.observation?.engine || '').trim();
-      const rowTitle = row.title?.trim() || null;
+      const rowTitle = cleanCitationTitle(row.title);
       const rowSnippet = row.snippet?.trim() || null;
 
       const displayUrl = cleanDisplayNearMissUrl(row.url) || row.url;
@@ -875,12 +876,13 @@ export class VisibilityNearMissService {
         const pos = typeof cite.position === 'number' && cite.position > 0 ? cite.position : 999;
 
         const citeDisplayUrl = cleanDisplayNearMissUrl(cite.url) || cite.url;
+        const cleanedCiteTitle = cleanCitationTitle(cite.title);
         const existing = bucket.nonOwnedCitations.get(citeKey);
         if (!existing) {
           bucket.nonOwnedCitations.set(citeKey, {
             url: citeDisplayUrl,
             domain,
-            title: cite.title?.trim() || null,
+            title: cleanedCiteTitle,
             snippet: cite.snippet?.trim() || null,
             sourceKind: resolvedKind,
             count: 1,
@@ -891,7 +893,7 @@ export class VisibilityNearMissService {
           existing.count += 1;
           existing.sourceKind = higherPrioritySourceKind(existing.sourceKind, resolvedKind);
           if (pos < existing.bestPosition) existing.bestPosition = pos;
-          if (!existing.title && cite.title?.trim()) existing.title = cite.title.trim();
+          if (!existing.title && cleanedCiteTitle) existing.title = cleanedCiteTitle;
           if (!existing.snippet && cite.snippet?.trim()) existing.snippet = cite.snippet.trim();
         }
       }

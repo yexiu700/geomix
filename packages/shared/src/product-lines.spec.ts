@@ -6,6 +6,7 @@ import {
   readProductLineMarketCompetitors,
   readProductLineMarketSeedPrompts,
   resolveEffectiveCategory,
+  resolveProductLineDisplayLabel,
   resolveProductLineLocalName,
   updateProductLineSchema,
 } from './product-lines';
@@ -164,5 +165,68 @@ describe('product-line JSON readers', () => {
         'GLOBAL',
       ),
     ).toEqual([{ name: 'EcoFlow', aliases: [], domains: ['ecoflow.com'] }]);
+  });
+
+  it('resolves localized product line display labels without leaking Chinese in GLOBAL market', () => {
+    expect(
+      resolveProductLineDisplayLabel(
+        {
+          name: '消费级航拍无人机',
+          localNamesJson: { GLOBAL: 'Consumer Drones' },
+          category: '航拍无人机',
+          localCategoriesJson: { GLOBAL: 'Aerial Drones' },
+        },
+        'GLOBAL',
+      ),
+    ).toBe('Consumer Drones');
+
+    expect(
+      resolveProductLineDisplayLabel(
+        {
+          name: '消费级航拍无人机',
+          localNamesJson: {},
+          category: '航拍无人机',
+          localCategoriesJson: { GLOBAL: 'Consumer Aerial Drones' },
+        },
+        'GLOBAL',
+      ),
+    ).toBe('Consumer Aerial Drones');
+
+    // Falls back to CN->EN mapped category when GLOBAL localNames/localCategories are unset
+    expect(
+      resolveProductLineDisplayLabel(
+        {
+          name: '消费级航拍无人机',
+          localNamesJson: {},
+          category: '消费级航拍无人机',
+          localCategoriesJson: {},
+        },
+        'GLOBAL',
+      ),
+    ).toBe('Consumer Aerial Drone');
+    expect(
+      resolveProductLineDisplayLabel(
+        {
+          name: '手持云台摄影',
+          localNamesJson: {},
+          category: '手持云台摄影',
+          localCategoriesJson: {},
+        },
+        'GLOBAL',
+      ),
+    ).toBe('Handheld Gimbal Camera');
+
+    // CN market retains Chinese name
+    expect(
+      resolveProductLineDisplayLabel(
+        {
+          name: '消费级航拍无人机',
+          localNamesJson: {},
+          category: '消费级航拍无人机',
+          localCategoriesJson: {},
+        },
+        'CN',
+      ),
+    ).toBe('消费级航拍无人机');
   });
 });

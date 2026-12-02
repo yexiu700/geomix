@@ -798,7 +798,7 @@ function isHiddenEngineValue(value: unknown): boolean {
   }
   if (value && typeof value === 'object') {
     const rec = value as Record<string, unknown>;
-    if (rec.hidden === true) return true;
+    if (rec.hidden === true || rec.disabled === true) return true;
     if (typeof rec.status === 'string') {
       const lower = rec.status.trim().toLowerCase();
       if (lower === 'disabled' || lower === 'hidden') return true;

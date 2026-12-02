@@ -275,9 +275,20 @@ export const AUTHORITY_CITATION_DOMAINS = [
   'people.com.cn',
   'cctv.com',
   'chinadaily.com.cn',
+  'chinanews.com.cn',
+  'chinanews.com',
   'gmw.cn',
+  'huanqiu.com',
   'thepaper.cn',
   'caixin.com',
+  'yicai.com',
+  'cls.cn',
+  'guancha.cn',
+  'sohu.com',
+  'sina.com.cn',
+  '163.com',
+  'qq.com',
+  'ifeng.com',
   '36kr.com',
   'huxiu.com',
   'tmtpost.com',
@@ -291,7 +302,7 @@ export const AUTHORITY_CITATION_DOMAINS = [
   'iso.org',
   'w3.org',
   'mozilla.org',
-  // CN tech/product review media (3C & hardware)
+  // CN tech/product/camera review media (3C, imaging & hardware)
   'sspai.com',
   'ithome.com',
   'pconline.com.cn',
@@ -313,10 +324,25 @@ export const AUTHORITY_CITATION_DOMAINS = [
   '52audio.com',
   'elecfans.com',
   'zhidx.com',
+  'xitek.com',
+  'fengniao.com',
   'eprice.com.tw',
   'eprice.com.hk',
   'kocpc.com.tw',
-  // GLOBAL editorial authority & review media (3C, PC, mobile, audio/TV, camera, smart home)
+  // GLOBAL editorial authority & review media (3C, PC, mobile, audio/TV, drone/camera, smart home, news)
+  'reuters.com',
+  'bloomberg.com',
+  'bbc.com',
+  'bbc.co.uk',
+  'theguardian.com',
+  'cnbc.com',
+  'wsj.com',
+  'ft.com',
+  'apnews.com',
+  'businessinsider.com',
+  'fastcompany.com',
+  'technologyreview.com',
+  'scientificamerican.com',
   'techradar.com',
   'wirecutter.com',
   'nytimes.com',
@@ -357,6 +383,7 @@ export const AUTHORITY_CITATION_DOMAINS = [
   'pocket-lint.com',
   'expertreviews.co.uk',
   'which.co.uk',
+  't3.com',
   'techpowerup.com',
   'guru3d.com',
   'tweaktown.com',
@@ -397,6 +424,28 @@ export const AUTHORITY_CITATION_DOMAINS = [
   'petapixel.com',
   'fstoppers.com',
   'imaging-resource.com',
+  'cined.com',
+  'newsshooter.com',
+  'nofilmschool.com',
+  'diyphotography.net',
+  'digitalcameraworld.com',
+  'amateurphotographer.com',
+  'cameralabs.com',
+  'photographyblog.com',
+  'popphoto.com',
+  'uavcoach.com',
+  'dronexl.co',
+  'dronedj.com',
+  'droneblog.com',
+  'heliguy.com',
+  'thedronegirl.com',
+  'dronelife.com',
+  'dronerush.com',
+  'commercialuavnews.com',
+  'outdoorgearlab.com',
+  'dcrainmaker.com',
+  'runnersworld.com',
+  'bikeradar.com',
   'reviewed.com',
   'the-ambient.com',
   'staceyoniot.com',
@@ -710,15 +759,27 @@ export function normalizeCitationUrl(rawUrl: string): string {
 
 const CITATION_TITLE_SPLIT_SEP_RE = /\s+(?:[-—–|_·/])\s+|\s*[—–|]\s*/;
 
-function stripTitleEllipsis(raw: string): string {
-  return raw.replace(/(?:\.{2,}|…+)\s*$/u, '').trim();
+function stripTitleEllipsisAndSeps(raw: string): string {
+  return raw
+    .replace(/[\s\-—–|_·/:：,，、]+$/u, '')
+    .replace(/(?:\.{2,}|…+)\s*$/u, '')
+    .replace(/[\s\-—–|_·/:：,，、]+$/u, '')
+    .trim();
+}
+
+function decodeBasicTitleEntities(raw: string): string {
+  return raw
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#(?:39|x27);|&apos;/gi, "'")
+    .replace(/&nbsp;/gi, ' ');
 }
 
 function collapseDuplicatedTitle(title: string): string {
   let current = title.trim();
   if (current.length < 4) return current;
 
-  // 1. Exact adjacent repetition without separator (e.g. "开放式耳机推荐开放式耳机推荐")
+  // 1. Exact adjacent repetition without separator or with a single whitespace/punctuation separator
   if (current.length >= 8 && current.length % 2 === 0) {
     const half = current.length / 2;
     const left = current.slice(0, half).trim();
@@ -727,8 +788,19 @@ function collapseDuplicatedTitle(title: string): string {
       current = left;
     }
   }
+  if (current.length >= 9) {
+    const mid = Math.floor(current.length / 2);
+    const sepChar = current[mid];
+    if (sepChar && /[\s:：\-—–|/]/.test(sepChar)) {
+      const left = current.slice(0, mid).trim();
+      const right = current.slice(mid + 1).trim();
+      if (left.length >= 4 && left.toLowerCase() === right.toLowerCase()) {
+        current = left;
+      }
+    }
+  }
 
-  // 2. Separator-delimited segments: drop consecutive identical segments or truncated prefix duplicates
+  // 2. Separator-delimited segments: drop consecutive OR non-consecutive duplicate/prefix-truncated segments
   const parts = current
     .split(CITATION_TITLE_SPLIT_SEP_RE)
     .map((part) => part.trim())
@@ -736,39 +808,54 @@ function collapseDuplicatedTitle(title: string): string {
 
   if (parts.length >= 2) {
     const deduped: string[] = [];
+    const dedupedNorms: string[] = [];
     for (const part of parts) {
-      const prev = deduped[deduped.length - 1];
-      if (!prev) {
-        deduped.push(part);
-        continue;
-      }
-      const prevNorm = stripTitleEllipsis(prev).toLowerCase();
-      const curNorm = stripTitleEllipsis(part).toLowerCase();
+      const curNorm = stripTitleEllipsisAndSeps(part).toLowerCase();
       if (!curNorm) continue;
-      if (prevNorm === curNorm) {
-        // Keep the non-truncated version if one had trailing ellipsis
-        if (part.length > prev.length && !part.endsWith('...') && !part.endsWith('…')) {
-          deduped[deduped.length - 1] = part;
+
+      let matchedIndex = -1;
+      for (let i = 0; i < dedupedNorms.length; i += 1) {
+        const existingNorm = dedupedNorms[i]!;
+        if (existingNorm === curNorm) {
+          matchedIndex = i;
+          break;
+        }
+        if (curNorm.length >= 6 && existingNorm.startsWith(curNorm)) {
+          matchedIndex = i;
+          break;
+        }
+        if (existingNorm.length >= 6 && curNorm.startsWith(existingNorm)) {
+          matchedIndex = i;
+          break;
+        }
+      }
+
+      if (matchedIndex >= 0) {
+        const existing = deduped[matchedIndex]!;
+        const existingNorm = dedupedNorms[matchedIndex]!;
+        const curHasEllipsis = /(?:\.{2,}|…+)\s*$/u.test(part);
+        const existingHasEllipsis = /(?:\.{2,}|…+)\s*$/u.test(existing);
+        if (
+          (curNorm.length > existingNorm.length ||
+            (curNorm.length === existingNorm.length && existingHasEllipsis && !curHasEllipsis)) &&
+          !curHasEllipsis
+        ) {
+          deduped[matchedIndex] = part;
+          dedupedNorms[matchedIndex] = curNorm;
         }
         continue;
       }
-      if (curNorm.length >= 6 && prevNorm.startsWith(curNorm)) {
-        // Second segment is a truncated repeat of the first
-        continue;
-      }
-      if (prevNorm.length >= 6 && curNorm.startsWith(prevNorm)) {
-        // First segment was a truncated repeat of the fuller second segment
-        deduped[deduped.length - 1] = part;
-        continue;
-      }
+
       deduped.push(part);
+      dedupedNorms.push(curNorm);
     }
     if (deduped.length < parts.length) {
       current = deduped.join(' - ');
     }
   }
 
-  // 3. Space-delimited or adjacent prefix repeat with truncation (e.g. "Best NAS Guide Best NAS..." or "标题 标题...")
+  // 3. Space-delimited or arbitrary-separator prefix repeat with truncation
+  //    e.g. "Best NAS Guide Best NAS...", "Best DJI Drones... - Best DJI Drones (2026) | UAV Coach"
   const lower = current.toLowerCase();
   const anchorLen = Math.min(8, Math.floor(lower.length / 2));
   if (anchorLen >= 6) {
@@ -777,11 +864,11 @@ function collapseDuplicatedTitle(title: string): string {
     if (secondIdx >= anchorLen) {
       const head = current.slice(0, secondIdx).trim();
       const tail = current.slice(secondIdx).trim();
-      const headNorm = stripTitleEllipsis(head).toLowerCase();
-      const tailNorm = stripTitleEllipsis(tail).toLowerCase();
+      const headNorm = stripTitleEllipsisAndSeps(head).toLowerCase();
+      const tailNorm = stripTitleEllipsisAndSeps(tail).toLowerCase();
       if (headNorm.length >= 6 && tailNorm.length >= 6) {
         if (headNorm.startsWith(tailNorm)) {
-          current = head;
+          current = head.replace(/[\s\-—–|_·/:：]+$/u, '').trim() || head;
         } else if (tailNorm.startsWith(headNorm)) {
           current = tail;
         }
@@ -793,13 +880,14 @@ function collapseDuplicatedTitle(title: string): string {
 }
 
 /**
- * 清洗引文标题：折叠空白与控制符、去除前置引用编号、去重前后重复拼接/截断复述片段、
- * 剥离末尾残留分隔符与未闭合括号，并限制最大长度为 300 字符。
+ * 清洗引文标题：折叠空白与控制符、解码常见实体并剔除脚本/注释残渣、去除前置引用编号、
+ * 去重前后重复拼接/截断复述片段、剥离末尾截断残片（如 `...- 问`）与未闭合括号，并限制最大长度为 300 字符。
  */
 export function cleanCitationTitle(rawTitle: string | null | undefined): string | null {
   if (typeof rawTitle !== 'string') return null;
-  let cleaned = rawTitle
+  let cleaned = decodeBasicTitleEntities(rawTitle)
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/(?:["']\s*\)\s*;?\s*)?(?:\/\/\s*)?-->\s*$/u, '')
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return null;
@@ -810,9 +898,11 @@ export function cleanCitationTitle(rawTitle: string | null | undefined): string 
 
   cleaned = collapseDuplicatedTitle(cleaned);
 
-  // Strip dangling truncation separators & unmatched trailing opening-bracket fragments
+  // Strip dangling truncation fragments & unmatched trailing opening-bracket fragments
   for (let pass = 0; pass < 3; pass += 1) {
-    const next = cleaned
+    let next = cleaned
+      // e.g. "大疆无人机怎么选...- 问" / "大疆评测… - PCon"
+      .replace(/(?:\.{2,}|…+)\s*[-—–|_·/:：]\s*[^\s]{1,8}$/u, '')
       .replace(/[\s\-—–|_/:：,，、]+$/u, '')
       .replace(/[（(\[【「《“][^）)\]】」》”]{0,24}$/u, (fragment) => {
         const open = fragment[0];
@@ -833,9 +923,18 @@ export function cleanCitationTitle(rawTitle: string | null | undefined): string 
         return fragment.includes(close) ? fragment : '';
       })
       .trim();
+
+    // Strip dangling separator + single truncated CJK character at end (e.g. "大疆无人机怎么选 - 问" / "- 太...")
+    const singleCjkTailMatch = next.match(/^(.*?)\s*[-—–|_]\s*\p{Script=Han}(?:\.{2,}|…+)?$/u);
+    if (singleCjkTailMatch && Array.from(singleCjkTailMatch[1]!.trim()).length >= 4) {
+      next = singleCjkTailMatch[1]!.trim();
+    }
+
     if (next === cleaned) break;
     cleaned = next;
   }
+
+  cleaned = collapseDuplicatedTitle(cleaned);
 
   if (!cleaned) return null;
   const chars = Array.from(cleaned);

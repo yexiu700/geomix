@@ -2,6 +2,7 @@
 
 import {
   formatShanghaiDateTime,
+  resolveEffectiveCategory,
   type BrandFactRecord,
   type BrandFactsResponse,
   type BrandMediaAssetRecord,
@@ -446,7 +447,9 @@ export function BrandsWorkspace() {
               {activeBrandMarket?.localBrandName?.trim() || activeBrand.name}
             </Tag>
             <Tag className="gm-brand-header-tag">
-              {activeBrandMarket?.localCategory?.trim() || activeBrand.category}
+              {activeBrandMarket
+                ? resolveEffectiveCategory(activeBrand, activeBrandMarket)
+                : activeBrand.category}
             </Tag>
             <StatusBadge
               tone="neutral"
