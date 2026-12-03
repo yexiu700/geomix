@@ -46,6 +46,7 @@ function makeObs(overrides: Partial<BriefSignalObservation> = {}): BriefSignalOb
         { name: 'CompA', mentioned: true, position: 1 },
         { name: 'CompB', mentioned: true, position: 2 },
       ] as unknown as BriefSignalObservation['competitorHits']),
+    ...(overrides.rawMetaJson !== undefined ? { rawMetaJson: overrides.rawMetaJson } : {}),
     fanOutQueries: overrides.fanOutQueries ?? ['静音NAS', '四盘位功耗', '家庭私有云'],
     citations: overrides.citations ?? [],
   };
@@ -217,6 +218,48 @@ describe('BriefsAutoGeneratorService & briefs.mapper unit tests', () => {
     expect(candidates).toHaveLength(1);
     expect(candidates[0]!.sourceType).toBe('MANUAL');
     expect(candidates[0]!.priorityScore).toBe(55);
+  });
+
+  it('skips google_aio no_ai_overview observations so they never generate false AUTO_GAP briefs (#359)', () => {
+    const onlyNoAio = clusterVisibilityRunCandidates({
+      observations: [
+        makeObs({
+          id: 'obs_only_no_aio',
+          engine: 'google_aio',
+          promptText: 'Best portable monitor for Switch',
+          answerText: '[NO_AI_OVERVIEW] 该查询未触发 Google AI Overview。',
+          brandMentioned: false,
+          rawMetaJson: { aiOverviewTriggered: false },
+          citations: [],
+        }),
+      ],
+    });
+    expect(onlyNoAio).toEqual([]);
+
+    const mixedEngines = clusterVisibilityRunCandidates({
+      observations: [
+        makeObs({
+          id: 'obs_hit_1',
+          engine: 'chatgpt',
+          promptText: 'Best quiet 4-bay NAS 2026',
+          brandMentioned: true,
+          brandPosition: 1,
+          brandSentiment: 'positive',
+          citations: [],
+        }),
+        makeObs({
+          id: 'obs_no_aio_2',
+          engine: 'google_aio',
+          promptText: 'Best quiet 4-bay NAS 2026',
+          answerText: 'Fallback placeholder text',
+          brandMentioned: false,
+          rawMetaJson: { aiOverviewTriggered: false },
+          citations: [],
+        }),
+      ],
+    });
+    expect(mixedEngines.some((c) => c.sourceType === 'AUTO_GAP')).toBe(false);
+    expect(mixedEngines[0]?.sourceObservationIds).toEqual(['obs_hit_1']);
   });
 
   it('degrades gracefully when citations are empty (D16) and enforces CN vs GLOBAL language/channel isolation', () => {

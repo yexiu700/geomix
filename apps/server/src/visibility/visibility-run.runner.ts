@@ -4,6 +4,7 @@ import {
   QUEUE_TENANT_LIMIT,
   classifyCitationSource,
   cleanCitationTitle,
+  detectNoAiOverview,
   isNoiseCitationUrl,
   normalizeCitationUrl,
   normalizeFanOutQueries,
@@ -360,108 +361,144 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
         await this.engineHealth.recordObservationSuccess(obs.engine);
       }
 
-      const fanOutQueries = normalizeFanOutQueries(collected.fanOutQueries, obs.promptText);
+      const noAnswerReason = detectNoAiOverview({
+        engine: obs.engine,
+        answerText: collected.answerText,
+        rawMeta: collected.rawMeta,
+      });
 
-      const classifiedCitations: Array<{
-        url: string;
-        domain: string;
-        title: string | null;
-        snippet: string | null;
-        sourceKind: CitationSourceKind;
-        position: number;
-      }> = [];
+      let persisted: 'saved' | 'cancelled';
+      if (noAnswerReason === 'no_ai_overview') {
+        const rawMetaJson = sanitizeObservationRawMeta({
+          ...(collected.rawMeta ?? {}),
+          aiOverviewTriggered: false,
+        });
+        persisted = await this.persistObservationSuccess({
+          tenantId,
+          brandId: run.brandId,
+          brandMarketId: run.brandMarketId,
+          runId: run.id,
+          observationId: obs.id,
+          engine: obs.engine,
+          collectorKind: collected.collectorKind,
+          answerText: collected.answerText,
+          brandMentioned: false,
+          brandPosition: null,
+          brandSentiment: null,
+          brandPassage: null,
+          competitorHits: [] as unknown as Prisma.InputJsonValue,
+          fanOutQueries: [],
+          rawMetaJson: rawMetaJson as Prisma.InputJsonValue | null,
+          judgeModel: null,
+          tokensIn: 0,
+          tokensOut: 0,
+          citations: [],
+          retrievedSources: [],
+        });
+      } else {
+        const fanOutQueries = normalizeFanOutQueries(collected.fanOutQueries, obs.promptText);
 
-      const seenCitationUrls = new Set<string>();
-      for (const item of collected.citations) {
-        if (isNoiseCitationUrl(item.url)) continue;
-        const cleanedUrl = normalizeCitationUrl(item.url);
-        if (!cleanedUrl || isNoiseCitationUrl(cleanedUrl) || seenCitationUrls.has(cleanedUrl)) {
-          continue;
+        const classifiedCitations: Array<{
+          url: string;
+          domain: string;
+          title: string | null;
+          snippet: string | null;
+          sourceKind: CitationSourceKind;
+          position: number;
+        }> = [];
+
+        const seenCitationUrls = new Set<string>();
+        for (const item of collected.citations) {
+          if (isNoiseCitationUrl(item.url)) continue;
+          const cleanedUrl = normalizeCitationUrl(item.url);
+          if (!cleanedUrl || isNoiseCitationUrl(cleanedUrl) || seenCitationUrls.has(cleanedUrl)) {
+            continue;
+          }
+          const domain = normalizeVisibilityDomain(cleanedUrl);
+          if (!domain) continue;
+          seenCitationUrls.add(cleanedUrl);
+          const sourceKind = classifyCitationSource(cleanedUrl, {
+            ownedDomains,
+            competitorDomains,
+          });
+          classifiedCitations.push({
+            url: cleanedUrl,
+            domain,
+            title: cleanCitationTitle(item.title),
+            snippet: item.snippet ?? null,
+            sourceKind,
+            position: classifiedCitations.length + 1,
+          });
         }
-        const domain = normalizeVisibilityDomain(cleanedUrl);
-        if (!domain) continue;
-        seenCitationUrls.add(cleanedUrl);
-        const sourceKind = classifyCitationSource(cleanedUrl, {
+
+        const judged = await this.judge.evaluate({
+          tenantId,
+          promptText: obs.promptText,
+          engine: obs.engine,
+          answerText: collected.answerText,
+          citations: classifiedCitations.map((cite) => ({
+            url: cite.url,
+            title: cite.title,
+            snippet: cite.snippet,
+          })),
+          profile: {
+            brandName: run.brandMarket.localBrandName,
+            brandAliases,
+            ownedDomains,
+            competitors,
+          },
+          idempotencyKey: `vis-jdg:${obs.id}`,
+        });
+
+        const directShoppingCards = extractShoppingCardsFromCitations(collected.citations);
+        const shoppingCards =
+          directShoppingCards.length > 0
+            ? [
+                ...(Array.isArray(collected.rawMeta?.shoppingCards)
+                  ? collected.rawMeta.shoppingCards
+                  : []),
+                ...directShoppingCards,
+              ]
+            : undefined;
+        const discoveredCompetitors = judged.discoveredCompetitors ?? [];
+        const rawMetaInput =
+          collected.rawMeta || shoppingCards || discoveredCompetitors.length > 0
+            ? {
+                ...(collected.rawMeta ?? {}),
+                ...(shoppingCards ? { shoppingCards } : {}),
+                ...(discoveredCompetitors.length > 0 ? { discoveredCompetitors } : {}),
+              }
+            : undefined;
+        const rawMetaJson = sanitizeObservationRawMeta(rawMetaInput);
+        const retrievedSources = parseRetrievedSourcesFromRawMeta(collected.rawMeta, {
+          citations: classifiedCitations,
           ownedDomains,
           competitorDomains,
         });
-        classifiedCitations.push({
-          url: cleanedUrl,
-          domain,
-          title: cleanCitationTitle(item.title),
-          snippet: item.snippet ?? null,
-          sourceKind,
-          position: classifiedCitations.length + 1,
+
+        persisted = await this.persistObservationSuccess({
+          tenantId,
+          brandId: run.brandId,
+          brandMarketId: run.brandMarketId,
+          runId: run.id,
+          observationId: obs.id,
+          engine: obs.engine,
+          collectorKind: collected.collectorKind,
+          answerText: collected.answerText,
+          brandMentioned: judged.brandMentioned,
+          brandPosition: judged.brandPosition,
+          brandSentiment: judged.brandSentiment,
+          brandPassage: judged.brandPassage,
+          competitorHits: judged.competitorHits as unknown as Prisma.InputJsonValue,
+          fanOutQueries,
+          rawMetaJson: rawMetaJson as Prisma.InputJsonValue | null,
+          judgeModel: judged.judgeModel,
+          tokensIn: judged.tokensIn,
+          tokensOut: judged.tokensOut,
+          citations: classifiedCitations,
+          retrievedSources,
         });
       }
-
-      const judged = await this.judge.evaluate({
-        tenantId,
-        promptText: obs.promptText,
-        engine: obs.engine,
-        answerText: collected.answerText,
-        citations: classifiedCitations.map((cite) => ({
-          url: cite.url,
-          title: cite.title,
-          snippet: cite.snippet,
-        })),
-        profile: {
-          brandName: run.brandMarket.localBrandName,
-          brandAliases,
-          ownedDomains,
-          competitors,
-        },
-        idempotencyKey: `vis-jdg:${obs.id}`,
-      });
-
-      const directShoppingCards = extractShoppingCardsFromCitations(collected.citations);
-      const shoppingCards =
-        directShoppingCards.length > 0
-          ? [
-              ...(Array.isArray(collected.rawMeta?.shoppingCards)
-                ? collected.rawMeta.shoppingCards
-                : []),
-              ...directShoppingCards,
-            ]
-          : undefined;
-      const discoveredCompetitors = judged.discoveredCompetitors ?? [];
-      const rawMetaInput =
-        collected.rawMeta || shoppingCards || discoveredCompetitors.length > 0
-          ? {
-              ...(collected.rawMeta ?? {}),
-              ...(shoppingCards ? { shoppingCards } : {}),
-              ...(discoveredCompetitors.length > 0 ? { discoveredCompetitors } : {}),
-            }
-          : undefined;
-      const rawMetaJson = sanitizeObservationRawMeta(rawMetaInput);
-      const retrievedSources = parseRetrievedSourcesFromRawMeta(collected.rawMeta, {
-        citations: classifiedCitations,
-        ownedDomains,
-        competitorDomains,
-      });
-
-      const persisted = await this.persistObservationSuccess({
-        tenantId,
-        brandId: run.brandId,
-        brandMarketId: run.brandMarketId,
-        runId: run.id,
-        observationId: obs.id,
-        engine: obs.engine,
-        collectorKind: collected.collectorKind,
-        answerText: collected.answerText,
-        brandMentioned: judged.brandMentioned,
-        brandPosition: judged.brandPosition,
-        brandSentiment: judged.brandSentiment,
-        brandPassage: judged.brandPassage,
-        competitorHits: judged.competitorHits as unknown as Prisma.InputJsonValue,
-        fanOutQueries,
-        rawMetaJson: rawMetaJson as Prisma.InputJsonValue | null,
-        judgeModel: judged.judgeModel,
-        tokensIn: judged.tokensIn,
-        tokensOut: judged.tokensOut,
-        citations: classifiedCitations,
-        retrievedSources,
-      });
 
       if (persisted === 'cancelled') {
         await this.finalizeIfComplete(tenantId, run.id);
@@ -539,7 +576,7 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
     competitorHits: Prisma.InputJsonValue;
     fanOutQueries: string[];
     rawMetaJson: Prisma.InputJsonValue | null;
-    judgeModel: string;
+    judgeModel: string | null;
     tokensIn: number;
     tokensOut: number;
     citations: ReadonlyArray<{

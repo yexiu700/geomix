@@ -2253,4 +2253,95 @@ describe('VisibilityWorkspace 3-Tab dual-market UI', () => {
     expect(within(shopSection).queryByTestId('citation-counter-btn')).toBeNull();
     expect(within(shopSection).queryByText('反制重写')).toBeNull();
   });
+
+  it('excludes google_aio no_ai_overview from 未提及本品牌 filter and disables 生成意见 button (#359)', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/visibility?brandId=brand_dual_1&market=GLOBAL&tab=runs&runId=run_global_no_aio',
+    );
+    useWorkspaceStore.setState({
+      brands: [DUAL_BRAND],
+      brandsLoading: false,
+      brandsLoaded: true,
+      brandsError: null,
+      activeBrandId: 'brand_dual_1',
+      activeMarket: 'GLOBAL',
+      contextEpoch: 1,
+    });
+
+    const noAioRunDetail: VisibilityRunDetailRecord = {
+      ...SAMPLE_RUN_DETAIL,
+      id: 'run_global_no_aio',
+      market: 'GLOBAL',
+      engines: ['chatgpt', 'google_aio'],
+      observations: [
+        {
+          ...SAMPLE_RUN_DETAIL.observations[0]!,
+          id: 'obs_no_aio_1',
+          runId: 'run_global_no_aio',
+          engine: 'google_aio',
+          status: 'SUCCESS',
+          answerText: '[NO_AI_OVERVIEW] 该查询未触发 Google AI Overview。',
+          brandMentioned: false,
+          brandPosition: null,
+          brandSentiment: null,
+          brandPassage: null,
+          noAnswerReason: 'no_ai_overview',
+          competitorHits: [],
+          citations: [],
+        },
+        {
+          ...SAMPLE_RUN_DETAIL.observations[0]!,
+          id: 'obs_real_miss_1',
+          runId: 'run_global_no_aio',
+          engine: 'chatgpt',
+          status: 'SUCCESS',
+          answerText: 'Only Synology is recommended for quiet home NAS.',
+          brandMentioned: false,
+          brandPosition: null,
+          brandSentiment: null,
+          brandPassage: null,
+          competitorHits: [],
+          citations: [],
+        },
+      ],
+    };
+
+    vi.spyOn(visibilityApi, 'fetchVisibilityOverview').mockResolvedValue(GLOBAL_OVERVIEW_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityEngines').mockResolvedValue(GLOBAL_ENGINES_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityRuns').mockResolvedValue({
+      ...SAMPLE_RUNS_RES,
+      items: [{ ...SAMPLE_RUNS_RES.items[0]!, id: 'run_global_no_aio', market: 'GLOBAL' }],
+    });
+    vi.spyOn(visibilityApi, 'fetchVisibilityRunDetail').mockResolvedValue(noAioRunDetail);
+    vi.spyOn(visibilityApi, 'fetchVisibilityCitations').mockResolvedValue(SAMPLE_CITATIONS_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityOpportunities').mockResolvedValue(SAMPLE_OPPS_RES);
+    vi.spyOn(briefsApi, 'fetchBriefs').mockResolvedValue({ total: 0, items: [] });
+
+    render(
+      <ConsoleProvider value={makeConsoleContext()}>
+        <VisibilityWorkspace />
+      </ConsoleProvider>,
+    );
+
+    // Default 'all' view selects obs_no_aio_1: shows neutral badge & disabled 生成意见 button
+    const card = await screen.findByTestId('observation-card-obs_no_aio_1');
+    expect(within(card).getByTestId('obs-no-ai-overview-pill').textContent).toBe(
+      '未触发 AI Overview',
+    );
+    const briefBtn = within(card).getByTestId('answer-brief-btn') as HTMLButtonElement;
+    expect(briefBtn.disabled).toBe(true);
+
+    // Switching mention filter to 'unmentioned' MUST exclude obs_no_aio_1 and keep only obs_real_miss_1
+    const mentionSelect = screen.getByLabelText('筛选提及状态') as HTMLSelectElement;
+    fireEvent.change(mentionSelect, { target: { value: 'unmentioned' } });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('observation-card-obs_real_miss_1')).toBeTruthy();
+    });
+    const listBox = screen.getByRole('listbox', { name: '观测明细列表' });
+    expect(within(listBox).getAllByRole('option')).toHaveLength(1);
+    expect(within(listBox).queryByText('未触发 AI Overview')).toBeNull();
+  });
 });

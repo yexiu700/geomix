@@ -837,6 +837,55 @@ describe('buildGeoRoiReportSummary pure aggregation (#369)', () => {
     expect(legacy.byEngine[0]?.mrrScore).toBeUndefined();
   });
 
+  it('excludes google_aio no_ai_overview from ROI report totalObservations, mentionRate, and Wilson trials (#359)', () => {
+    const summary = buildGeoRoiReportSummary({
+      brandMarket: {
+        localBrandName: 'AstraVault',
+        aliases: [],
+        ownedDomains: ['astravault.example'],
+        competitors: [],
+      },
+      observations: [
+        ...(['chatgpt', 'perplexity', 'gemini', 'claude'] as const).map((engine, idx) => ({
+          id: `obs_roi_${idx}`,
+          engine,
+          promptText: 'Best quiet 4-bay NAS',
+          status: 'SUCCESS',
+          collectorKind: 'remote_scraper',
+          answerText: '1. AstraVault X4 Pro leads silent home NAS.',
+          brandMentioned: true,
+          brandPosition: 1,
+          createdAt: new Date('2026-10-10T00:00:00Z'),
+          citations: [],
+        })),
+        {
+          id: 'obs_roi_no_aio',
+          engine: 'google_aio',
+          promptText: 'Best quiet 4-bay NAS',
+          status: 'SUCCESS',
+          collectorKind: 'remote_scraper',
+          answerText: '[NO_AI_OVERVIEW] 该查询未触发 Google AI Overview。',
+          brandMentioned: false,
+          brandPosition: null,
+          rawMetaJson: { aiOverviewTriggered: false },
+          createdAt: new Date('2026-10-10T00:00:00Z'),
+          citations: [],
+        },
+      ],
+      uncitedRetrievedSources: [],
+      nearMissBoostBriefs: [],
+      periodPublishRecords: [],
+      periodCompletedSchedules: [],
+      pointLogs: [],
+    });
+
+    expect(summary.overview.totalObservations).toBe(4);
+    expect(summary.overview.mentionHits).toBe(4);
+    expect(summary.overview.mentionRate).toBe(1);
+    expect(summary.overview.mentionWilson.trials).toBe(4);
+    expect(summary.byEngine.find((e) => e.engine === 'google_aio')).toBeUndefined();
+  });
+
   it("sanitizes export filenames per RFC 5987 (encodes !'()*, strips .. and DEL) and formats UTC calendar dates without off-by-one shift (#369 iter2)", () => {
     expect(formatUtcDate('2026-10-01T00:00:00.000Z')).toBe('2026-10-01');
     expect(formatUtcDate('2026-10-31T23:59:59.999Z')).toBe('2026-10-31');

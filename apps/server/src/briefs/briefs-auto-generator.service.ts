@@ -11,6 +11,7 @@ import {
   compareGeoBriefPriority,
   computeGeoBriefPriorityScore,
   filterRelevantFanOutQueries,
+  isNoAiOverviewObservation,
   isNoiseCitationUrl,
   isNonCounterableCitationUrl,
   normalizeFanOutQueries,
@@ -133,10 +134,11 @@ export function clusterVisibilityRunCandidates(input: {
 }): AutoBriefCandidate[] {
   const maxCandidates = Math.max(1, Math.min(10, input.maxCandidates ?? MAX_AUTO_BRIEFS_PER_RUN));
   const fallbackCompetitors = input.fallbackCompetitors ?? [];
-  if (input.observations.length === 0) return [];
+  const effectiveObservations = input.observations.filter((obs) => !isNoAiOverviewObservation(obs));
+  if (effectiveObservations.length === 0) return [];
 
   const groups = new Map<string, BriefSignalObservation[]>();
-  for (const obs of input.observations) {
+  for (const obs of effectiveObservations) {
     const key = normalizePromptKey(obs.promptText);
     const list = groups.get(key) ?? [];
     list.push(obs);
@@ -350,10 +352,10 @@ export function clusterVisibilityRunCandidates(input: {
   const dedupedRunFanOuts = normalizeFanOutQueries(allFanOuts);
   const hasFanOutCandidate = candidates.some((c) => c.sourceType === 'FANOUT_CLUSTER');
   if (!hasFanOutCandidate && dedupedRunFanOuts.length >= 3) {
-    const uncoveredObs = input.observations.filter(
+    const uncoveredObs = effectiveObservations.filter(
       (o) => !coveredPromptKeys.has(normalizePromptKey(o.promptText)),
     );
-    const seedObs = uncoveredObs.length > 0 ? uncoveredObs : [...input.observations];
+    const seedObs = uncoveredObs.length > 0 ? uncoveredObs : [...effectiveObservations];
     const seedPrompt = seedObs[0]!.promptText.trim();
     const seedCompetitors = collectCompetitorFocus(seedObs, fallbackCompetitors);
     const relevantRunFanOuts = filterRelevantFanOutQueries(dedupedRunFanOuts, seedPrompt, {
@@ -382,9 +384,9 @@ export function clusterVisibilityRunCandidates(input: {
 
   // Fallback consolidation brief if all observations were already #1 positive with owned citations
   if (candidates.length === 0) {
-    const firstObs = input.observations[0]!;
+    const firstObs = effectiveObservations[0]!;
     const firstPrompt = firstObs.promptText.trim();
-    const fallbackCompFocus = collectCompetitorFocus(input.observations, fallbackCompetitors);
+    const fallbackCompFocus = collectCompetitorFocus(effectiveObservations, fallbackCompetitors);
     const relevantFallbackFanOuts = filterRelevantFanOutQueries(dedupedRunFanOuts, firstPrompt, {
       brandName: input.brandName,
       competitorNames: fallbackCompFocus,
@@ -399,13 +401,13 @@ export function clusterVisibilityRunCandidates(input: {
         fanOutCount: relevantFallbackFanOuts.length,
       }),
       targetPrompt: firstPrompt,
-      sourceObservationIds: input.observations.map((o) => o.id),
+      sourceObservationIds: effectiveObservations.map((o) => o.id),
       sourceCitationUrl: null,
       sourceCitationTitle: null,
       competitorFocus: fallbackCompFocus,
       targetFanOuts: relevantFallbackFanOuts.slice(0, 8),
-      observations: [...input.observations],
-      citations: input.observations.flatMap((o) => o.citations),
+      observations: [...effectiveObservations],
+      citations: effectiveObservations.flatMap((o) => o.citations),
     });
   }
 
@@ -710,6 +712,7 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
         brandPosition: obs.brandPosition,
         brandSentiment: obs.brandSentiment,
         competitorHits: obs.competitorHits,
+        rawMetaJson: obs.rawMetaJson,
         fanOutQueries: obs.fanOutQueries,
         citations: obs.citations.map((c) => {
           const reclassified = classifyCitationSource(c.url || c.domain, {

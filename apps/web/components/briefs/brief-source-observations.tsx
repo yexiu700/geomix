@@ -1,7 +1,11 @@
 'use client';
 
 import type { GeoBriefObservationsResponse, VisibilityObservationRecord } from '@geomix/shared';
-import { formatShanghaiDateTime, isVisibilitySentiment } from '@geomix/shared';
+import {
+  formatShanghaiDateTime,
+  isNoAiOverviewObservation,
+  isVisibilitySentiment,
+} from '@geomix/shared';
 import { Button, Skeleton } from 'antd';
 import type { JSX } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -25,6 +29,7 @@ export type BriefSourceObservationsProps = {
 };
 
 function observationConcernRank(obs: VisibilityObservationRecord): [number, number] {
+  if (isNoAiOverviewObservation(obs)) return [5, 0];
   if (obs.brandSentiment === 'negative') return [0, -(obs.brandPosition ?? 999)];
   if (obs.brandSentiment === 'mixed') return [1, -(obs.brandPosition ?? 999)];
   if (!obs.brandMentioned) return [2, 0];
@@ -162,6 +167,7 @@ export function BriefSourceObservations({
   const showDifferentPrompt =
     normalizedObsPrompt.length > 0 && normalizedObsPrompt !== normalizedBriefPrompt;
   const targetRunId = selectedObs.runId || data.sourceRunId;
+  const selectedObsIsNoAiOverview = isNoAiOverviewObservation(selectedObs);
 
   return (
     <div className="gm-brief-obs-panel" data-testid="brief-source-observations-panel">
@@ -169,8 +175,10 @@ export function BriefSourceObservations({
       <div className="gm-brief-obs-tabs" role="tablist" aria-label="原始观测引擎">
         {items.map((obs) => {
           const active = obs.id === selectedObs.id;
-          const statusDotClass =
-            obs.brandSentiment === 'negative'
+          const isNoAio = isNoAiOverviewObservation(obs);
+          const statusDotClass = isNoAio
+            ? 'gm-brief-obs-dot gm-brief-obs-dot-miss'
+            : obs.brandSentiment === 'negative'
               ? 'gm-brief-obs-dot gm-brief-obs-dot-neg'
               : obs.brandSentiment === 'mixed'
                 ? 'gm-brief-obs-dot gm-brief-obs-dot-warn'
@@ -203,7 +211,9 @@ export function BriefSourceObservations({
         <div className="gm-brief-obs-meta-left">
           <EngineChip engine={selectedObs.engine} />
           <StatusPill kind="item" status={selectedObs.status} />
-          {selectedObs.brandMentioned ? (
+          {selectedObsIsNoAiOverview ? (
+            <span className="gm-brief-obs-pill gm-brief-obs-pill-neutral">未触发 AI Overview</span>
+          ) : selectedObs.brandMentioned ? (
             <span className="gm-brief-obs-pill gm-brief-obs-pill-hit">
               已提及{selectedObs.brandPosition !== null ? ` #${selectedObs.brandPosition}` : ''}
             </span>

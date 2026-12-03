@@ -106,6 +106,7 @@ export function SonarDial(p: SonarDialProps): JSX.Element {
         eng,
         completed,
         mentioned: item?.mentionedChecks ?? 0,
+        noAiOverviewChecks: item?.noAiOverviewChecks ?? 0,
         visPct: item?.visibilityPct ?? 0,
         avgPos: item?.avgPosition ?? null,
         top1RatePct: item?.top1RatePct,
@@ -375,6 +376,11 @@ export function SonarDial(p: SonarDialProps): JSX.Element {
             提及 <span className="gm-num">{hovered.mentioned}</span> / 观测{' '}
             <span className="gm-num">{hovered.completed}</span>
           </div>
+          {hovered.noAiOverviewChecks > 0 ? (
+            <div>
+              未触发 AI Overview：<span className="gm-num">{hovered.noAiOverviewChecks}</span> 次
+            </div>
+          ) : null}
           <div>
             平均顺位：<span className="gm-num">{fmtPos(hovered.avgPos)}</span>
           </div>

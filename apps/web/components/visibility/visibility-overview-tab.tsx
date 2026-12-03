@@ -1,7 +1,9 @@
 'use client';
 
 import type {
+  BrandProductLineDto,
   GeoMarket,
+  ShareOfVoiceEntry,
   VisibilityEngineAvailabilityItem,
   VisibilityEngineKey,
   VisibilityOpportunitiesResponse,
@@ -16,6 +18,7 @@ import {
   VISIBILITY_ENGINE_LABELS,
   VISIBILITY_SENTIMENT_LABELS,
   VISIBILITY_SENTIMENTS,
+  resolveProductLineDisplayLabel,
 } from '@geomix/shared';
 import { Button, Tag } from 'antd';
 import type { JSX, ReactNode } from 'react';
@@ -27,6 +30,79 @@ import { SonarDial } from '../geo/sonar-dial';
 import { EmptyState, Explain, KpiStrip, Section, StatusBadge, type KpiStripItem } from '../ui';
 import { VisibilityTrendChart } from './visibility-trend-chart';
 
+const SOV_COLLAPSED_LIMIT = 8;
+
+export type DisplayedSovRow = {
+  key: string;
+  name: string;
+  mentions: number;
+  sharePct: number;
+  role: 'brand' | 'competitor' | 'other';
+};
+
+/**
+ * 构建竞品声量展示行（Issue #457）：
+ * - <= 8 项或展开态：展示全部条目；
+ * - > 8 项且收起态：保留 Top 8（若本品牌跌出前 8 则固定纳入前 8，避免被归入「其他竞品」），
+ *   将剩余 N 个竞品汇总为「其他 N 个竞品」行，确保可见占比之和与 100% 对齐。
+ */
+export function buildDisplayedSovRows(
+  entries: readonly ShareOfVoiceEntry[],
+  totalMentions: number,
+  expanded: boolean,
+): { rows: DisplayedSovRow[]; hiddenCount: number } {
+  if (entries.length <= SOV_COLLAPSED_LIMIT || expanded) {
+    return {
+      rows: entries.map((entry) => ({
+        key: `${entry.isBrand ? 'b' : 'c'}-${entry.name}`,
+        name: entry.name,
+        mentions: entry.mentions,
+        sharePct: entry.sharePct,
+        role: entry.isBrand ? 'brand' : 'competitor',
+      })),
+      hiddenCount: 0,
+    };
+  }
+
+  let visible = entries.slice(0, SOV_COLLAPSED_LIMIT);
+  let hidden = entries.slice(SOV_COLLAPSED_LIMIT);
+  const brandInHiddenIdx = hidden.findIndex((entry) => entry.isBrand);
+  if (brandInHiddenIdx >= 0) {
+    const brandEntry = hidden[brandInHiddenIdx]!;
+    const bumpedOut = visible[visible.length - 1]!;
+    visible = [...visible.slice(0, SOV_COLLAPSED_LIMIT - 1), brandEntry];
+    hidden = [
+      bumpedOut,
+      ...hidden.slice(0, brandInHiddenIdx),
+      ...hidden.slice(brandInHiddenIdx + 1),
+    ];
+  }
+
+  const otherMentions = hidden.reduce((sum, item) => sum + item.mentions, 0);
+  const otherSharePct =
+    totalMentions > 0 ? Math.round((otherMentions / totalMentions) * 1000) / 10 : 0;
+
+  return {
+    rows: [
+      ...visible.map((entry) => ({
+        key: `${entry.isBrand ? 'b' : 'c'}-${entry.name}`,
+        name: entry.name,
+        mentions: entry.mentions,
+        sharePct: entry.sharePct,
+        role: (entry.isBrand ? 'brand' : 'competitor') as 'brand' | 'competitor',
+      })),
+      {
+        key: '__other_competitors__',
+        name: `其他 ${hidden.length} 个竞品`,
+        mentions: otherMentions,
+        sharePct: otherSharePct,
+        role: 'other',
+      },
+    ],
+    hiddenCount: hidden.length,
+  };
+}
+
 export type VisibilityOverviewTabProps = {
   activeMarket: GeoMarket;
   days: number;
@@ -36,6 +112,12 @@ export type VisibilityOverviewTabProps = {
   error: string | null;
   selectedEngine?: VisibilityEngineKey;
   marketEngines?: readonly VisibilityEngineAvailabilityItem[];
+  /** Optional configured product lines for multi-line cross-category SoV guard (#457). */
+  productLines?: readonly BrandProductLineDto[];
+  /** Optional active product line filter ID (null = All product lines). */
+  activeProductLineId?: string | null;
+  /** Optional callback to switch global product line filter. */
+  onSelectProductLine?: (productLineId: string | null) => void;
   onSelectEngine: (engine: VisibilityEngineKey | undefined) => void;
   onInspectRuns?: (engine?: VisibilityEngineKey) => void;
   onRetry: () => void;
@@ -56,6 +138,9 @@ export function VisibilityOverviewTab({
   error,
   selectedEngine,
   marketEngines,
+  productLines,
+  activeProductLineId,
+  onSelectProductLine,
   onSelectEngine,
   onInspectRuns,
   onRetry,
@@ -65,6 +150,8 @@ export function VisibilityOverviewTab({
   nearMissSlot,
 }: VisibilityOverviewTabProps): JSX.Element {
   const [showSentiment, setShowSentiment] = useState(false);
+  const [selectedSovLineId, setSelectedSovLineId] = useState<string | null>(null);
+  const [sovExpanded, setSovExpanded] = useState(false);
 
   if (error && !overview) {
     return (
@@ -79,6 +166,30 @@ export function VisibilityOverviewTab({
   const totalMentions = metrics?.shareOfVoice.totalMentions ?? 0;
   const totalCitations = metrics?.totalCitations ?? 0;
   const sovEntries = metrics?.shareOfVoice.entries ?? [];
+  const effectiveProductLineId =
+    activeProductLineId !== undefined ? activeProductLineId : (overview?.productLineId ?? null);
+  const productLineSovGroups = (overview?.byProductLine ?? []).filter(
+    (item) => item.productLineId !== null && Boolean(item.shareOfVoice),
+  );
+  const realBreakdownLineCount = (overview?.byProductLine ?? []).filter(
+    (item) => item.productLineId !== null,
+  ).length;
+  const configuredLineCount = productLines?.length ?? 0;
+  const isMultiLineAllView =
+    effectiveProductLineId === null && (configuredLineCount >= 2 || realBreakdownLineCount >= 2);
+  const matchedSovLine =
+    isMultiLineAllView && selectedSovLineId
+      ? (productLineSovGroups.find((item) => item.productLineId === selectedSovLineId) ?? null)
+      : null;
+  const activeSovSummary = matchedSovLine?.shareOfVoice ?? metrics?.shareOfVoice;
+  const activeSovEntries = activeSovSummary?.entries ?? sovEntries;
+  const activeSovTotalMentions = activeSovSummary?.totalMentions ?? totalMentions;
+  const { rows: displayedSovRows } = buildDisplayedSovRows(
+    activeSovEntries,
+    activeSovTotalMentions,
+    sovExpanded,
+  );
+  const canExpandSov = activeSovEntries.length > SOV_COLLAPSED_LIMIT;
   const sentiment = metrics?.sentimentSummary;
   const sentimentTotal = sentiment?.total ?? 0;
   const gaps = opportunities?.gaps ?? [];
@@ -327,42 +438,148 @@ export function VisibilityOverviewTab({
         >
           {loading && !overview ? (
             <SignalSkeleton variant="row" rows={4} />
-          ) : sovEntries.length === 0 || totalMentions === 0 ? (
+          ) : activeSovEntries.length === 0 || activeSovTotalMentions === 0 ? (
             <EmptyState
               size="compact"
               title="暂无声量"
               description="完成监测后展示本品牌与竞品提及占比"
             />
           ) : (
-            <div className="gm-vis-sov-list">
-              {sovEntries.slice(0, 8).map((entry) => (
-                <div
-                  key={`${entry.isBrand ? 'b' : 'c'}-${entry.name}`}
-                  className="gm-sov-row"
-                  data-sov-role={entry.isBrand ? 'brand' : 'competitor'}
-                >
-                  <div className="gm-sov-row-head">
-                    <span
-                      className={`gm-vis-sov-name${entry.isBrand ? ' gm-vis-sov-name--brand' : ''}`}
-                    >
-                      <TruncText text={entry.name} lines={1} />
-                      {entry.isBrand ? <StatusBadge tone="success" label="本品牌" /> : null}
-                    </span>
-                    <span className="gm-num gm-vis-sov-val">
-                      {formatPct(entry.sharePct)}（{entry.mentions} 次）
-                    </span>
-                  </div>
-                  <div className="gm-sov-track">
+            <>
+              {isMultiLineAllView ? (
+                <div className="gm-vis-sov-scope-bar">
+                  {!matchedSovLine ? (
                     <div
-                      className={`gm-sov-fill ${entry.isBrand ? 'gm-sov-fill--brand' : 'gm-sov-fill--competitor'}`}
-                      style={{
-                        width: `${Math.max(2, Math.min(100, entry.sharePct))}%`,
-                      }}
-                    />
-                  </div>
+                      className="gm-vis-sov-cross-notice"
+                      role="status"
+                      data-testid="visibility-sov-cross-category-notice"
+                    >
+                      <StatusBadge tone="warning" label="跨品类" />
+                      <span>
+                        当前为多产品线汇总，跨品类竞品声量不可直接横比；请按产品线切换查看同品类真实竞争格局。
+                      </span>
+                    </div>
+                  ) : null}
+                  {productLineSovGroups.length > 0 ? (
+                    <div
+                      className="gm-vis-sov-line-pills"
+                      role="group"
+                      aria-label="按产品线切换竞品声量"
+                      data-testid="visibility-sov-line-switcher"
+                    >
+                      <button
+                        type="button"
+                        className={`gm-vis-sov-line-pill${matchedSovLine === null ? ' gm-vis-sov-line-pill--active' : ''}`}
+                        aria-pressed={matchedSovLine === null}
+                        data-testid="visibility-sov-line-tab-all"
+                        onClick={() => {
+                          setSelectedSovLineId(null);
+                          setSovExpanded(false);
+                        }}
+                      >
+                        全部
+                      </button>
+                      {productLineSovGroups.map((line) => {
+                        const active = matchedSovLine?.productLineId === line.productLineId;
+                        return (
+                          <button
+                            key={line.productLineId}
+                            type="button"
+                            className={`gm-vis-sov-line-pill${active ? ' gm-vis-sov-line-pill--active' : ''}`}
+                            aria-pressed={active}
+                            title={line.productLineName}
+                            data-testid={`visibility-sov-line-tab-${line.productLineId}`}
+                            onClick={() => {
+                              setSelectedSovLineId(line.productLineId);
+                              setSovExpanded(false);
+                            }}
+                          >
+                            {line.productLineName}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : productLines && productLines.length >= 2 && onSelectProductLine ? (
+                    <div
+                      className="gm-vis-sov-line-pills"
+                      role="group"
+                      aria-label="切换产品线查看同品类声量"
+                      data-testid="visibility-sov-line-switcher"
+                    >
+                      {productLines.map((line) => {
+                        const label = resolveProductLineDisplayLabel(line, activeMarket);
+                        return (
+                          <button
+                            key={line.id}
+                            type="button"
+                            className="gm-vis-sov-line-pill"
+                            title={label}
+                            data-testid={`visibility-sov-line-tab-${line.id}`}
+                            onClick={() => onSelectProductLine(line.id)}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
                 </div>
-              ))}
-            </div>
+              ) : null}
+
+              <div className="gm-vis-sov-list">
+                {displayedSovRows.map((entry) => (
+                  <div
+                    key={entry.key}
+                    className="gm-sov-row"
+                    data-sov-role={entry.role}
+                    data-testid={entry.role === 'other' ? 'visibility-sov-other-row' : undefined}
+                  >
+                    <div className="gm-sov-row-head">
+                      <span
+                        className={`gm-vis-sov-name${entry.role === 'brand' ? ' gm-vis-sov-name--brand' : ''}`}
+                      >
+                        <TruncText text={entry.name} lines={1} />
+                        {entry.role === 'brand' ? (
+                          <StatusBadge tone="success" label="本品牌" />
+                        ) : null}
+                      </span>
+                      <span className="gm-num gm-vis-sov-val">
+                        {formatPct(entry.sharePct)}（{entry.mentions} 次）
+                      </span>
+                    </div>
+                    <div className="gm-sov-track">
+                      <div
+                        className={`gm-sov-fill ${
+                          entry.role === 'brand'
+                            ? 'gm-sov-fill--brand'
+                            : entry.role === 'other'
+                              ? 'gm-sov-fill--other'
+                              : 'gm-sov-fill--competitor'
+                        }`}
+                        style={{
+                          width: `${entry.mentions > 0 ? Math.max(2, Math.min(100, entry.sharePct)) : 0}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {canExpandSov ? (
+                <div className="gm-vis-sov-footer">
+                  <Button
+                    size="small"
+                    type="text"
+                    autoInsertSpace={false}
+                    data-testid="visibility-sov-expand-toggle"
+                    aria-expanded={sovExpanded}
+                    onClick={() => setSovExpanded((v) => !v)}
+                  >
+                    {sovExpanded ? '收起' : '展开全部'}
+                  </Button>
+                </div>
+              ) : null}
+            </>
           )}
         </Section>
 

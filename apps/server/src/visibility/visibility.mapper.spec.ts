@@ -1091,4 +1091,295 @@ describe('visibility.mapper', () => {
       expect(rows[0]?.productLineName).not.toBe('Brand-Wide');
     });
   });
+
+  describe('Issue #359 & #457 — no_ai_overview exclusion & per-product-line isolated SoV', () => {
+    it('excludes google_aio no_ai_overview from presentRunRecord, buildEngineBreakdown, and buildDailyTrend while tagging presentObservationRecord (#359)', () => {
+      const now = new Date('2026-12-01T08:00:00.000Z');
+      const obsCtx = {
+        brandName: 'AuroraNAS',
+        brandAliases: ['AuroraNAS X4'],
+        competitorNames: ['Synology'],
+      };
+
+      const presentedFlagOnly = presentObservationRecord(
+        {
+          id: 'obs_no_aio_flag',
+          runId: 'run_1',
+          brandId: 'brand_1',
+          brandMarketId: 'bm_global',
+          promptText: 'Best quiet 4-bay NAS 2026',
+          engine: 'google_aio',
+          status: 'SUCCESS',
+          collectorKind: 'remote_scraper',
+          answerText: 'Google SERP returned no AI Overview.',
+          brandMentioned: false,
+          brandPosition: null,
+          brandSentiment: null,
+          brandPassage: null,
+          competitorHits: [
+            { name: 'Synology', mentioned: true, position: 1, sentiment: 'positive' },
+          ],
+          rawMetaJson: { aiOverviewTriggered: false },
+          fanOutQueries: ['nas noise'],
+          judgeModel: null,
+          tokensIn: 0,
+          tokensOut: 0,
+          error: null,
+          checkedAt: now,
+          createdAt: now,
+          citations: [],
+        },
+        obsCtx,
+        { market: 'GLOBAL' },
+      );
+
+      expect(presentedFlagOnly.noAnswerReason).toBe('no_ai_overview');
+      expect(presentedFlagOnly.brandMentioned).toBe(false);
+      expect(presentedFlagOnly.competitorHits).toEqual([]);
+      expect(presentedFlagOnly.fanOutQueries).toEqual([]);
+
+      const presentedMarkerOnly = presentObservationRecord(
+        {
+          id: 'obs_no_aio_marker',
+          runId: 'run_1',
+          brandId: 'brand_1',
+          brandMarketId: 'bm_global',
+          promptText: 'Best quiet 4-bay NAS 2026',
+          engine: 'google_aio',
+          status: 'SUCCESS',
+          collectorKind: 'remote_scraper',
+          answerText: '[NO_AI_OVERVIEW] 该查询未触发 Google AI Overview。',
+          brandMentioned: false,
+          brandPosition: null,
+          brandSentiment: null,
+          brandPassage: null,
+          competitorHits: [],
+          rawMetaJson: null,
+          fanOutQueries: [],
+          judgeModel: null,
+          tokensIn: 0,
+          tokensOut: 0,
+          error: null,
+          checkedAt: now,
+          createdAt: now,
+          citations: [],
+        },
+        obsCtx,
+        { market: 'GLOBAL' },
+      );
+      expect(presentedMarkerOnly.noAnswerReason).toBe('no_ai_overview');
+
+      const overviewObs: OverviewObservationRow[] = [
+        ...(['chatgpt', 'perplexity', 'gemini', 'claude'] as const).map((engine, idx) => ({
+          id: `obs_hit_${idx}`,
+          brandMarketId: 'bm_global',
+          engine,
+          status: 'SUCCESS',
+          promptText: 'Best quiet 4-bay NAS 2026',
+          answerText: '1. AuroraNAS X4 Pro is the quietest 4-bay NAS.',
+          brandMentioned: true,
+          brandPosition: 1,
+          brandSentiment: 'positive',
+          competitorHits: [],
+          rawMetaJson: null,
+          checkedAt: now,
+          createdAt: now,
+          citations: [],
+          run: { productLineId: null },
+        })),
+        {
+          id: 'obs_no_aio',
+          brandMarketId: 'bm_global',
+          engine: 'google_aio',
+          status: 'SUCCESS',
+          promptText: 'Best quiet 4-bay NAS 2026',
+          answerText: '[NO_AI_OVERVIEW] 该查询未触发 Google AI Overview。',
+          brandMentioned: false,
+          brandPosition: null,
+          brandSentiment: null,
+          competitorHits: [],
+          rawMetaJson: { aiOverviewTriggered: false },
+          checkedAt: now,
+          createdAt: now,
+          citations: [],
+          run: { productLineId: null },
+        },
+      ];
+
+      const overviewCtx = {
+        resolvedProfileId: 'bm_global',
+        profilesById: new Map([
+          [
+            'bm_global',
+            {
+              brandName: 'AuroraNAS',
+              brandAliases: ['AuroraNAS X4'],
+              ownedDomains: ['auroranas.example.com'],
+              competitors: [{ name: 'Synology', aliases: [], domains: ['synology.com'] }],
+            },
+          ],
+        ]),
+        brandEntries: [
+          {
+            brandName: 'AuroraNAS',
+            profileIds: ['bm_global'],
+            profileForMetrics: {
+              brandName: 'AuroraNAS',
+              brandAliases: ['AuroraNAS X4'],
+              ownedDomains: ['auroranas.example.com'],
+              competitors: [{ name: 'Synology', aliases: [], domains: ['synology.com'] }],
+            },
+          },
+        ],
+        fallbackProfileForMetrics: {
+          brandName: 'AuroraNAS',
+          brandAliases: ['AuroraNAS X4'],
+          ownedDomains: ['auroranas.example.com'],
+          competitors: [{ name: 'Synology', aliases: [], domains: ['synology.com'] }],
+        },
+      };
+
+      const { metrics } = computeOverviewMetricsAndGroups(overviewObs, overviewCtx);
+      expect(metrics.completedChecks).toBe(4);
+      expect(metrics.mentionedChecks).toBe(4);
+      expect(metrics.visibilityPct).toBe(100);
+      expect(metrics.noAiOverviewChecks).toBe(1);
+
+      const engines = buildEngineBreakdown(overviewObs, overviewCtx);
+      const aioRow = engines.find((e) => e.engine === 'google_aio');
+      expect(aioRow).toMatchObject({
+        engine: 'google_aio',
+        completedChecks: 0,
+        mentionedChecks: 0,
+        visibilityPct: 0,
+        noAiOverviewChecks: 1,
+      });
+
+      const runRecord = presentRunRecord({
+        id: 'run_1',
+        brandId: 'brand_1',
+        brandMarketId: 'bm_global',
+        productLineId: null,
+        productLine: null,
+        name: 'Global Run',
+        engines: ['chatgpt', 'perplexity', 'gemini', 'claude', 'google_aio'],
+        prompts: ['Best quiet 4-bay NAS 2026'],
+        triggerType: 'MANUAL',
+        retestArticleId: null,
+        briefsGeneratedAt: null,
+        totalChecks: 5,
+        doneCount: 5,
+        failCount: 0,
+        unitPrice: 2,
+        reservationId: null,
+        status: 'COMPLETED',
+        lastError: null,
+        createdAt: now,
+        updatedAt: now,
+        finishedAt: now,
+        brandMarket: {
+          id: 'bm_global',
+          market: 'GLOBAL',
+          localBrandName: 'AuroraNAS',
+          aliases: ['AuroraNAS X4'],
+          competitors: [{ name: 'Synology', aliases: [], domains: ['synology.com'] }],
+          brand: { name: 'AuroraNAS' },
+        },
+        observations: overviewObs.map((o) => ({
+          engine: o.engine,
+          status: o.status,
+          brandMentioned: o.brandMentioned,
+          promptText: o.promptText ?? null,
+          answerText: o.answerText,
+          rawMetaJson: o.rawMetaJson,
+        })),
+      });
+      expect(runRecord.visibilityPct).toBe(100);
+      expect(runRecord.noAiOverviewCount).toBe(1);
+    });
+
+    it('computes isolated same-category shareOfVoice per product line in buildProductLineBreakdown (#457)', () => {
+      const now = new Date('2026-12-01T08:00:00.000Z');
+      const lines = [
+        {
+          id: 'pl_monitor',
+          name: '便携屏',
+          localNamesJson: { GLOBAL: 'Portable Monitor' },
+          competitorsJson: {
+            GLOBAL: [
+              { name: 'ASUS ZenScreen', aliases: [], domains: [] },
+              { name: 'UPERFECT', aliases: [], domains: [] },
+            ],
+          },
+        },
+        {
+          id: 'pl_frame',
+          name: '数码相框',
+          localNamesJson: { GLOBAL: 'Digital Photo Frame' },
+          competitorsJson: {
+            GLOBAL: [
+              { name: 'Aura Frames', aliases: [], domains: [] },
+              { name: 'Skylight', aliases: [], domains: [] },
+            ],
+          },
+        },
+      ];
+
+      const obs: OverviewObservationRow[] = [
+        {
+          id: 'm1',
+          brandMarketId: 'bm_g',
+          engine: 'chatgpt',
+          status: 'SUCCESS',
+          promptText: 'Best portable monitor',
+          answerText: 'ASUS ZenScreen and UPERFECT lead; MultiBrand is a budget pick.',
+          brandMentioned: true,
+          brandPosition: 3,
+          brandSentiment: 'neutral',
+          competitorHits: [
+            { name: 'ASUS ZenScreen', mentioned: true, position: 1, sentiment: 'positive' },
+            { name: 'UPERFECT', mentioned: true, position: 2, sentiment: 'positive' },
+          ],
+          checkedAt: now,
+          createdAt: now,
+          citations: [],
+          run: { productLineId: 'pl_monitor' },
+        },
+        {
+          id: 'f1',
+          brandMarketId: 'bm_g',
+          engine: 'chatgpt',
+          status: 'SUCCESS',
+          promptText: 'Best digital photo frame',
+          answerText: 'Aura Frames and Skylight dominate digital photo frames.',
+          brandMentioned: false,
+          brandPosition: null,
+          brandSentiment: null,
+          competitorHits: [
+            { name: 'Aura Frames', mentioned: true, position: 1, sentiment: 'positive' },
+            { name: 'Skylight', mentioned: true, position: 2, sentiment: 'positive' },
+          ],
+          checkedAt: now,
+          createdAt: now,
+          citations: [],
+          run: { productLineId: 'pl_frame' },
+        },
+      ];
+
+      const breakdown = buildProductLineBreakdown(obs, lines, 'GLOBAL', {
+        localBrandName: 'MultiBrand',
+        aliases: [],
+        competitors: [],
+      });
+
+      const monitor = breakdown.find((r) => r.productLineId === 'pl_monitor');
+      const frame = breakdown.find((r) => r.productLineId === 'pl_frame');
+
+      expect(monitor?.shareOfVoice?.brandSharePct).toBe(33.3);
+      expect(monitor?.shareOfVoice?.entries.map((e) => e.name)).not.toContain('Aura Frames');
+      expect(frame?.shareOfVoice?.brandSharePct).toBe(0);
+      expect(frame?.shareOfVoice?.entries.map((e) => e.name)).toContain('Aura Frames');
+      expect(frame?.shareOfVoice?.entries.map((e) => e.name)).not.toContain('ASUS ZenScreen');
+    });
+  });
 });
