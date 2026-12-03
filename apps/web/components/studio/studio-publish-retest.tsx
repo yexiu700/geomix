@@ -1157,14 +1157,15 @@ export function StudioPublishRetest({
                                   rec,
                                   { includeControlPrompts: nextChecked },
                                   nextChecked
-                                    ? '已开启对照组 DiD 归因复测'
-                                    : '已关闭对照组 DiD 归因复测',
+                                    ? '已开启对照组真实提升复测'
+                                    : '已关闭对照组真实提升复测',
                                 );
                               }}
                               className="gm-studio-publish-checkbox gm-studio-publish-checkbox--muted"
                             >
-                              对照组 DiD
+                              对照组
                             </Checkbox>
+                            <Explain text={UX_GLOSSARY_TOOLTIPS.netLift} label="真实提升说明" />
                             {liveBudget?.includeControlPrompts &&
                             liveBudget.effectiveControlPromptCount > 0 ? (
                               <StatusBadge tone="active">
@@ -1187,7 +1188,7 @@ export function StudioPublishRetest({
                               className="gm-studio-text-warning"
                             >
                               当前品牌市场尚未配置对照组问句，本次将仅监测目标问句；可前往品牌设置添加最多
-                              5 条对照组问句以计算 DiD 净增益。
+                              5 条对照组问句以计算真实提升。
                             </div>
                           ) : null}
 
@@ -1359,10 +1360,15 @@ export function StudioPublishRetest({
                                   className="gm-studio-milestone-stats-row"
                                 >
                                   <span className="gm-num">
-                                    95% CI [{(sched.metricsSnapshot.wilson.lower * 100).toFixed(1)}
+                                    可信区间 [
+                                    {(sched.metricsSnapshot.wilson.lower * 100).toFixed(1)}
                                     %, {(sched.metricsSnapshot.wilson.upper * 100).toFixed(1)}%]（n=
                                     {sched.metricsSnapshot.wilson.trials}）
                                   </span>
+                                  <Explain
+                                    text={UX_GLOSSARY_TOOLTIPS.confidenceInterval}
+                                    label="可信区间说明"
+                                  />
                                   <SignalPill
                                     tone={resolveConfidenceTone(
                                       sched.metricsSnapshot.wilson.confidenceLevel,
@@ -1395,7 +1401,7 @@ export function StudioPublishRetest({
                                       sched.controlMetricsJson.did.direction,
                                     )}
                                   >
-                                    DiD 净增益 {formatDidPp(sched.controlMetricsJson.did.netLift)} ·{' '}
+                                    真实提升 {formatDidPp(sched.controlMetricsJson.did.netLift)} ·{' '}
                                     {resolveDidDirectionLabel(
                                       sched.controlMetricsJson.did.direction,
                                     )}

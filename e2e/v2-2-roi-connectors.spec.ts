@@ -3376,7 +3376,9 @@ test.describe('Tier 4 — GeoMix v2.2 Real-World End-to-End User Journeys & Ergo
       await expect(page.getByTestId('publish-brand-attribution-summary')).toBeVisible({
         timeout: 20_000,
       });
-      await expect(page.getByText(/Wilson|置信|DiD|正增益|±/i).first()).toBeVisible({
+      await expect(
+        page.getByText(/可信区间|真实提升|Wilson|置信|DiD|正增益|±/i).first(),
+      ).toBeVisible({
         timeout: 15_000,
       });
 
@@ -3397,10 +3399,11 @@ test.describe('Tier 4 — GeoMix v2.2 Real-World End-to-End User Journeys & Ergo
 
       // [AUDITOR VETO #1 FIX] Unconditionally locate and fill whiteLabelOrg input
       const whiteLabelInput = modal
-        .getByLabel(/白标|机构|whiteLabel/i)
+        .getByTestId('roi-report-whitelabel')
+        .or(modal.getByLabel(/报告署名|白标|机构|whiteLabel/i))
         .or(
           modal.locator(
-            'input[placeholder*="白标"], input[placeholder*="机构"], input[id*="whiteLabel"], input[name*="whiteLabel"], input[data-testid*="white-label"], [data-testid*="white-label"] input',
+            'input[placeholder*="署名"], input[placeholder*="白标"], input[placeholder*="机构"], input[id*="whiteLabel"], input[name*="whiteLabel"], input[data-testid*="white-label"], [data-testid*="white-label"] input',
           ),
         )
         .first();

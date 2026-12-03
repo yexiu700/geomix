@@ -7,6 +7,8 @@ import {
   L2_EXTENSION_PROVIDERS,
   PRICING_DEFAULTS,
   SUPPORTED_LOCALES,
+  UX_GLOSSARY_TOOLTIPS,
+  UX_TERMS,
   buildRecommendedChannelsForMarket,
   defaultTemplateKeyForProvider,
   evaluateDistributionPreflight,
@@ -958,7 +960,7 @@ export function StudioDistributionDrawer({
         syncTasksState(res.items);
 
         if (publishedJustCompleted) {
-          feedback.notifySuccess('已上线发布，已自动同步至发布记录并排期 T+7/14/30 复测');
+          feedback.notifySuccess('已上线发布，已自动同步至发布记录并开启定时复测');
           invalidateFreshness('publish-records', 'distributions', 'articles');
           void onPublishRecordsSynced?.(article.id);
           void onRefreshWallet?.();
@@ -1079,7 +1081,7 @@ export function StudioDistributionDrawer({
       group: 'L3_PR',
       provider: 'PR_PACKET',
       channelLabel: CHANNEL_PROVIDER_LABELS.PR_PACKET,
-      description: '生成结构化 Fact Sheet 与 30 天免登录外部供稿页，支持媒体 / KOL 回传上线链接',
+      description: '生成结构化事实清单与 30 天免登录外部供稿页，支持媒体 / KOL 回传上线链接',
       recommendedPriority: prRec?.priority,
     });
 
@@ -2077,7 +2079,7 @@ export function StudioDistributionDrawer({
                   <Explain
                     text={
                       task.status === 'PUBLISHED'
-                        ? '已由 Chrome 扩展回传公网链接，并自动创建 T+7 / T+14 / T+30 复测日程。'
+                        ? '已由 Chrome 扩展回传公网链接，并自动创建定时复测日程（发布后第 7 / 14 / 30 天各复测一次）。'
                         : '已入队等待 Chrome 扩展拉取（写入平台草稿箱，人工审核后手动发布）；扩展绝不读取 Cookie，绝不自动点击最终发布。'
                     }
                   />
@@ -2205,7 +2207,7 @@ export function StudioDistributionDrawer({
                     aria-label="已发布平台链接"
                     className="gm-dist-flex-input"
                     disabled={readOnly}
-                    placeholder="粘贴平台发布后的公网链接，自动开启 T+7/14/30 复测"
+                    placeholder="粘贴平台发布后的公网链接，自动开启定时复测"
                     value={quickRegisterUrls[task.id] ?? ''}
                     onChange={(e) =>
                       setQuickRegisterUrls((prev) => ({ ...prev, [task.id]: e.target.value }))
@@ -2335,9 +2337,7 @@ export function StudioDistributionDrawer({
 
             {/* Quick Register Published URL */}
             <div className="gm-dist-col gm-dist-col--sm">
-              <div className="gm-dist-subhead">
-                发布后快速登记链接（自动开启 T+7/14/30 定时复测）
-              </div>
+              <div className="gm-dist-subhead">发布后快速登记链接（自动开启定时复测）</div>
               <div className="gm-dist-row">
                 <Input
                   aria-label="已发布社区链接"
@@ -2396,7 +2396,9 @@ export function StudioDistributionDrawer({
 
                   {factSheet ? (
                     <div className="gm-dist-col gm-dist-col--md gm-dist-min0">
-                      <div className="gm-dist-subhead">结构化媒体 Fact Sheet 预览</div>
+                      <div className="gm-dist-subhead">
+                        <span>{`结构化媒体${UX_TERMS.factSheet}预览`}</span>
+                      </div>
                       {factSheet.keyAngles.length > 0 ? (
                         <div className="gm-dist-row gm-dist-row--tight gm-dist-min0">
                           {factSheet.keyAngles.map((angle) => (
@@ -2530,7 +2532,8 @@ export function StudioDistributionDrawer({
           <div data-testid="distribution-preflight-card" className="gm-dist-section-card">
             <div className="gm-dist-row gm-dist-row--between">
               <div className="gm-dist-row">
-                <span className="gm-dist-card-title">Step 1 · 发布前硬校验（Preflight）</span>
+                <span className="gm-dist-card-title">{`Step 1 · ${UX_TERMS.publishCheck}`}</span>
+                <Explain text={UX_GLOSSARY_TOOLTIPS.publishCheck} label="发布校验说明" />
                 {preflight ? (
                   preflight.ok ? (
                     preflight.warnings.length > 0 ? (
@@ -2822,8 +2825,8 @@ export function StudioDistributionDrawer({
             <div className="gm-dist-l1-section">
               <div className="gm-dist-l1-head-row">
                 <div className="gm-studio-publish-subcard-title gm-dist-row">
-                  <span>官方 API</span>
-                  <Explain text="L1 官方 API：已连接自有站点，支持一键推草稿箱或立即上线发布。" />
+                  <span>{UX_TERMS.publishModeDirect}</span>
+                  <Explain text={UX_GLOSSARY_TOOLTIPS.publishModeDirect} />
                 </div>
                 {brandId && brandMarketId ? (
                   <Button
@@ -2924,8 +2927,8 @@ export function StudioDistributionDrawer({
                 >
                   <div className="gm-dist-row gm-dist-row--between">
                     <div className="gm-dist-row">
-                      <span className="gm-dist-group-title">扩展渠道</span>
-                      <Explain text="L2 Chrome 扩展：写入知乎 / 头条 / 什么值得买草稿箱，人工审核后手动发布，不自动点击最终发布。" />
+                      <span className="gm-dist-group-title">{UX_TERMS.publishModeExtension}</span>
+                      <Explain text={UX_GLOSSARY_TOOLTIPS.publishModeExtension} />
                     </div>
                     {onNavigateExtensionPairing || onNavigateBrands ? (
                       <Button
@@ -2990,7 +2993,7 @@ export function StudioDistributionDrawer({
                   className="gm-dist-row gm-dist-row--between"
                 >
                   <div className="gm-dist-row">
-                    <span className="gm-dist-group-title">扩展渠道</span>
+                    <span className="gm-dist-group-title">{UX_TERMS.publishModeExtension}</span>
                     <Explain text="尚未配对 Chrome 扩展。前往「账户 → 扩展配对」生成令牌后，可将稿件写入知乎、头条、什么值得买草稿箱。" />
                   </div>
                   <div className="gm-dist-row">
@@ -3024,8 +3027,8 @@ export function StudioDistributionDrawer({
             {/* Group 2: L3 Community Assist */}
             <div className="gm-dist-col gm-dist-col--md">
               <div className="gm-studio-publish-subcard-title gm-dist-row">
-                <span>社区辅发</span>
-                <Explain text="L3 社区辅发：生成去营销高价值讨论稿与防封自检清单，人工合规参与讨论，绝不自动发帖。" />
+                <span>{UX_TERMS.publishModeCommunity}</span>
+                <Explain text={UX_GLOSSARY_TOOLTIPS.publishModeCommunity} />
               </div>
               <div className="gm-dist-grid-cards">
                 {communityOptions.map((opt) => {
@@ -3069,7 +3072,7 @@ export function StudioDistributionDrawer({
             <div className="gm-dist-col gm-dist-col--md">
               <div className="gm-studio-publish-subcard-title gm-dist-row">
                 <span>媒体供稿</span>
-                <Explain text="L3 外部媒体协作包：生成结构化 Fact Sheet 与 30 天免登录供稿页，支持媒体/KOL 回传上线链接。" />
+                <Explain text="外部媒体协作包：生成结构化事实清单与 30 天免登录供稿页，支持媒体/KOL 回传上线链接。" />
               </div>
               {prOptions.map((opt) => {
                 const selected = selectedTargetKeys.includes(opt.key);

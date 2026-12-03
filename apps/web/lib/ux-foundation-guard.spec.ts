@@ -37,6 +37,32 @@ const BANNED_JARGON_TERMS = [
   '模型收录计数留到后续模块',
 ] as const;
 
+const BANNED_CONSOLE_OBSCURE_TERMS = [
+  'DiD 净增益',
+  '对照组 DiD',
+  'Wilson 95%',
+  '95% CI',
+  'Near-Miss',
+  'Query Fan-Out',
+  'FTC 客观轨',
+  '发布前硬校验（Preflight）',
+  'L1 官方',
+  'L2 Chrome',
+  'L3 社区',
+  'L3 外部',
+  'Fact Sheet',
+  'Brand-Wide',
+  '白标机构名称',
+  '直注免索引',
+  '截断直注',
+  '预计预冻',
+  'T+7/14/30',
+] as const;
+
+function stripTsComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/.*$/gm, '$1');
+}
+
 describe('UX Foundation static guardrails', () => {
   const files = collectProductionSourceFiles(COMPONENTS_DIR);
 
@@ -93,6 +119,25 @@ describe('UX Foundation static guardrails', () => {
 
     expect(placeholderViolations).toEqual([]);
     expect(jargonViolations).toEqual([]);
+  });
+
+  it('forbids obscure academic/engineering jargon in console UI copy (#463)', () => {
+    const violations: Array<{ file: string; term: string }> = [];
+
+    for (const file of files) {
+      const rel = relative(WEB_ROOT, file);
+      if (rel.startsWith('components/marketing/') || rel.startsWith('components/reports/')) {
+        continue;
+      }
+      const codeOnly = stripTsComments(readFileSync(file, 'utf8'));
+      for (const term of BANNED_CONSOLE_OBSCURE_TERMS) {
+        if (codeOnly.includes(term)) {
+          violations.push({ file: rel, term });
+        }
+      }
+    }
+
+    expect(violations).toEqual([]);
   });
 
   it('enforces shared CrudToolbar / CrudTable create-first toolbar contract across list screens (#260)', () => {

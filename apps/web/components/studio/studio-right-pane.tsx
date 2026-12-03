@@ -5,6 +5,7 @@ import {
   UX_GLOSSARY_TOOLTIPS,
   UX_TERMS,
   analyzeAiTaste,
+  extractMissingFactSlots,
   type AiTasteReport,
   type BrandFactRecord,
   type GeoArticleRecord,
@@ -48,7 +49,7 @@ export function StudioRightPane({
   prewriteExpanded = false,
   brandFacts,
   matchedFactIds,
-  missingSlotCount = 0,
+  missingSlotCount,
   navigatingPublish = false,
   onFocusMissingFacts,
   onNavigatePublish,
@@ -59,17 +60,27 @@ export function StudioRightPane({
   evaluatorSlot,
 }: StudioRightPaneProps): JSX.Element {
   const scoreDetail = article ? readScoreDetail(article.geoScoreDetail) : null;
+  const effectiveMarkdown = draftMarkdown ?? article?.contentMarkdown ?? '';
   const computedAiTaste = useMemo(
     () =>
       !aiTasteReport && article
-        ? analyzeAiTaste(draftMarkdown ?? article.contentMarkdown, {
+        ? analyzeAiTaste(effectiveMarkdown, {
             locale: article.targetLocale ?? undefined,
             market: activeMarket,
           })
         : null,
-    [aiTasteReport, article, draftMarkdown, activeMarket],
+    [aiTasteReport, article, effectiveMarkdown, activeMarket],
   );
   const effectiveAiTaste = aiTasteReport ?? computedAiTaste;
+  const effectiveMissingSlotCount = useMemo(
+    () =>
+      typeof missingSlotCount === 'number'
+        ? missingSlotCount
+        : article
+          ? extractMissingFactSlots(effectiveMarkdown).length
+          : 0,
+    [missingSlotCount, article, effectiveMarkdown],
+  );
   const naturalnessTone = effectiveAiTaste
     ? effectiveAiTaste.naturalness >= 85
       ? 'success'
@@ -89,13 +100,25 @@ export function StudioRightPane({
     .map((id) => factTitleMap.get(id))
     .filter((title): title is string => Boolean(title));
 
+  const hasMissingSlots = effectiveMissingSlotCount > 0;
   const scoreTone = article
-    ? article.geoScore >= 85
-      ? 'success'
-      : article.geoScore >= 60
-        ? 'warning'
-        : 'danger'
+    ? hasMissingSlots
+      ? 'warning'
+      : article.geoScore >= 85
+        ? 'success'
+        : article.geoScore >= 60
+          ? 'warning'
+          : 'danger'
     : 'neutral';
+  const scoreStatusLabel = article
+    ? hasMissingSlots
+      ? UX_TERMS.pendingFill
+      : article.geoScore >= 85
+        ? '就绪'
+        : article.geoScore >= 60
+          ? '待优化'
+          : '待补强'
+    : '';
 
   return (
     <aside
@@ -122,8 +145,8 @@ export function StudioRightPane({
                     </span>
                     <span className="gm-studio-score-denom">/ 100</span>
                   </div>
-                  <StatusBadge tone={scoreTone}>
-                    {article.geoScore >= 85 ? '就绪' : article.geoScore >= 60 ? '待优化' : '待补强'}
+                  <StatusBadge tone={scoreTone} data-testid="geo-score-status-badge">
+                    {scoreStatusLabel}
                   </StatusBadge>
                 </div>
                 {scoreDetail ? (
@@ -224,13 +247,13 @@ export function StudioRightPane({
               <Explain
                 text={
                   activeMarket === 'GLOBAL'
-                    ? 'GLOBAL FTC 客观评测轨（保留 Best / Top / 100% 实测规格）'
-                    : '中国广告法合规轨（自动拦截违禁行业并软化绝对化用语）'
+                    ? UX_GLOSSARY_TOOLTIPS.globalCompliance
+                    : '中国广告法合规校验（自动拦截违禁行业并软化绝对化用语）'
                 }
               />
             </span>
             <div className="gm-studio-flag-item" data-testid="studio-compliance-track">
-              {activeMarket === 'GLOBAL' ? 'FTC 客观轨' : '广告法合规'}
+              {activeMarket === 'GLOBAL' ? UX_TERMS.globalCompliance : '广告法合规'}
             </div>
 
             {article ? (
@@ -278,7 +301,7 @@ export function StudioRightPane({
 
       {/* Sticky Single-Primary-CTA Footer State Machine */}
       <div className="gm-studio-right-footer" data-testid="studio-right-footer">
-        {article && !streaming && missingSlotCount > 0 ? (
+        {article && !streaming && effectiveMissingSlotCount > 0 ? (
           <>
             <Button
               type={prewriteExpanded ? 'default' : 'primary'}
@@ -290,7 +313,7 @@ export function StudioRightPane({
             </Button>
             <div className="gm-studio-footer-caption-row">
               <span className="gm-studio-explain-row">
-                <span>待补 {missingSlotCount} 组</span>
+                <span>待补 {effectiveMissingSlotCount} 组</span>
                 <Explain text="建议先补齐真实参数再发布" />
               </span>
               <button

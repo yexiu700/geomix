@@ -1334,7 +1334,7 @@ export function BrandIdentitySection({
                   >
                     <span>{controlPanelOpen ? '▾' : '▸'} 对照组</span>
                   </button>
-                  <Explain text="配置 DiD 对照组基准问句与本月自动复测点数上限。" />
+                  <Explain text="配置对照组基准问句（用于计算真实提升）与本月自动复测点数上限。" />
                 </div>
 
                 {controlPanelOpen ? (
@@ -1358,7 +1358,7 @@ export function BrandIdentitySection({
                             }
                             placeholder={
                               activeMarket === 'CN'
-                                ? '输入未发稿对照组问句后回车（用于 DiD 净增益归因）'
+                                ? '输入未发稿对照组问句后回车（用于计算真实提升）'
                                 : 'Add a control prompt not targeted by published articles'
                             }
                             onChange={(event) => {

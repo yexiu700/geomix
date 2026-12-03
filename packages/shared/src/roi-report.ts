@@ -261,7 +261,7 @@ export const createGeoRoiReportSchema = z
     locale: z.enum(SUPPORTED_LOCALE_CODES).optional(),
     whiteLabelOrg: z.preprocess(
       (v) => (typeof v === 'string' && v.trim() === '' ? null : v),
-      z.string().trim().max(80, '白标机构名称最多 80 字符').nullable().optional(),
+      z.string().trim().max(80, '报告署名最多 80 字符').nullable().optional(),
     ),
   })
   .refine((v) => new Date(v.periodStart).getTime() <= new Date(v.periodEnd).getTime(), {

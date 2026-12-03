@@ -24,7 +24,7 @@ export const BRAND_FACT_SLOT_SHORT: Record<BrandFactSlot, string> = {
 };
 
 export const FACT_INDEX_STATUS_SHORT: Record<FactIndexStatus, string> = {
-  NONE: '直注',
+  NONE: '全文直用',
   INDEXING: '索引中',
   READY: '已索引',
   FAILED: '失败',

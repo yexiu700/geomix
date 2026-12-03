@@ -645,7 +645,7 @@ export function VisibilityCitationsTab({
                   ? `（原 ${citations.shoppingExposure.rawCardCount} 次）`
                   : ''}
               </span>
-              <Explain text="Google Shopping 内嵌商品卡已从内容信源分母剔除，并按 productid 在单条回答内去重统计独立商品曝光（不支持反制重写）。" />
+              <Explain text="Google Shopping 内嵌商品卡已从内容信源分母剔除，并按商品 ID 在单条回答内去重统计独立商品曝光（不支持反制重写）。" />
             </div>
           }
         >
@@ -703,7 +703,7 @@ export function VisibilityCitationsTab({
       {/* 4. Deduplicated Query Fan-Out Leaderboard (Y32 collapsed by default) */}
       <Section
         variant="card"
-        title="拆解词"
+        title="追问词"
         actions={
           <div className="gm-vis-fanout-bar">
             {!isFanOutOpen ? (
@@ -724,7 +724,7 @@ export function VisibilityCitationsTab({
                 </Button>
               </>
             ) : null}
-            <Explain text="已按分号/换行自动拆行去重，可多选拆解词用于后续专题内容规划。" />
+            <Explain text="AI 回答前自动延伸搜索的子问题关键词；已按分号/换行自动去重，可多选用于后续专题内容规划。" />
             <Button
               size="small"
               type="text"

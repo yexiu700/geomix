@@ -1222,7 +1222,7 @@ function buildChineseDiagnosisSummary(
         return `在「${displayPrompt}」问题下触发「${tierLabel}」信号，已抓取 ${targetHint} 且基础结构较完整，建议聚焦深化实测对比维度与品牌事实密度以促成 AI 最终引用。${factNote}${citationNote}`;
       }
       if (diagnosis?.fetchStatus === 'FETCH_FALLBACK') {
-        return `在「${displayPrompt}」问题下触发「${tierLabel}」信号，${targetHint}受抓取限制或超时未能直连解析（${diagnosis.fetchFallbackReason ?? '远端暂不可达'}），已结合 Near-Miss 信号与品牌事实卡生成补强方案。${citationNote}`;
+        return `在「${displayPrompt}」问题下触发「${tierLabel}」信号，${targetHint}受抓取限制或超时未能直连解析（${diagnosis.fetchFallbackReason ?? '远端暂不可达'}），已结合候补机会信号与品牌事实卡生成补强方案。${citationNote}`;
       }
       return `在「${displayPrompt}」问题下触发「${tierLabel}」信号，${engineLabel}已检索或提及相关线索但尚未稳定引用自有阵地，需围绕首段直答、量化对比表、FAQ/JSON-LD 与品牌事实密度完成临门一脚补强。${citationNote}`;
     }

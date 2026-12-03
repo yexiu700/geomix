@@ -5,6 +5,7 @@ import {
   API_ERROR,
   BRAND_FACT_TOP_K_CHUNKS,
   CHANNEL_PROVIDERS,
+  GEO_BRIEF_SOURCE_LABELS,
   NEAR_MISS_TIER_LABELS,
   classifyCitationSource,
   compareGeoBriefPriority,
@@ -374,7 +375,7 @@ export function clusterVisibilityRunCandidates(input: {
   return candidates.sort(compareGeoBriefPriority).slice(0, maxCandidates);
 }
 
-function buildBriefSynthesisMessages(
+export function buildBriefSynthesisMessages(
   ctx: BriefSynthesisContext,
   strictRetry: boolean,
 ): LlmMessage[] {
@@ -400,15 +401,16 @@ function buildBriefSynthesisMessages(
     '强制约束：',
     '- outlineH2 至少包含 3–5 个清晰 H2 小节。',
     '- 若引用源列表为空，请基于回答正文、竞品露出差距与品牌事实卡生成高质量意见，严禁输出空大纲或报错。',
+    '- 标题、诊断摘要与大纲中严禁出现系统内部全大写下划线英文枚举代号，请全部使用自然业务表达。',
     '- 严禁将直接竞品品牌、竞品官网域名、OEM 站或说明书/手册聚合站（如 manuals.plus、manualzz.com 等非独立编辑媒体）作为 Independent Review Media / 第三方评测媒体外联建议；遇到竞品域名高引用时应建议在自有官网/博客发布对比反制内容。',
     ...(ctx.sourceType === 'CITATION_COUNTER'
       ? [
-          '- sourceType=CITATION_COUNTER 时，recommendedRecipe 必须固定为 "CITATION_COUNTER"，outlineH2 须覆盖并超越竞品高引用页议题骨架，强制注入我方已匹配品牌事实卡的实测参数与对比表。',
+          '- 当前信号来源为「引用反制」时，recommendedRecipe 必须固定为 "CITATION_COUNTER"，outlineH2 须覆盖并超越竞品高引用页议题骨架，强制注入我方已匹配品牌事实卡的实测参数与对比表。',
         ]
       : []),
     ...(ctx.sourceType === 'NEAR_MISS_BOOST'
       ? [
-          '- sourceType=NEAR_MISS_BOOST 时，须针对已诊断出的页面结构缺口（首段直答、参数对比表、FAQ/JSON-LD、核心品牌事实覆盖）给出可直接落地的补强修改大纲，并优先注入已匹配的品牌事实卡数据。',
+          '- 当前信号来源为「高潜页补强」时，须针对已诊断出的页面结构缺口（首段直答、参数对比表、FAQ/JSON-LD、核心品牌事实覆盖）给出可直接落地的补强修改大纲，并优先注入已匹配的品牌事实卡数据。',
         ]
       : []),
     ...languageRules,
@@ -440,15 +442,15 @@ function buildBriefSynthesisMessages(
 
   const nearMissBlock = ctx.nearMiss
     ? [
-        '--- Near-Miss 机会层级与页面缺口诊断 ---',
-        `层级：${ctx.nearMiss.tier}（${NEAR_MISS_TIER_LABELS[ctx.nearMiss.tier]}）`,
+        '--- 高潜候补机会层级与页面缺口诊断 ---',
+        `层级：${NEAR_MISS_TIER_LABELS[ctx.nearMiss.tier] ?? '高潜候补页'}`,
         ...(ctx.nearMiss.diagnosis
           ? [
               `抓取状态：${ctx.nearMiss.diagnosis.fetchStatus}${ctx.nearMiss.diagnosis.fetchFallbackReason ? `（${ctx.nearMiss.diagnosis.fetchFallbackReason}）` : ''}`,
               `已检出结构缺口：${
                 ctx.nearMiss.diagnosis.missingGaps.length > 0
                   ? ctx.nearMiss.diagnosis.missingGaps
-                      .map((g) => `${g}(${NEAR_MISS_GAP_LABELS[g]})`)
+                      .map((g) => NEAR_MISS_GAP_LABELS[g])
                       .join('、')
                   : '无明显基础结构缺口'
               }`,
@@ -459,14 +461,15 @@ function buildBriefSynthesisMessages(
       ].join('\n')
     : '';
 
+  const sourceLabel = GEO_BRIEF_SOURCE_LABELS[ctx.sourceType] ?? '重点选题机会';
   const userContent = [
     `品牌：${ctx.brandName}（当地品牌名：${ctx.localBrandName}，品类：${ctx.category}，市场：${ctx.market}）`,
-    `信号来源：${ctx.sourceType}（优先级：${ctx.priorityScore}）`,
+    `信号来源：${sourceLabel}（优先级：${ctx.priorityScore}）`,
     `目标问题：${cleanPromptForDisplay(ctx.targetPrompt) || `${ctx.localBrandName} ${ctx.category}`}`,
     ctx.sourceCitationUrl ? `目标高引用链接：${ctx.sourceCitationUrl}` : '',
     ctx.sourceCitationTitle ? `目标页标题：${ctx.sourceCitationTitle}` : '',
     ctx.competitorFocus.length > 0 ? `重点竞品：${ctx.competitorFocus.join('、')}` : '',
-    ctx.targetFanOuts.length > 0 ? `搜索拆解子词：${ctx.targetFanOuts.join('、')}` : '',
+    ctx.targetFanOuts.length > 0 ? `高频追问词：${ctx.targetFanOuts.join('、')}` : '',
     nearMissBlock,
     sourceHeadingLines.length > 0
       ? `--- 目标参考页议题骨架 ---\n${sourceHeadingLines.join('\n')}`

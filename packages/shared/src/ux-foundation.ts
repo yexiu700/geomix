@@ -148,8 +148,10 @@ export function formatShortDisplayId(rawId: string | null | undefined, prefix = 
   return prefix ? `${prefix} ${shortCode}` : shortCode;
 }
 
+export const UX_LOW_SAMPLE_THRESHOLD = 10 as const;
+
 /**
- * 核心产品标准术语表（跨页面统一命名）
+ * 核心产品标准术语表（跨页面统一命名，控制台统一 2–4 字短词）
  */
 export const UX_TERMS = {
   gallery: '企业画像图库',
@@ -169,10 +171,32 @@ export const UX_TERMS = {
   channelModeL3Pr: '外部媒体 / KOL 供稿',
   crawlSchemaProbe: 'AI 抓取与结构化体检',
   highConfidenceSampling: '3 次采样（结果更稳）',
+  // Issue #463: 2–4 字通俗中文短词映射
+  netLift: '真实提升',
+  confidenceInterval: '可信区间',
+  nearMissOpportunity: '候补机会',
+  highPotentialPage: '高潜页',
+  queryFanOut: '追问词',
+  globalCompliance: '海外合规',
+  publishCheck: '发布校验',
+  publishModeDirect: '官网直发',
+  publishModeExtension: '插件辅发',
+  publishModeCommunity: '社区辅发',
+  factSheet: '事实清单',
+  brandGeneral: '品牌通用',
+  reportAttribution: '报告署名',
+  fullTextFactInject: '全文直用',
+  billingFreeze: '冻结',
+  billingRefund: '退回',
+  billingDeduct: '实扣',
+  scheduledRetest: '定时复测',
+  aiMentions: 'AI 提及',
+  lowSampleTag: '样本少',
+  pendingFill: '待补全',
 } as const;
 
 /**
- * 面向终端用户的通俗术语提示文案（悬停 Tooltip 说明）
+ * 面向终端用户的通俗术语提示文案（悬停 Tooltip 说明，不嵌套生僻英文缩写）
  */
 export const UX_GLOSSARY_TOOLTIPS = {
   fanOutCoverage:
@@ -187,6 +211,23 @@ export const UX_GLOSSARY_TOOLTIPS = {
     '检测已发布页面能否被主流 AI 爬虫正常访问（HTTP 状态与 robots.txt 放行）及是否包含规范的结构化标记。',
   highConfidenceSampling:
     '对同一监测问句连续采样 3 次并合并结果，降低大模型单次回答随机波动带来的误差。',
+  netLift: '扣除未发稿对照问题的自然波动后，发稿带来的实际增长。',
+  confidenceInterval: '按当前样本量推算的波动范围，样本越多区间越窄。',
+  nearMissOpportunity: 'AI 已关注到品牌或页面、差一步就能给链接的页面机会。',
+  queryFanOut: 'AI 回答前自动延伸搜索的子问题关键词。',
+  globalCompliance: '按海外广告客观评测规范校验，保留实测规格表述。',
+  publishCheck: '发布前自动检查缺省参数与合规风险。',
+  publishModeDirect: '已连接自有站点，通过官方接口一键推送草稿箱或立即上线发布。',
+  publishModeExtension:
+    '通过浏览器扩展写入知乎、头条、什么值得买草稿箱，人工审核后手动发布，不自动点击最终发布。',
+  publishModeCommunity: '生成去营销高价值讨论稿与防封自检清单，人工合规参与讨论，绝不自动发帖。',
+  factSheet: '给媒体或达人核对产品参数的精简事实表。',
+  brandGeneral: '仅统计未归属具体产品线的通用问句（非全品牌汇总）。',
+  reportAttribution: '导出报告顶部展示的公司或代理商名称。',
+  fullTextFactInject: '6,000 字以内写作时全文带入，超过后自动按需检索。',
+  scheduledRetest: '发布后第 7、14、30 天自动复测效果变化。',
+  aiMentions: '实际统计的是 AI 监测中的有效提及次数（非搜索引擎收录）。',
+  lowSampleTag: '当前有效观测条数较少（不足 10 条），100% 等极值仅供参考，建议增加问句或引擎复测。',
 } as const satisfies Readonly<
   Record<
     | 'fanOutCoverage'
@@ -194,7 +235,23 @@ export const UX_GLOSSARY_TOOLTIPS = {
     | 'channelModeL3Community'
     | 'channelModeL3Pr'
     | 'crawlSchemaProbe'
-    | 'highConfidenceSampling',
+    | 'highConfidenceSampling'
+    | 'netLift'
+    | 'confidenceInterval'
+    | 'nearMissOpportunity'
+    | 'queryFanOut'
+    | 'globalCompliance'
+    | 'publishCheck'
+    | 'publishModeDirect'
+    | 'publishModeExtension'
+    | 'publishModeCommunity'
+    | 'factSheet'
+    | 'brandGeneral'
+    | 'reportAttribution'
+    | 'fullTextFactInject'
+    | 'scheduledRetest'
+    | 'aiMentions'
+    | 'lowSampleTag',
     string
   >
 >;
@@ -277,9 +334,28 @@ const UX_JARGON_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/零拷贝转存/g, '一键转存'],
   [/零拷贝关联/g, '直接关联'],
   [/零拷贝/g, '免重复占空间'],
-  [/整单预冻/g, '预冻'],
+  [/整单预冻/g, UX_TERMS.billingFreeze],
+  [/退还预扣/g, UX_TERMS.billingRefund],
+  [/预冻/g, UX_TERMS.billingFreeze],
+  [/解冻/g, UX_TERMS.billingRefund],
   [/已落库查看/g, UX_TERMS.viewSavedArticle],
   [/复刻落库状态/g, UX_TERMS.postGenerateArticleStatus],
+  [/对照组\s*DiD\s*净增益/gi, UX_TERMS.netLift],
+  [/DiD\s*(?:归因)?净增益/gi, UX_TERMS.netLift],
+  [/Wilson\s*95%\s*(?:置信区间|置信带|区间|CI)/gi, UX_TERMS.confidenceInterval],
+  [/差一步被引用（Near-Miss）/gi, UX_TERMS.nearMissOpportunity],
+  [/Near-Miss/gi, UX_TERMS.nearMissOpportunity],
+  [/搜索拆解词（Query Fan-Out）/gi, UX_TERMS.queryFanOut],
+  [/Query Fan-Out/gi, UX_TERMS.queryFanOut],
+  [/FTC\s*客观轨/gi, UX_TERMS.globalCompliance],
+  [/发布前硬校验（Preflight）/gi, UX_TERMS.publishCheck],
+  [/L1\s*官方\s*API/gi, UX_TERMS.publishModeDirect],
+  [/L2\s*Chrome\s*扩展/gi, UX_TERMS.publishModeExtension],
+  [/L3\s*社区辅发/gi, UX_TERMS.publishModeCommunity],
+  [/Fact Sheet/gi, UX_TERMS.factSheet],
+  [/Brand-Wide/g, UX_TERMS.brandGeneral],
+  [/白标机构名称/g, UX_TERMS.reportAttribution],
+  [/T\+7\/14\/30\s*定时复测/gi, UX_TERMS.scheduledRetest],
 ];
 
 /**

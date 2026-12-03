@@ -322,7 +322,7 @@ export function ExtensionPairingPanel({
     <Section
       id={sectionId}
       variant="plain"
-      aria-label="国内 L2 Chrome 扩展配对"
+      aria-label="国内插件辅发扩展配对"
       data-testid="extension-pairing-panel"
       className="gm-brand-ext-section"
       title={<span>扩展配对</span>}

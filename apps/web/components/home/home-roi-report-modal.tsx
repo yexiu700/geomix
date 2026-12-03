@@ -4,6 +4,8 @@ import {
   MRR_SCORE_TOOLTIP_ZH,
   SUPPORTED_LOCALES,
   SUPPORTED_LOCALE_CODES,
+  UX_GLOSSARY_TOOLTIPS,
+  UX_TERMS,
   formatShanghaiDateTime,
   type ConfidenceLevel,
   type DidDirection,
@@ -232,7 +234,7 @@ export function HomeRoiReportModal({
     const trimmedOrg = whiteLabelOrg.trim();
     const trimmedTitle = title.trim();
     if (trimmedOrg.length > 80) {
-      setFormError('白标机构名称最多 80 字符');
+      setFormError('报告署名最多 80 字符');
       return;
     }
     if (trimmedTitle.length > 120) {
@@ -445,7 +447,7 @@ export function HomeRoiReportModal({
           <div className="gm-roi-card-head">
             <strong className="gm-roi-section-title">新建报告</strong>
             <Explain
-              text="包含 Wilson 95% 置信区间、对照组 DiD 净增益、Near-Miss 转化与渠道归因（免费导出）。"
+              text="汇总提及趋势、真实提升幅度、高潜页面转化与渠道效果（免费导出）。"
               label="新建报告说明"
             />
           </div>
@@ -498,9 +500,12 @@ export function HomeRoiReportModal({
 
           <div className="gm-roi-grid-2">
             <div className="gm-roi-field">
-              <span className="gm-roi-field-label">白标机构名称（选填）</span>
+              <span className="gm-roi-field-label">
+                {UX_TERMS.reportAttribution}（选填）{' '}
+                <Explain text={UX_GLOSSARY_TOOLTIPS.reportAttribution} label="报告署名说明" />
+              </span>
               <Input
-                aria-label="白标机构名称"
+                aria-label={UX_TERMS.reportAttribution}
                 data-testid="roi-report-whitelabel"
                 maxLength={80}
                 placeholder="例如：Acme Growth Agency（留空则展示 GeoMix）"
@@ -533,7 +538,7 @@ export function HomeRoiReportModal({
               text={
                 readOnly
                   ? '当前为只读状态，仅可浏览或下载已有报告。'
-                  : '生成后将冻结当前周期汇总快照，支持随时导出与白标分享。'
+                  : '生成后将冻结当前周期汇总快照，支持随时导出与署名分享。'
               }
               label="报告说明"
             />
@@ -600,7 +605,7 @@ export function HomeRoiReportModal({
                           <span className="gm-roi-item-title">{report.title}</span>
                           <span className="gm-home-chip">{report.locale}</span>
                           {report.whiteLabelOrg ? (
-                            <span className="gm-home-chip">白标：{report.whiteLabelOrg}</span>
+                            <span className="gm-home-chip">署名：{report.whiteLabelOrg}</span>
                           ) : null}
                           {report.shareActive ? (
                             <StatusBadge tone="success" label="已开启分享" />
@@ -703,12 +708,19 @@ export function HomeRoiReportModal({
                   {/* Summary 4 KPI tiles */}
                   <div className="gm-roi-kpi-grid">
                     <div className="gm-roi-kpi-tile">
-                      <div className="gm-roi-kpi-label">品牌提及率（Wilson 95% CI）</div>
+                      <div className="gm-roi-kpi-label">
+                        品牌提及率{' '}
+                        <Explain
+                          text={UX_GLOSSARY_TOOLTIPS.confidenceInterval}
+                          label="可信区间说明"
+                        />
+                      </div>
                       <div className="gm-num gm-roi-kpi-value">
                         {formatRatioPct(selectedReport.summary.overview.mentionRate)}
                       </div>
                       <div className="gm-num gm-roi-kpi-sub">
-                        [{formatRatioPct(selectedReport.summary.overview.mentionWilson.lower)},{' '}
+                        {UX_TERMS.confidenceInterval} [
+                        {formatRatioPct(selectedReport.summary.overview.mentionWilson.lower)},{' '}
                         {formatRatioPct(selectedReport.summary.overview.mentionWilson.upper)}] · n=
                         {formatSafeCount(selectedReport.summary.overview.mentionWilson.trials)}
                       </div>
@@ -746,7 +758,10 @@ export function HomeRoiReportModal({
                     ) : null}
 
                     <div className="gm-roi-kpi-tile">
-                      <div className="gm-roi-kpi-label">对照组 DiD 净增益</div>
+                      <div className="gm-roi-kpi-label">
+                        {UX_TERMS.netLift}{' '}
+                        <Explain text={UX_GLOSSARY_TOOLTIPS.netLift} label="真实提升说明" />
+                      </div>
                       {selectedReport.summary.overview.did ? (
                         <>
                           <div
@@ -773,7 +788,13 @@ export function HomeRoiReportModal({
                     </div>
 
                     <div className="gm-roi-kpi-tile">
-                      <div className="gm-roi-kpi-label">Near-Miss 补强转化</div>
+                      <div className="gm-roi-kpi-label">
+                        {UX_TERMS.nearMissOpportunity}转化{' '}
+                        <Explain
+                          text={UX_GLOSSARY_TOOLTIPS.nearMissOpportunity}
+                          label="候补机会说明"
+                        />
+                      </div>
                       <div className="gm-num gm-roi-kpi-value">
                         {formatSafeCount(selectedReport.summary.nearMiss.convertedToCited)} /{' '}
                         {formatSafeCount(selectedReport.summary.nearMiss.totalOpportunities)}

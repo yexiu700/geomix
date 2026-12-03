@@ -558,4 +558,33 @@ describe('HomeRoiReportModal (#372)', () => {
     const badge = await screen.findByTestId('roi-simulated-badge');
     expect(badge.textContent).toContain('含模拟采集数据');
   });
+
+  it('uses plain-language Chinese copy and Defect #3 tooltip without DiD/Wilson/Near-Miss/白标 jargon (#463)', async () => {
+    vi.spyOn(reportsApi, 'fetchGeoRoiReports').mockResolvedValueOnce({
+      items: [makeReport()],
+    });
+
+    render(
+      <HomeRoiReportModal
+        open
+        brandId="brand_1"
+        brandName="AstraVault"
+        market="GLOBAL"
+        readOnly={false}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const detail = await screen.findByTestId('roi-report-detail-card');
+    const modalText = document.body.textContent ?? '';
+    expect(modalText).toContain('汇总提及趋势、真实提升幅度、高潜页面转化与渠道效果（免费导出）。');
+    expect(modalText).toContain('报告署名');
+    expect(detail.textContent).toContain('真实提升');
+    expect(detail.textContent).toContain('可信区间');
+    expect(detail.textContent).toContain('候补机会转化');
+    expect(modalText).not.toContain('Wilson 95%');
+    expect(modalText).not.toContain('DiD 净增益');
+    expect(modalText).not.toContain('Near-Miss');
+    expect(modalText).not.toContain('白标机构名称');
+  });
 });

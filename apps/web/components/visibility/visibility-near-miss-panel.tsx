@@ -321,11 +321,11 @@ export function VisibilityNearMissPanel({
   return (
     <Section
       variant="card"
-      aria-label="差一步被引用（Near-Miss）"
+      aria-label="候补机会"
       data-testid="visibility-near-miss-panel"
       title="候补机会"
       actions={
-        <div className="gm-nm-ownership-group" role="group" aria-label="按归属筛选 Near-Miss 机会">
+        <div className="gm-nm-ownership-group" role="group" aria-label="按归属筛选候补机会">
           {expanded ? (
             <>
               {OWNERSHIP_OPTIONS.map((opt) => (
@@ -341,7 +341,7 @@ export function VisibilityNearMissPanel({
                   <span>{opt.label}</span>
                 </button>
               ))}
-              <Explain text="按 4 层双信号挖掘已进入 AI 候选池或可抓取但尚未进入正式引文的高潜页面，一键生成补强意见卡。" />
+              <Explain text="按 4 层信号挖掘 AI 已关注到品牌或页面、差一步就能给链接的高潜页，一键生成补强意见卡。" />
               <Button
                 size="small"
                 type="text"
@@ -356,7 +356,7 @@ export function VisibilityNearMissPanel({
           ) : (
             <>
               <span className="gm-num gm-vis-count-muted">{totalCount} 条</span>
-              <Explain text="差一步被引用（Near-Miss）高潜页面机会，展开后可按 4 层信号筛选并一键生成补强意见。" />
+              <Explain text="AI 已关注到品牌或页面、差一步就能给链接的高潜页，展开后可按 4 层信号筛选并一键生成补强意见。" />
               <Button
                 size="small"
                 type="text"
@@ -375,7 +375,7 @@ export function VisibilityNearMissPanel({
       {expanded ? (
         <>
           {/* 4-tier filter pills */}
-          <div className="gm-vis-source-pills" role="group" aria-label="按 Near-Miss 分层筛选">
+          <div className="gm-vis-source-pills" role="group" aria-label="按候补机会分层筛选">
             <button
               type="button"
               data-testid="near-miss-tier-ALL"

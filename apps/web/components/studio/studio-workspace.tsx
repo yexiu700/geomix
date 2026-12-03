@@ -1810,7 +1810,7 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
     const totalPoints = ids.length * GEO_WRITE_DEFAULT_UNIT_POINTS;
     feedback.confirm({
       title: '确认启动批量 GEO 写作？',
-      content: `将在「${GEO_MARKET_LABELS[activeMarket]}」对已选 ${ids.length} 篇写作意见发起批量生成，预计预冻 ${totalPoints} 点（单篇失败自动退还该篇点数）。`,
+      content: `将在「${GEO_MARKET_LABELS[activeMarket]}」对已选 ${ids.length} 篇写作意见发起批量生成，预计冻结 ${totalPoints} 点（单篇失败自动退回该篇点数）。`,
       okText: `确认生成（${totalPoints} 点）`,
       cancelText: '取消',
       onOk: () => executeLaunchBatch(ids),
@@ -1881,7 +1881,7 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
           selectedText:
             activeMarket === 'GLOBAL'
               ? `Add a verified benchmark section covering "${term}" with concrete brand specs.`
-              : `请围绕搜索拆解词「${term}」补充一段带实测参数的小节`,
+              : `请围绕追问词「${term}」补充一段带实测参数的小节`,
           instruction:
             activeMarket === 'GLOBAL'
               ? `Write a concise H2 section titled "## ${term}" with concrete brand specifications and objective comparisons.`

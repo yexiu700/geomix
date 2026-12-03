@@ -66,7 +66,7 @@ describe('account rights cards (D11)', () => {
     expect(cards.map((card) => card.label)).toEqual([
       '品牌数量',
       '写作意见',
-      '已收录',
+      'AI 提及',
       'GEO写作数量',
       '文章发布',
       '自媒体授权',

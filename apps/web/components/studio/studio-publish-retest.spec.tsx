@@ -1020,15 +1020,15 @@ describe('StudioPublishRetest (M6B #355)', () => {
       />,
     );
 
-    // 1. Wilson 95% CI + low-sample 3x hint
+    // 1. Confidence interval + low-sample 3x hint
     const wilsonEl = await screen.findByTestId('publish-retest-wilson-pub_v22_1-T7');
-    expect(wilsonEl.textContent).toContain('95% CI [20.8%, 93.9%]');
+    expect(wilsonEl.textContent).toContain('可信区间 [20.8%, 93.9%]');
     expect(wilsonEl.textContent).toContain('低置信');
     expect(wilsonEl.textContent).toContain('样本较少，建议开启 3× 采样');
 
-    // 2. DiD net lift + treatment/control breakdown
+    // 2. Real net lift + treatment/control breakdown
     const didEl = screen.getByTestId('publish-retest-did-pub_v22_1-T7');
-    expect(didEl.textContent).toContain('DiD 净增益 +50.0pp');
+    expect(didEl.textContent).toContain('真实提升 +50.0pp');
     expect(didEl.textContent).toContain('正向净增益');
     expect(didEl.textContent).toContain('处理组 Δ +55.0pp');
     expect(didEl.textContent).toContain('对照组 Δ +5.0pp');

@@ -2,6 +2,8 @@
 
 import {
   FAKE_MARK,
+  UX_GLOSSARY_TOOLTIPS,
+  UX_TERMS,
   VISIBILITY_ENGINE_LABELS,
   VISIBILITY_SENTIMENT_LABELS,
   VISIBILITY_SENTIMENTS,
@@ -22,6 +24,7 @@ import type { JSX, KeyboardEvent, ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatPct, GM } from '../../lib/design-tokens';
 import { isSafeHttpUrl } from '../../lib/visibility';
+import { Explain } from '../ui';
 import { AnswerLens, buildLensSegments, type AnswerLensHandle } from './answer-lens';
 import {
   EngineChip,
@@ -370,8 +373,8 @@ export function RunWorkspace({
               进度：{run.doneCount}/{run.totalChecks}
             </span>
             <span className="gm-run-ws-meta-tag gm-num">
-              计费：预冻 {run.frozenPoints ?? run.totalChecks * run.unitPrice} 点 / 已结{' '}
-              {run.settledPoints ?? 0} 点
+              计费：{UX_TERMS.billingFreeze} {run.frozenPoints ?? run.totalChecks * run.unitPrice}{' '}
+              点 / {UX_TERMS.billingDeduct} {run.settledPoints ?? 0} 点
             </span>
           </div>
         </div>
@@ -720,7 +723,10 @@ export function RunWorkspace({
               {/* 5. Query Fan-Out */}
               {selectedObs.fanOutQueries.length > 0 ? (
                 <div className="gm-run-ws-section">
-                  <div className="gm-run-ws-section-label">搜索拆解词（Query Fan-Out）</div>
+                  <div className="gm-run-ws-section-label">
+                    {UX_TERMS.queryFanOut}{' '}
+                    <Explain text={UX_GLOSSARY_TOOLTIPS.queryFanOut} label="追问词说明" />
+                  </div>
                   <div className="gm-run-ws-fanout-list">
                     {selectedObs.fanOutQueries.map((fq) => (
                       <Tooltip key={fq} title={fq}>

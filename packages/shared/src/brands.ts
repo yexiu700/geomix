@@ -52,7 +52,7 @@ export const FACT_INDEX_STATUSES = ['NONE', 'INDEXING', 'READY', 'FAILED'] as co
 export type FactIndexStatus = (typeof FACT_INDEX_STATUSES)[number];
 
 export const FACT_INDEX_STATUS_LABELS: Record<FactIndexStatus, string> = {
-  NONE: '直注免索引',
+  NONE: '全文直用',
   INDEXING: '后台索引中',
   READY: '向量检索就绪',
   FAILED: '索引失败',
