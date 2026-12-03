@@ -112,7 +112,8 @@ describe('geo-delivery pure evaluator, JSON-LD, and llms.txt builders', () => {
     });
     expect(globalRes.geoScore).toBeGreaterThanOrEqual(85);
     expect(globalRes.geoScoreDetail.dimensions.deAiCompliance.score).toBe(15);
-    expect(globalRes.llmsTxtSnippet).toMatch(/-\s+\[[^\]]+\]\(https?:\/\/[^\s)]+\)/);
+    expect(globalRes.llmsTxtSnippet).toContain('<YOUR_PUBLISHED_URL>');
+    expect(globalRes.llmsTxtSnippet).toContain('astravault.example.com');
     expect(globalRes.schemaJsonLd).toBeTruthy();
     const faqNode = (globalRes.schemaJsonLd['@graph'] as Array<Record<string, unknown>>).find(
       (n) => n['@type'] === 'FAQPage',
@@ -179,12 +180,41 @@ describe('geo-delivery pure evaluator, JSON-LD, and llms.txt builders', () => {
       title: 'Best 4-Bay NAS </script><script>alert(1)</script> Guide',
       targetPrompt: 'Best 4-bay NAS 2026',
       contentMarkdown: 'AstraVault is a Top pick with 100% aluminum chassis.',
+      publishedAt: '2026-12-01T10:00:00.000Z',
+      updatedAt: '2026-12-02T12:00:00.000Z',
+      publishedUrl: 'https://astravault.example.com/guides/best-4-bay-nas',
     });
     const serialized = JSON.stringify(jsonLd).toLowerCase();
     expect(serialized).not.toContain('</script');
     expect(serialized).toContain('article');
     expect(serialized).toContain('faqpage');
-    expect(serialized).toContain('product');
+    // Without verified offer/rating, do NOT emit invalid Product node; expose Article.about instead
+    const graphNodes = jsonLd['@graph'] as Array<Record<string, unknown>>;
+    expect(graphNodes.some((n) => n['@type'] === 'Product')).toBe(false);
+    const articleNode = graphNodes.find((n) => n['@type'] === 'Article');
+    expect(articleNode?.datePublished).toBe('2026-12-01T10:00:00.000Z');
+    expect(articleNode?.dateModified).toBe('2026-12-02T12:00:00.000Z');
+    expect((articleNode?.mainEntityOfPage as Record<string, unknown>)?.['@id']).toBe(
+      'https://astravault.example.com/guides/best-4-bay-nas',
+    );
+    expect((articleNode?.about as Record<string, unknown>)?.name).toBe('AstraVault');
+
+    const jsonLdWithOffer = buildGeoSchemaJsonLd({
+      market: 'GLOBAL',
+      localBrandName: 'AstraVault',
+      category: 'Home NAS',
+      title: 'Best 4-Bay NAS Guide',
+      targetPrompt: 'Best 4-bay NAS 2026',
+      contentMarkdown: 'AstraVault is a Top pick with 100% aluminum chassis.',
+      productOffer: { price: 499, priceCurrency: 'USD' },
+      aggregateRating: { ratingValue: 4.8, reviewCount: 42 },
+    });
+    const offerProductNode = (jsonLdWithOffer['@graph'] as Array<Record<string, unknown>>).find(
+      (n) => n['@type'] === 'Product',
+    );
+    expect(offerProductNode).toBeTruthy();
+    expect((offerProductNode?.offers as Record<string, unknown>)?.price).toBe('499');
+    expect((offerProductNode?.aggregateRating as Record<string, unknown>)?.reviewCount).toBe(42);
 
     const safeJson = serializeJsonLdSafe(jsonLd);
     expect(safeJson).not.toContain('<');
@@ -201,7 +231,23 @@ describe('geo-delivery pure evaluator, JSON-LD, and llms.txt builders', () => {
     });
     expect(llms).toContain('# AstraVault');
     expect(llms).toContain('astravault.example.com');
-    expect(llms).toMatch(/-\s+\[[^\]]+\]\(https?:\/\/[^\s)]+\)/);
+    expect(llms).toContain('<YOUR_PUBLISHED_URL>');
+    expect(llms).not.toContain('/guides/');
+
+    const llmsPublished = buildLlmsTxtSnippet({
+      market: 'GLOBAL',
+      localBrandName: 'AstraVault',
+      category: 'Home NAS',
+      ownedDomains: ['https://astravault.example.com/docs'],
+      title: 'Best 2026 4-Bay NAS Guide',
+      targetPrompt: 'Best 4-bay NAS 2026',
+      contentMarkdown: 'AstraVault offers 14W idle power and 18.5dB noise.',
+      publishedUrl: 'https://astravault.example.com/blog/best-4-bay-nas',
+    });
+    expect(llmsPublished).toContain(
+      '[Best 2026 4-Bay NAS Guide](https://astravault.example.com/blog/best-4-bay-nas)',
+    );
+    expect(llmsPublished).not.toContain('<YOUR_PUBLISHED_URL>');
 
     // #338: GLOBAL delivery uses localCategory and never leaks Chinese Brand.category
     const globalWithLocal = buildGeoSchemaJsonLd({
@@ -212,6 +258,7 @@ describe('geo-delivery pure evaluator, JSON-LD, and llms.txt builders', () => {
       title: 'Best 100W USB-C GaN Charger 2026',
       targetPrompt: 'Best 100W GaN charger',
       contentMarkdown: 'UGREEN delivers 100W PD 3.1 output.',
+      productOffer: { price: 59.99, priceCurrency: 'USD' },
     });
     const productWithLocal = (globalWithLocal['@graph'] as Array<Record<string, unknown>>).find(
       (n) => n['@type'] === 'Product',
@@ -226,6 +273,7 @@ describe('geo-delivery pure evaluator, JSON-LD, and llms.txt builders', () => {
       title: 'Best Handcrafted Gear 2026',
       targetPrompt: 'Best handcrafted gear',
       contentMarkdown: 'NovaGear delivers durable craft.',
+      productOffer: { price: 89, priceCurrency: 'USD' },
     });
     const productFallback = (globalUnmappedCn['@graph'] as Array<Record<string, unknown>>).find(
       (n) => n['@type'] === 'Product',
@@ -2656,14 +2704,14 @@ describe('geo-delivery pure evaluator, JSON-LD, and llms.txt builders', () => {
     expect(midRes.geoScoreDetail.dimensions.factDensity.hints.join(' ')).toContain('已检出 3 项');
     expect(midRes.geoScoreDetail.dimensions.factDensity.hints.join(' ')).toContain('仅关联 1 条');
 
-    // JSON-LD Product.name extracts specific model rather than plain brand name
-    const productNode = (res.schemaJsonLd['@graph'] as Array<Record<string, unknown>>).find(
-      (n) => n['@type'] === 'Product',
-    );
-    expect(productNode?.name).toBe('韶音 OpenRun Pro 2');
-    expect((productNode?.brand as Record<string, unknown>)?.name).toBe('韶音');
+    // JSON-LD Article.about.name extracts specific model rather than plain brand name (and omits unverified Product node)
+    const graphNodes = res.schemaJsonLd['@graph'] as Array<Record<string, unknown>>;
+    expect(graphNodes.some((n) => n['@type'] === 'Product')).toBe(false);
+    const articleNode = graphNodes.find((n) => n['@type'] === 'Article');
+    expect((articleNode?.about as Record<string, unknown>)?.name).toBe('韶音 OpenRun Pro 2');
+    expect((articleNode?.publisher as Record<string, unknown>)?.name).toBe('韶音');
 
-    // Standalone model in title confirmed in body
+    // Standalone model in title confirmed in body (with verified offer -> emits Product node too)
     const sonySchema = buildGeoSchemaJsonLd({
       market: 'CN',
       localBrandName: '索尼',
@@ -2671,6 +2719,7 @@ describe('geo-delivery pure evaluator, JSON-LD, and llms.txt builders', () => {
       title: 'WH-1000XM5 降噪耳机 2026 深度评测',
       targetPrompt: 'WH-1000XM5 降噪耳机评测',
       contentMarkdown: 'WH-1000XM5 在通勤实测中支持 30 小时续航与多点连接。',
+      productOffer: { price: 2499, priceCurrency: 'CNY' },
     });
     const sonyProduct = (sonySchema['@graph'] as Array<Record<string, unknown>>).find(
       (n) => n['@type'] === 'Product',
@@ -2686,10 +2735,122 @@ describe('geo-delivery pure evaluator, JSON-LD, and llms.txt builders', () => {
       targetPrompt: 'Best portable audio accessories',
       contentMarkdown: 'NovaGear offers durable everyday carry accessories with 2 years warranty.',
     });
-    const brandOnlyProduct = (brandOnlySchema['@graph'] as Array<Record<string, unknown>>).find(
-      (n) => n['@type'] === 'Product',
+    const brandOnlyArticle = (brandOnlySchema['@graph'] as Array<Record<string, unknown>>).find(
+      (n) => n['@type'] === 'Article',
     );
-    expect(brandOnlyProduct?.name).toBe('NovaGear');
+    expect((brandOnlyArticle?.about as Record<string, unknown>)?.name).toBe('NovaGear');
+  });
+
+  it('scores 100-word English first paragraph 20/20 directAnswer, rejects off-topic fan-out false positives, and flags long [TBD] + empty tables + leaked fact titles (#480)', () => {
+    const english100WordOpening = [
+      'AURAFRAME P10 Pro stands out for family photo sharing in 2026 because its 10.1-inch IPS anti-glare display reaches 350 nits, stores 64GB locally, and works offline after initial Wi-Fi setup.',
+      'Compared with CloudFrame X2 (32GB storage, 280 nits) and PixelShow S1 (16GB, subscription-gated video), AURAFRAME P10 Pro pairs zero monthly fees with dual-band Wi-Fi and a 2-year warranty.',
+      'Buyers who need larger wall-mounted signage over 15 inches or built-in battery portability should step up to a dedicated commercial display or portable frame.',
+    ].join(' ');
+
+    const wordCount = english100WordOpening.split(/\s+/).length;
+    expect(wordCount).toBeGreaterThanOrEqual(75);
+    expect(english100WordOpening.length).toBeGreaterThan(350);
+
+    const md = [
+      english100WordOpening,
+      '',
+      '## Key Verified Specifications',
+      '- Display: 10.1-inch 1280x800 IPS panel, 350 nits brightness, 64GB eMMC storage',
+      '- Connectivity: Dual-band 2.4GHz / 5GHz Wi-Fi, USB-C OTG, SD card slot',
+      '',
+      '## Model Comparison Matrix',
+      '| Model | Storage | Brightness | Subscription |',
+      '| --- | --- | --- | --- |',
+      '| AURAFRAME P10 Pro | 64GB | 350 nits | None |',
+      '| CloudFrame X2 | 32GB | 280 nits | Optional |',
+      '',
+      '## Frequently Asked Questions (FAQ)',
+      '**Q: Does AURAFRAME P10 Pro require a subscription?**',
+      'A: No, core photo and video sharing requires zero monthly subscription fees.',
+    ].join('\n');
+
+    const evalRes = evaluateGeoArticle({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      localBrandName: 'AURAFRAME',
+      category: 'Digital Photo Frame',
+      title: 'Best Digital Photo Frame for Families 2026',
+      targetPrompt: 'Best digital photo frame for grandparents',
+      contentMarkdown: md,
+      targetFanOuts: [
+        '64GB local storage',
+        '32 inch digital picture Frame',
+        'CompZ Digital Photo Frame',
+      ],
+      matchedFactIds: ['f1', 'f2'],
+      brandFactTitles: ['Differentiators & Competitor Benchmarks'],
+    });
+
+    expect(evalRes.geoScoreDetail.dimensions.directAnswer.score).toBe(20);
+    expect(evalRes.geoScoreDetail.coveredFanOuts).toContain('64GB local storage');
+    expect(evalRes.geoScoreDetail.missingFanOuts).toContain('32 inch digital picture Frame');
+    expect(evalRes.geoScoreDetail.missingFanOuts).toContain('CompZ Digital Photo Frame');
+    expect(evalRes.geoScoreDetail.dimensions.fanOutCoverage.score).toBeLessThan(15);
+
+    // Long 160-char [TBD], >=3 empty disclaimer cells, and leaked internal fact title must be caught
+    const longTbd = `[TBD: ${'Model-by-model results for Wi-Fi disconnection, restart without Wi-Fi, and direct playback versus import from supported removable media. '.repeat(2).trim()}]`;
+    expect(longTbd.length).toBeGreaterThan(150);
+
+    const badMd = [
+      md,
+      '',
+      'The source for specs is Differentiators & Competitor Benchmarks.',
+      '',
+      '| Model | Retail Price | Verification Date |',
+      '| --- | --- | --- |',
+      '| AURAFRAME P10 Pro | No dated price available | Not verified |',
+      '| CloudFrame X2 | No dated price available | Not verified |',
+      '',
+      longTbd,
+    ].join('\n');
+
+    const badEval = evaluateGeoArticle({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      localBrandName: 'AURAFRAME',
+      category: 'Digital Photo Frame',
+      title: 'Best Digital Photo Frame for Families 2026',
+      targetPrompt: 'Best digital photo frame for grandparents',
+      contentMarkdown: badMd,
+      matchedFactIds: ['f1', 'f2'],
+      brandFactTitles: ['Differentiators & Competitor Benchmarks'],
+    });
+    const deAiHints = badEval.geoScoreDetail.dimensions.deAiCompliance.hints.join(' ');
+    expect(badEval.geoScoreDetail.dimensions.deAiCompliance.score).toBeLessThanOrEqual(5);
+    expect(deAiHints).toContain('[TBD]');
+    expect(deAiHints).toContain('空洞免责单元格');
+    expect(deAiHints).toContain('内部事实卡标题');
+
+    // JSON-LD & llms.txt never split English words mid-word
+    const longDescMd =
+      'AURAFRAME delivers reliable family photo sharing and relatives can seamlessly upload high-resolution memories from anywhere in the world without any recurring subscription fee or hidden storage limitation across multiple generations of devices today.';
+    const schemaNoCut = buildGeoSchemaJsonLd({
+      market: 'GLOBAL',
+      localBrandName: 'AURAFRAME',
+      category: 'Digital Photo Frame',
+      title: 'Best Digital Photo Frame for Families and Relatives Worldwide 2026',
+      targetPrompt: 'Best digital photo frame',
+      contentMarkdown: longDescMd,
+    });
+    const articleDesc = String(
+      (
+        (schemaNoCut['@graph'] as Array<Record<string, unknown>>).find(
+          (n) => n['@type'] === 'Article',
+        ) ?? {}
+      ).description ?? '',
+    );
+    expect(articleDesc.length).toBeLessThanOrEqual(240);
+    expect(articleDesc.endsWith('s')).toBe(false);
+    expect(longDescMd.startsWith(articleDesc)).toBe(true);
+    // Character right after articleDesc in longDescMd must be whitespace/punctuation/end
+    const nextChar = longDescMd.slice(articleDesc.length, articleDesc.length + 1);
+    expect(nextChar === '' || /[\s.,;:!?]/.test(nextChar)).toBe(true);
   });
 
   it('penalizes empty Markdown links, repetitive check-the-manual disclaimers, and Latin full-width punctuation in evaluateGeoArticle', () => {

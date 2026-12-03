@@ -168,7 +168,7 @@ const STRONG_AI_TASTE_RULES: ReadonlyArray<PatternRule> = [
 ];
 
 const MISSING_FACT_SLOT_RE =
-  /(?:\[(?:待补充|TBD|To be verified)(?:[:：]\s*[^\]\n]{1,120})?\](?:\([^)\n]{1,200}\))?|【(?:待补充|TBD|To be verified)(?:[:：]\s*[^】\n]{1,120})?】|［(?:待补充|TBD|To be verified)(?:[:：]\s*[^］\n]{1,120})?］)/gi;
+  /(?:\[(?:待补充|TBD|To be verified)(?:[:：]\s*[^\]\n]{1,500})?\](?:\([^)\n]{1,200}\))?|【(?:待补充|TBD|To be verified)(?:[:：]\s*[^】\n]{1,500})?】|［(?:待补充|TBD|To be verified)(?:[:：]\s*[^］\n]{1,500})?］)/gi;
 
 const GFM_TABLE_DELIM_RE = /^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/;
 const DECORATIVE_HEADING_EMOJI_RE = /^(#{2,4}\s+)[🚀💡📌✨🔥🎯🌟⚡]+\s*/gm;

@@ -3,6 +3,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   BRAND_FACT_CHUNK_OVERLAP,
   BRAND_FACT_CHUNK_SIZE,
+  BRAND_FACT_DIRECT_RETRIEVAL_MAX,
   BRAND_FACT_FULL_INJECT_MAX,
   BRAND_FACT_SLOTS,
   BRAND_FACT_TOP_K_CHUNKS,
@@ -54,6 +55,7 @@ export type RetrievedBrandFactSnippet = {
   slot: BrandFactSlot;
   title: string;
   content: string;
+  sourceUrl?: string | null;
   productLineId?: string | null;
   source: 'direct' | 'vector';
   distance?: number;
@@ -81,11 +83,40 @@ type VectorChunkRow = {
   factId: string;
   slot: string;
   title: string;
+  sourceUrl?: string | null;
   productLineId?: string | null;
   seq: number;
   content: string;
   distance: number;
 };
+
+function pickBestChunkForQuery(content: string, query: string): string {
+  const trimmed = content.trim();
+  if (!trimmed) return '';
+  const chunks = chunkBrandFactText(trimmed, BRAND_FACT_CHUNK_SIZE, BRAND_FACT_CHUNK_OVERLAP);
+  if (chunks.length <= 1) return chunks[0]?.trim() || trimmed;
+  const tokens = query
+    .toLowerCase()
+    .split(/[\s,，、/|+_-]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+  if (tokens.length === 0) return chunks[0]!.trim();
+
+  let bestChunk = chunks[0]!.trim();
+  let bestScore = -1;
+  for (const chunk of chunks) {
+    const lower = chunk.toLowerCase();
+    let score = 0;
+    for (const tok of tokens) {
+      if (lower.includes(tok)) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestChunk = chunk.trim();
+    }
+  }
+  return bestChunk;
+}
 
 /**
  * 品牌长事实后台切片向量化与检索执行器（vector(1024) + HNSW cosine）。
@@ -282,6 +313,7 @@ export class BrandFactIndexRunner implements FactIndexHandler {
         slot: true,
         title: true,
         content: true,
+        sourceUrl: true,
         productLineId: true,
         indexStatus: true,
         updatedAt: true,
@@ -308,8 +340,29 @@ export class BrandFactIndexRunner implements FactIndexHandler {
       return b.updatedAt.getTime() - a.updatedAt.getTime();
     });
 
+    const nonEmptySortedFacts = sortedFacts.filter((fact) => fact.content.trim().length > 0);
+    if (nonEmptySortedFacts.length === 0) {
+      return [];
+    }
+
+    const totalScopedChars = nonEmptySortedFacts.reduce(
+      (sum, fact) => sum + fact.content.trim().length,
+      0,
+    );
+    if (totalScopedChars <= BRAND_FACT_DIRECT_RETRIEVAL_MAX) {
+      return nonEmptySortedFacts.map((fact) => ({
+        factId: fact.id,
+        slot: toBrandFactSlot(fact.slot),
+        title: fact.title,
+        content: fact.content.trim(),
+        sourceUrl: fact.sourceUrl ?? null,
+        productLineId: fact.productLineId ?? null,
+        source: 'direct' as const,
+      }));
+    }
+
     const trimmedQuery = query.trim();
-    const hasReadyVector = sortedFacts.some((fact) => fact.indexStatus === 'READY');
+    const hasReadyVector = nonEmptySortedFacts.some((fact) => fact.indexStatus === 'READY');
 
     if (hasReadyVector && trimmedQuery.length > 0) {
       try {
@@ -323,20 +376,33 @@ export class BrandFactIndexRunner implements FactIndexHandler {
           const safeTopK = Math.max(1, Math.min(20, Math.floor(topK)));
           const hasScopedLines = scopedLineIds.length > 0;
           const rows = await this.prisma.base.$queryRaw<VectorChunkRow[]>`
-            SELECT c."factId", f."slot"::text AS "slot", f."title", f."productLineId", c."seq", c."content",
-                   (c."embedding" <=> ${literal}::vector)::float8 AS "distance"
-            FROM "BrandFactChunk" c
-            INNER JOIN "BrandFact" f ON f."id" = c."factId"
-            WHERE c."tenantId" = ${tenantId}
-              AND c."brandId" = ${brandId}
-              AND f."tenantId" = ${tenantId}
-              AND f."brandId" = ${brandId}
-              AND c."embedding" IS NOT NULL
-              AND (${!hasScopedLines}::boolean OR f."productLineId" IS NULL OR f."productLineId" = ANY(${scopedLineIds}::text[]))
-            ORDER BY
-              ((c."embedding" <=> ${literal}::vector)::float8 - CASE WHEN ${hasScopedLines}::boolean AND f."productLineId" = ANY(${scopedLineIds}::text[]) THEN 0.08 ELSE 0.0 END) ASC,
-              (c."embedding" <=> ${literal}::vector)::float8 ASC
-            LIMIT ${safeTopK}
+            WITH ranked AS (
+              SELECT c."factId", f."slot"::text AS "slot", f."title", f."sourceUrl", f."productLineId", c."seq", c."content",
+                     (c."embedding" <=> ${literal}::vector)::float8 AS "distance",
+                     ROW_NUMBER() OVER (
+                       ORDER BY
+                         ((c."embedding" <=> ${literal}::vector)::float8 - CASE WHEN ${hasScopedLines}::boolean AND f."productLineId" = ANY(${scopedLineIds}::text[]) THEN 0.08 ELSE 0.0 END) ASC,
+                         (c."embedding" <=> ${literal}::vector)::float8 ASC
+                     ) AS "overall_rn",
+                     ROW_NUMBER() OVER (
+                       PARTITION BY f."slot"::text
+                       ORDER BY
+                         ((c."embedding" <=> ${literal}::vector)::float8 - CASE WHEN ${hasScopedLines}::boolean AND f."productLineId" = ANY(${scopedLineIds}::text[]) THEN 0.08 ELSE 0.0 END) ASC,
+                         (c."embedding" <=> ${literal}::vector)::float8 ASC
+                     ) AS "slot_rn"
+              FROM "BrandFactChunk" c
+              INNER JOIN "BrandFact" f ON f."id" = c."factId"
+              WHERE c."tenantId" = ${tenantId}
+                AND c."brandId" = ${brandId}
+                AND f."tenantId" = ${tenantId}
+                AND f."brandId" = ${brandId}
+                AND c."embedding" IS NOT NULL
+                AND (${!hasScopedLines}::boolean OR f."productLineId" IS NULL OR f."productLineId" = ANY(${scopedLineIds}::text[]))
+            )
+            SELECT "factId", "slot", "title", "sourceUrl", "productLineId", "seq", "content", "distance"
+            FROM ranked
+            WHERE "overall_rn" <= ${safeTopK}
+               OR ("slot" IN ('PRODUCT_SPECS', 'DIFFERENTIATORS') AND "slot_rn" = 1)
           `;
           const scopedRows = scopedLineSet
             ? rows.filter(
@@ -344,7 +410,42 @@ export class BrandFactIndexRunner implements FactIndexHandler {
               )
             : rows;
           if (scopedRows.length > 0) {
-            return [...scopedRows]
+            const snippets: Array<RetrievedBrandFactSnippet & { seq: number }> = scopedRows.map(
+              (row) => ({
+                factId: row.factId,
+                slot: toBrandFactSlot(row.slot),
+                title: row.title,
+                content: row.content,
+                sourceUrl: row.sourceUrl ?? null,
+                productLineId: row.productLineId ?? null,
+                source: 'vector' as const,
+                distance: Number(row.distance),
+                seq: row.seq,
+              }),
+            );
+
+            // Guarantee core slots (PRODUCT_SPECS & DIFFERENTIATORS) are represented even on large corpora
+            for (const guaranteedSlot of ['PRODUCT_SPECS', 'DIFFERENTIATORS'] as const) {
+              if (snippets.some((s) => s.slot === guaranteedSlot)) continue;
+              const fallbackFact = nonEmptySortedFacts.find(
+                (f) => toBrandFactSlot(f.slot) === guaranteedSlot,
+              );
+              if (!fallbackFact) continue;
+              const excerpt = pickBestChunkForQuery(fallbackFact.content, trimmedQuery);
+              if (!excerpt) continue;
+              snippets.push({
+                factId: fallbackFact.id,
+                slot: guaranteedSlot,
+                title: fallbackFact.title,
+                content: excerpt,
+                sourceUrl: fallbackFact.sourceUrl ?? null,
+                productLineId: fallbackFact.productLineId ?? null,
+                source: 'direct' as const,
+                seq: 0,
+              });
+            }
+
+            return snippets
               .sort((a, b) => {
                 if (scopedLineSet) {
                   const aScope = a.productLineId && scopedLineSet.has(a.productLineId) ? 0 : 1;
@@ -355,15 +456,7 @@ export class BrandFactIndexRunner implements FactIndexHandler {
                 if (slotDiff !== 0) return slotDiff;
                 return a.seq - b.seq;
               })
-              .map((row) => ({
-                factId: row.factId,
-                slot: toBrandFactSlot(row.slot),
-                title: row.title,
-                content: row.content,
-                productLineId: row.productLineId ?? null,
-                source: 'vector' as const,
-                distance: Number(row.distance),
-              }));
+              .map(({ seq: _seq, ...snippet }) => snippet);
           }
         }
       } catch (error) {
@@ -373,7 +466,7 @@ export class BrandFactIndexRunner implements FactIndexHandler {
       }
     }
 
-    return buildDirectFallbackSnippets(sortedFacts);
+    return buildDirectFallbackSnippets(nonEmptySortedFacts, BRAND_FACT_DIRECT_RETRIEVAL_MAX);
   }
 }
 
@@ -392,6 +485,7 @@ export function buildDirectFallbackSnippets(
     slot: string;
     title: string;
     content: string;
+    sourceUrl?: string | null;
     productLineId?: string | null;
   }>,
   maxTotalChars: number = BRAND_FACT_FULL_INJECT_MAX,
@@ -410,6 +504,7 @@ export function buildDirectFallbackSnippets(
       slot: toBrandFactSlot(fact.slot),
       title: fact.title,
       content: text,
+      sourceUrl: fact.sourceUrl ?? null,
       productLineId: fact.productLineId ?? null,
       source: 'direct' as const,
     }));
@@ -442,6 +537,7 @@ export function buildDirectFallbackSnippets(
       slot: toBrandFactSlot(fact.slot),
       title: fact.title,
       content: clipped,
+      sourceUrl: fact.sourceUrl ?? null,
       productLineId: fact.productLineId ?? null,
       source: 'direct',
     });

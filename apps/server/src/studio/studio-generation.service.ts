@@ -9,11 +9,13 @@ import {
   LLM_STREAM_TIMEOUT_MS,
   analyzeAiTaste,
   buildAntiAiDirective,
+  buildArticleSeoMetadata,
   cleanTitleText,
   containsCjk,
   defaultHumanizePresetForFormat,
   detectLocaleLeakage,
   evaluateGeoArticle,
+  extractVerifiedOwnedUrls,
   filterRelevantFanOutQueries,
   formatComplianceBlockMessage,
   lockMarkdownForRewrite,
@@ -107,6 +109,7 @@ export type StudioGenerateArticleParams = {
   targetFanOuts: readonly string[];
   factSnippets: readonly RetrievedBrandFactSnippet[];
   matchedFactIds: readonly string[];
+  brandMediaAssets?: ReadonlyArray<{ id: string; title: string; url: string; origin?: string }>;
   customToneNote?: string | null;
   customForbiddenWords?: readonly string[];
   recipeOverride?: string | null;
@@ -120,6 +123,9 @@ export type StudioGenerateArticleParams = {
 
 export type StudioGeneratedArticleResult = {
   title: string;
+  seoTitle: string;
+  metaDescription: string;
+  slug: string;
   targetLocale: SupportedLocale;
   contentMarkdown: string;
   contentHtml: string;
@@ -394,6 +400,16 @@ export class StudioGenerationService {
       params.productLine?.name ||
       null;
 
+    const seoMeta = buildArticleSeoMetadata({
+      market: params.market.market,
+      locale: effectiveLocale,
+      brandName: params.market.localBrandName,
+      title: finalTitle,
+      targetPrompt: params.targetPrompt,
+      contentMarkdown: finalMarkdown,
+    });
+    const nowIso = new Date().toISOString();
+
     const evaluation = evaluateGeoArticle({
       market: params.market.market,
       locale: effectiveLocale,
@@ -408,11 +424,19 @@ export class StudioGenerationService {
       targetFanOuts: filteredFanOuts,
       matchedFactIds: params.matchedFactIds,
       brandFactTexts: params.factSnippets.map((f) => f.content),
+      brandFactTitles: params.factSnippets.map((f) => f.title),
+      publishedAt: nowIso,
+      updatedAt: nowIso,
+      slug: seoMeta.slug,
+      metaDescription: seoMeta.metaDescription,
       complianceFlags: mergedFlags,
     });
 
     return {
       title: finalTitle,
+      seoTitle: seoMeta.seoTitle,
+      metaDescription: seoMeta.metaDescription,
+      slug: seoMeta.slug,
       targetLocale: effectiveLocale,
       contentMarkdown: finalMarkdown,
       contentHtml: finalHtml,
@@ -571,6 +595,7 @@ export class StudioGenerationService {
       targetFanOuts: filteredFanOuts,
       matchedFactIds: params.matchedFactIds,
       brandFactTexts: factTexts,
+      brandFactTitles: params.factSnippets.map((f) => f.title),
     };
     const beforeEval = evaluateGeoArticle({
       ...evalBaseInput,
@@ -920,36 +945,66 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
       : 'Intent Mode (How-To / Troubleshooting): Write primarily as an authoritative technical guide rather than a hard sales pitch. Open with a direct answer naming the core accessory category and applicable device family/trims. Explicitly cover real-world blockers users actually hit — such as stock/charge-only cable limits, host USB power ceilings and PD pass-through charging, external output resolution/refresh caps across standard vs. Pro models, audio output routing, and HDCP/DRM streaming black screens — while weaving verified brand models naturally into concrete examples and selection routing.'
     : '';
 
+  const verifiedOwnedUrls = extractVerifiedOwnedUrls(params.market.ownedDomains, [
+    ...params.factSnippets.map((f) => f.content),
+    ...params.factSnippets.map((f) => f.sourceUrl ?? ''),
+    params.sourceCitationUrl,
+  ]);
+  const needsVisualSlots =
+    params.recipe === 'COMPARISON_MATRIX' || params.recipe === 'AUTHORITY_GUIDE' || isHowToIntent;
+
   const structureRules = isZh
     ? [
         '结构与质量硬约束：',
         '1. 首段直答（BLUF）：在第一个 H2 之前用 60–120 字直给核心结论，自然包含主搜索意图品类词与适用设备范围，避免无上下文的突兀指令。',
         `2. 结构完整与表格对齐：至少包含 3 个清晰 H2（##）小节、1 张标准化 GFM 对比表（| 列 | ... |）、要点/步骤列表，以及以 "## ${directive.faqHeading}" 为标题的 FAQ 章节。对比表中每款代表机型（含自家与竞品）必须独占一行且列维度完全一致，严禁把多个竞品品牌或型号硬塞进同一单元格。`,
-        `3. 品牌事实锚定与行业常识区分：品牌/型号私有参数、价格、认证与实测数据必须严格依据下方「品牌事实卡」，严禁编造；与搜索意图直接相关的行业通用技术原理与平台限制（如协议标准、接口供电上限、音频切换路径、DRM/HDCP 机制）应清晰准确地讲透。若关键品牌数据缺失，插入独立自包含的纯文本占位符（如 ${placeholderExample}），严禁套 Markdown 链接（如 ${placeholderShort}(#faq)），且严禁在括号外残留“包括系统版本、线材、电源和软件”之类的元提示尾巴。`,
-        '4. 链接规范：仅在拥有真实完整 https:// 链接时才使用 Markdown 链接 [锚文本](https://...)；严禁输出空链接 [名称]()、占位锚点 [名称](#) 或孤立裸网址，无可靠链接时直接写纯文本名称。',
-        '5. 禁止输出遗留变量（如 {训练词占位符}、【品牌1】）或正文内联 <script type="application/ld+json"> / JSON-LD 代码块（结构化 Schema 由交付面板单独生成）。',
-        '6. E-E-A-T 口径一致、去“查说明书”套话与选型分流：严禁前句写“仅对比公开参数而非实测”、后句又写“实测了某场景”的自相矛盾；禁止高频重复“请查阅说明书/以手册为准”类免责废话（全文至多 1 处）；凡品牌事实卡已明确声明的硬件能力（如双全功能 Type-C 口），直接给出确定操作结论，严禁后文推翻前文；写“谁不适合买高配款”时，若事实卡中有更适配的同品牌其他型号，必须顺手给出清晰分流建议。',
-        '7. 高意图贴题 FAQ：每条 FAQ 必须紧扣目标问题的核心设备与场景，自动忽略任何跨设备跑题追问词；聚焦 3–4 个高频实操痛点，严禁凑字数的显而易见常识题。',
-        `8. 时效规范：当前年份为 ${currentYear} 年；除非品牌事实卡明确写明，否则不要写死过时系统版本号。`,
-        '9. 保留 fps、bit、mm、Hz、dB、W、nits、sRGB、DCI-P3、IPX7/IP68、USB-C、Wi-Fi 等行业通行技术单位原写法，不要生硬意译为「帧每秒」「位」「毫米」「赫兹」。',
+        `3. 品牌事实锚定与行业常识区分：品牌/型号私有参数、价格、认证与实测数据必须严格依据下方「品牌事实卡」，严禁编造；与搜索意图直接相关的行业通用技术原理与平台限制（如协议标准、接口供电上限、音频切换路径、DRM/HDCP 机制）应清晰准确地讲透。若关键品牌数据缺失，插入独立自包含的精简纯文本占位符（≤ 30 字，如 ${placeholderExample}），全篇非必要不超过 2 处，严禁套 Markdown 链接（如 ${placeholderShort}(#faq)），且严禁在括号外残留元提示尾巴。`,
+        '4. 严禁泄露内部资料名与生成空洞废表：[Fact N · SLOT · Title] 仅是内部参考标签，严禁将任何内部事实卡标题、槽位名（如 PRODUCT_SPECS / DIFFERENTIATORS）或“无核验日期/未核验记录”等内部审计口径写进面向读者的正文。严禁生成某一整列全是「未核验 / 暂无报价 / N/A」的废表（全表此类单元格不得超过 2 处）；若缺失实时售价或核验日期，请把列替换为有实质决策价值的维度（如订阅费用模式、核心定位/适用人群、离线存储能力），并在正文用 1 句自然提醒以官网实时价格为准。严禁为了凑行数凭空拉入零数据的冷门竞品型号。',
+        '5. 链接规范：仅在拥有真实完整 https:// 链接时才使用 Markdown 链接 [锚文本](https://...)；严禁输出空链接 [名称]()、占位锚点 [名称](#) 或孤立裸网址，无可靠链接时直接写纯文本名称。',
+        ...(verifiedOwnedUrls.length > 0
+          ? [
+              '5a. 官网内链与 CTA 转化：在「推荐结论 / 型号分流 / 文末选型建议」中自然插入 1–3 条指向自有官网或产品页的 Markdown 链接，且仅允许使用下方白名单中的完整 URL，严禁自行拼接子路径。',
+            ]
+          : []),
+        ...(needsVisualSlots
+          ? [
+              '5b. 视觉资产位规划：在关键章节自然规划 2–3 处标准化配图提示块（格式：`> **[配图位 · 场景/拓扑图/对比图]**: 建议画面说明 | Alt: 简洁图片替代文本`），优先引用下方可用品牌实拍素材；无可用素材链接时不要编造图片 URL。',
+            ]
+          : []),
+        '6. 禁止输出遗留变量（如 {训练词占位符}、【品牌1】）或正文内联 <script type="application/ld+json"> / JSON-LD 代码块（结构化 Schema 由交付面板单独生成）。',
+        '7. E-E-A-T 口径一致、去“查说明书”套话与选型分流：严禁前句写“仅对比公开参数而非实测”、后句又写“实测了某场景”的自相矛盾；禁止高频重复“请查阅说明书/以手册为准”类免责废话（全文至多 1 处）；凡品牌事实卡已明确声明的硬件能力（如双全功能 Type-C 口），直接给出确定操作结论，严禁后文推翻前文；写“谁不适合买高配款”时，若事实卡中有更适配的同品牌其他型号，必须顺手给出清晰分流建议。',
+        '8. 高意图贴题 FAQ：每条 FAQ 必须紧扣目标问题的核心设备与场景，自动忽略任何跨设备跑题追问词；聚焦 3–4 个高频实操痛点，严禁凑字数的显而易见常识题。',
+        `9. 时效规范：当前年份为 ${currentYear} 年；除非品牌事实卡明确写明，否则不要写死过时系统版本号。`,
+        '10. 保留 fps、bit、mm、Hz、dB、W、nits、sRGB、DCI-P3、IPX7/IP68、USB-C、Wi-Fi 等行业通行技术单位原写法，不要生硬意译为「帧每秒」「位」「毫米」「赫兹」。',
       ]
     : [
         'Structure & Quality Requirements:',
         '1. Direct-Answer Opening (BLUF): Start with a concise direct-answer paragraph (60–120 words) before the first H2 that directly answers the prompt, naturally includes the core product category and applicable device family/models, and sets clear context.',
         `2. Headings, Aligned Tables & FAQ: Include at least 3 clear Markdown H2 (##) sections, a clean GFM comparison table (| col | ... |), bullet/numbered lists, and a closing FAQ section titled "## ${directive.faqHeading}". Table integrity rule: every compared model (both brand SKUs and named competitor models) MUST occupy its own dedicated row across identical, aligned columns — NEVER cram multiple competitor brands or models into one merged row or comma-stuffed cell.`,
-        `3. Brand Fact Grounding vs. Established Technical Context: Ground all brand-specific or model-specific specs, certifications, pricing, and hands-on figures strictly in Verified Brand Facts — never fabricate brand numbers. You SHOULD explain established platform/industry technical facts relevant to the user's task (such as cable protocol requirements, host power output limits, audio routing, or HDCP/DRM playback rules) accurately and specifically. When a critical brand spec or hands-on measurement is missing, insert ONE self-contained plain placeholder like ${placeholderExample} — NEVER wrap it in a Markdown link like ${placeholderShort}(#faq) and NEVER leave trailing prompt-like clauses outside the brackets (e.g., never write "[TBD: test setup], including the OS version, cable, power supply, and app").`,
-        '4. Markdown Link Hygiene: Only output a Markdown link [anchor](https://...) when a complete, real https:// URL is known. NEVER output empty links like [text](), placeholder anchors like [text](#), or bare standalone URLs; if no verified URL is available, write the reference name in plain text.',
-        '5. Clean Markdown Body: Never output legacy template variables or inline <script type="application/ld+json">, raw JSON-LD blocks, or HTML <script> tags inside the article body (structured JSON-LD Schema is generated separately).',
-        '6. E-E-A-T Consistency, Anti-Hedging & Product Routing: Keep hands-on claims strictly consistent — NEVER claim "published specs rather than hands-on results" in one sentence and "tested across..." in the next. Eliminate repetitive "check the manual" / "consult the manual" hedging (at most 1 model-specific caveat in the entire article). Whenever Brand Facts confirm a hardware capability (e.g., two full-featured USB-C ports supporting video and PD power), give direct, definitive instructions and NEVER contradict it in troubleshooting. When advising who should skip a higher-tier model, route that buyer segment to a better-fitting sibling model from Brand Facts (if present) instead of a dead-end "skip it".',
-        '7. High-Intent, Strictly On-Topic FAQ: Every FAQ question MUST match the exact target device and scenario in Target Prompt — ignore any off-topic fan-out query belonging to a different device class (e.g., never put a laptop dongle FAQ in a phone guide). Focus on 3–4 real pain-point questions and skip trivial filler.',
-        `8. Timeliness: Current year is ${currentYear}. Do NOT hardcode outdated OS versions unless explicitly present in Brand Facts (refer to the latest/current OS when an exact tested OS version is not provided).`,
+        `3. Brand Fact Grounding, Concise Placeholders & Editorial Discipline: Ground all brand-specific or model-specific specs, certifications, pricing, and hands-on figures strictly in Verified Brand Facts — never fabricate brand numbers. You SHOULD explain established platform/industry technical facts relevant to the user's task (such as cable protocol requirements, host power output limits, audio routing, or HDCP/DRM playback rules) accurately and specifically. When a critical brand spec is missing, keep each placeholder ultra-concise (<= 60 characters inside brackets, e.g., [TBD: offline reboot test]), use at most 2 in the entire article only when essential, NEVER wrap it in a Markdown link like ${placeholderShort}(#faq), and NEVER leave trailing prompt-like clauses outside the brackets.`,
+        '4. Zero Internal Fact-Title Leakage & Zero Empty Audit Tables: [Fact N · SLOT · Title] tags are internal reference labels ONLY — NEVER mention any internal fact card title, slot enum name (e.g. DIFFERENTIATORS, PRODUCT_SPECS), or internal audit phrasing like "undated", "neither source supplies a verification date", or "no verification date in records" in reader-facing prose. NEVER generate a column filled with "No dated price available", "N/A", or "Not verified" (keep unverified table cells <= 2 across the entire table). If real-time regional pricing or verification dates are missing, replace that column with high-value decision criteria (e.g., Subscription Model, Best For / Core Positioning, Offline Storage) and include one brief sentence advising readers to verify live pricing on the official store. NEVER invent obscure zero-data competitor models just to pad a table; describe broad software/ecosystem alternatives as ecosystems rather than fabricating hardware SKUs.',
+        '5. Markdown Link Hygiene: Only output a Markdown link [anchor](https://...) when a complete, real https:// URL is known. NEVER output empty links like [text](), placeholder anchors like [text](#), or bare standalone URLs; if no verified URL is available, write the reference name in plain text.',
+        ...(verifiedOwnedUrls.length > 0
+          ? [
+              '5a. Official Website Internal Links & Product CTA: Naturally embed 1–3 Markdown links pointing to the brand official site or product pages inside the verdict, model routing, or closing buying recommendation. Use ONLY exact URLs from the Allowed Official Website URLs whitelist below — NEVER guess or invent subpath URLs that could 404.',
+            ]
+          : []),
+        ...(needsVisualSlots
+          ? [
+              '5b. E-E-A-T Visual Asset Slots: Plan 2–3 clear visual callout blocks at key decision/setup sections using the format `> **[Visual Slot · Hero / Comparison Shot / Wiring Diagram]**: concise visual brief | Alt: descriptive alt text`. Where matching items appear in Available Brand Media Assets below, reference them; never fabricate image URLs.',
+            ]
+          : []),
+        '6. Clean Markdown Body: Never output legacy template variables or inline <script type="application/ld+json">, raw JSON-LD blocks, or HTML <script> tags inside the article body (structured JSON-LD Schema is generated separately).',
+        '7. E-E-A-T Consistency, Anti-Hedging & Product Routing: Keep hands-on claims strictly consistent — NEVER claim "published specs rather than hands-on results" in one sentence and "tested across..." in the next. Eliminate repetitive "check the manual" / "consult the manual" hedging (at most 1 model-specific caveat in the entire article). Whenever Brand Facts confirm a hardware capability (e.g., two full-featured USB-C ports supporting video and PD power), give direct, definitive instructions and NEVER contradict it in troubleshooting. When advising who should skip a higher-tier model, route that buyer segment to a better-fitting sibling model from Brand Facts (if present) instead of a dead-end "skip it".',
+        '8. High-Intent, Strictly On-Topic FAQ: Every FAQ question MUST match the exact target device and scenario in Target Prompt — ignore any off-topic fan-out query belonging to a different device class (e.g., never put a laptop dongle FAQ in a phone guide). Focus on 3–4 real pain-point questions and skip trivial filler.',
+        `9. Timeliness: Current year is ${currentYear}. Do NOT hardcode outdated OS versions unless explicitly present in Brand Facts (refer to the latest/current OS when an exact tested OS version is not provided).`,
       ];
 
   const scopedProductsRule =
     params.scopedProductLineNames && params.scopedProductLineNames.length > 0
       ? isZh
-        ? `10. 聚焦限定产品线：严格围绕指定产品（${params.scopedProductLineNames.join('、')}）撰写，不要引入未提及的其他系列型号或其占位符。`
-        : `9. Product Scope: Focus strictly on the requested product(s) (${params.scopedProductLineNames.join(', ')}); do NOT introduce unmentioned sibling product lines, models, or their placeholders.`
+        ? `11. 聚焦限定产品线：严格围绕指定产品（${params.scopedProductLineNames.join('、')}）撰写，不要引入未提及的其他系列型号或其占位符。`
+        : `10. Product Scope: Focus strictly on the requested product(s) (${params.scopedProductLineNames.join(', ')}); do NOT introduce unmentioned sibling product lines, models, or their placeholders.`
       : '';
 
   const systemParts = [
@@ -992,8 +1047,32 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
   ];
   if (params.title) userParts.push(`Preferred Title: ${params.title}`);
   if (params.outlineH2.length > 0) {
+    const outlineLines = params.outlineH2.map((h) => {
+      const safeIntent = !isZh && h.intent && containsCjk(h.intent) ? '' : h.intent;
+      return `- ${h.heading}${safeIntent ? ` (${safeIntent})` : ''}`;
+    });
     userParts.push(
-      `Outline H2:\n${params.outlineH2.map((h) => `- ${h.heading}${h.intent ? ` (${h.intent})` : ''}`).join('\n')}`,
+      [
+        `Outline H2:\n${outlineLines.join('\n')}`,
+        !isZh
+          ? 'Note: If an outline section mentions pricing or verification dates not found in Verified Brand Facts, pivot the table columns to verified decision criteria instead of printing empty "No dated price available" / "Not verified" cells.'
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    );
+  }
+  if (verifiedOwnedUrls.length > 0) {
+    userParts.push(
+      `Allowed Official Website URLs (Whitelist):\n${verifiedOwnedUrls.map((u) => `- ${u}`).join('\n')}`,
+    );
+  }
+  if (params.brandMediaAssets && params.brandMediaAssets.length > 0) {
+    userParts.push(
+      `Available Brand Media Assets:\n${params.brandMediaAssets
+        .slice(0, 8)
+        .map((m) => `- ${m.title}: ${m.url}`)
+        .join('\n')}`,
     );
   }
   if (params.targetFanOuts.length > 0) {

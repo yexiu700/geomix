@@ -122,6 +122,9 @@ export class DistributionRunner implements DistributionHandler {
             select: {
               id: true,
               title: true,
+              seoTitle: true,
+              metaDescription: true,
+              slug: true,
               targetPrompt: true,
               schemaJsonLd: true,
               llmsTxtSnippet: true,
@@ -216,8 +219,15 @@ export class DistributionRunner implements DistributionHandler {
           market: (task.brandMarket.market === 'GLOBAL' ? 'GLOBAL' : 'CN') as GeoMarket,
           channelLabel: task.channelLabel,
           title: task.variantTitle,
-          slug: task.variantSlug,
-          metaDesc: task.variantMetaDesc,
+          seoTitle: (task.article as { seoTitle?: string | null }).seoTitle ?? null,
+          slug:
+            task.variantSlug?.trim() ||
+            (task.article as { slug?: string | null }).slug?.trim() ||
+            null,
+          metaDesc:
+            task.variantMetaDesc?.trim() ||
+            (task.article as { metaDescription?: string | null }).metaDescription?.trim() ||
+            null,
           markdown: task.variantMarkdown,
           html: task.variantHtml,
           publishAsDraft: effectivePublishAsDraft,

@@ -30,6 +30,7 @@ export type ConnectorPublishPayload = {
   market: GeoMarket;
   channelLabel: string;
   title: string;
+  seoTitle?: string | null;
   slug?: string | null;
   metaDesc?: string | null;
   markdown: string;

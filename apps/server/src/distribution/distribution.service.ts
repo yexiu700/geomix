@@ -326,7 +326,7 @@ export class DistributionService {
         brand: {
           select: {
             name: true,
-            facts: { select: { id: true } },
+            facts: { select: { id: true, title: true } },
           },
         },
         brandMarket: {
@@ -377,6 +377,9 @@ export class DistributionService {
       article.brandMarket.localBrandName,
       article.brandMarket.aliases,
     );
+    const brandFactTitles = article.brand.facts
+      .map((f) => (f as { title?: string | null }).title)
+      .filter((t): t is string => typeof t === 'string' && t.trim().length > 0);
     const matchedFactCount =
       article.brief && article.brief.matchedFactIds.length > 0
         ? article.brief.matchedFactIds.length
@@ -402,6 +405,7 @@ export class DistributionService {
       title,
       contentMarkdown,
       brandNames,
+      brandFactTitles,
       complianceFlags: combinedFlags,
       geoScore: article.geoScore,
       matchedFactCount,
@@ -489,7 +493,7 @@ export class DistributionService {
         brand: {
           select: {
             name: true,
-            facts: { select: { id: true } },
+            facts: { select: { id: true, title: true } },
           },
         },
         brandMarket: {
@@ -637,6 +641,9 @@ export class DistributionService {
       existing.brandMarket.localBrandName,
       existing.brandMarket.aliases,
     );
+    const brandFactTitles = existing.brand.facts
+      .map((f) => (f as { title?: string | null }).title)
+      .filter((t): t is string => typeof t === 'string' && t.trim().length > 0);
     const matchedFactCount =
       existing.article.brief && existing.article.brief.matchedFactIds.length > 0
         ? existing.article.brief.matchedFactIds.length
@@ -659,6 +666,7 @@ export class DistributionService {
       contentMarkdown: nextMarkdown,
       variantHtml: effectiveHtml,
       brandNames,
+      brandFactTitles,
       complianceFlags: liveFlags,
       geoScore: existing.article.geoScore,
       matchedFactCount,
@@ -727,7 +735,7 @@ export class DistributionService {
         brand: {
           select: {
             name: true,
-            facts: { select: { id: true } },
+            facts: { select: { id: true, title: true } },
           },
         },
         brandMarket: {
@@ -828,6 +836,9 @@ export class DistributionService {
       task.brandMarket.localBrandName,
       task.brandMarket.aliases,
     );
+    const brandFactTitles = task.brand.facts
+      .map((f) => (f as { title?: string | null }).title)
+      .filter((t): t is string => typeof t === 'string' && t.trim().length > 0);
     const matchedFactCount =
       task.article.brief && task.article.brief.matchedFactIds.length > 0
         ? task.article.brief.matchedFactIds.length
@@ -851,6 +862,7 @@ export class DistributionService {
       contentMarkdown: task.variantMarkdown,
       variantHtml: task.variantHtml,
       brandNames,
+      brandFactTitles,
       complianceFlags: liveFlags,
       geoScore: task.article.geoScore,
       matchedFactCount,

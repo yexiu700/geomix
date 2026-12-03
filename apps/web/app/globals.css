@@ -7703,8 +7703,46 @@ input:not([class*='ant-']):hover {
 .gm-studio-export-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+.gm-studio-frontmatter-toggle {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-2);
+}
+
+.gm-studio-seo-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gm-studio-seo-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.gm-studio-seo-field-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gm-studio-seo-field-label {
+  font-size: var(--gm-fs-xs);
+  font-weight: 500;
+  color: var(--gm-fg-2);
+}
+
+.gm-studio-seo-counter {
+  margin-left: auto;
+  font-size: var(--gm-fs-2xs);
+  color: var(--gm-fg-3);
 }
 
 .gm-studio-code-pre {

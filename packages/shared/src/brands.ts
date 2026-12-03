@@ -69,6 +69,7 @@ export const BRAND_MAX_COMPETITORS = 20 as const;
 export const BRAND_MAX_SEED_PROMPTS = 50 as const;
 
 export const BRAND_FACT_FULL_INJECT_MAX = 6000 as const;
+export const BRAND_FACT_DIRECT_RETRIEVAL_MAX = 14_000 as const;
 export const BRAND_FACT_CHUNK_SIZE = 600 as const;
 export const BRAND_FACT_CHUNK_OVERLAP = 80 as const;
 export const BRAND_FACT_TOP_K_CHUNKS = 5 as const;
