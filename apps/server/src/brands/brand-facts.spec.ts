@@ -156,6 +156,39 @@ function createFactsStore(getTenantId: () => string | undefined) {
           return row;
         },
       ),
+      findFirst: vi.fn(
+        async (args: {
+          where: {
+            tenantId?: string;
+            action?: string;
+            payload?: { path?: string[]; equals?: unknown };
+          };
+        }) => {
+          const matchesJsonPath = (
+            payload: unknown,
+            filter?: { path?: string[]; equals?: unknown },
+          ): boolean => {
+            if (!filter?.path || filter.path.length === 0) return true;
+            let cursor: unknown = payload;
+            for (const segment of filter.path) {
+              if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor)) {
+                return false;
+              }
+              cursor = (cursor as Record<string, unknown>)[segment];
+            }
+            return cursor === filter.equals;
+          };
+          const matches = auditLogs
+            .filter(
+              (row) =>
+                (!args.where.tenantId || row.tenantId === args.where.tenantId) &&
+                (!args.where.action || row.action === args.where.action) &&
+                matchesJsonPath(row.payload, args.where.payload),
+            )
+            .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+          return matches[0] ?? null;
+        },
+      ),
       findMany: vi.fn(
         async (args: { where: { tenantId?: string; action?: string }; take?: number }) => {
           return auditLogs
@@ -1214,5 +1247,66 @@ describe('BrandFactsController & BrandFactsService (F7 HTTP & Unit)', () => {
     expect(expRes.status).toBe(403);
     const expBody = (await expRes.json()) as { code: number };
     expect(expBody.code).toBe(API_ERROR.TENANT_EXPIRED);
+  });
+
+  it('preserves brand indexError even after >20 newer failure logs from other brands or tenants (#454)', async () => {
+    const tokenA = makeToken('u_a', 'tenant_a');
+    const jsonHeaders = {
+      authorization: `Bearer ${tokenA}`,
+      'content-type': 'application/json',
+    };
+
+    enqueueMock.mockRejectedValueOnce(new Error('ECONNREFUSED redis 6379'));
+    const saveRes = await fetch(`${baseUrl}/api/v2/brands/brand_a1/facts`, {
+      method: 'PUT',
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        truthAgreed: true,
+        facts: [
+          { slot: 'PRODUCT_SPECS', content: 'A'.repeat(3070) },
+          { slot: 'DIFFERENTIATORS', content: 'B'.repeat(1550) },
+          { slot: 'CREDENTIALS', content: 'C'.repeat(1561) },
+          { slot: 'CASE_STUDIES', content: 'D'.repeat(1625) },
+        ],
+      }),
+    });
+    expect(saveRes.status).toBe(200);
+
+    // Seed 25 newer failure logs for another brand in tenant_a, plus a newer failure log for brand_a1 in tenant_b
+    for (let i = 0; i < 25; i += 1) {
+      await store.scoped.auditLog.create({
+        data: {
+          tenantId: 'tenant_a',
+          action: 'brand_fact_index_failed',
+          payload: {
+            brandId: 'brand_a2',
+            reason: `其他品牌失败原因 ${i}`,
+            failedAt: new Date().toISOString(),
+          },
+        },
+      });
+    }
+    await store.scoped.auditLog.create({
+      data: {
+        tenantId: 'tenant_b',
+        action: 'brand_fact_index_failed',
+        payload: {
+          brandId: 'brand_a1',
+          reason: '跨租户干扰失败原因',
+          failedAt: new Date().toISOString(),
+        },
+      },
+    });
+
+    const getRes = await fetch(`${baseUrl}/api/v2/brands/brand_a1/facts`, {
+      headers: { authorization: `Bearer ${tokenA}` },
+    });
+    expect(getRes.status).toBe(200);
+    const getBody = (await getRes.json()) as {
+      data: { indexError?: string | null };
+    };
+    expect(getBody.data.indexError).toContain('连接异常');
+    expect(getBody.data.indexError).not.toContain('其他品牌失败原因');
+    expect(getBody.data.indexError).not.toContain('跨租户干扰失败原因');
   });
 });

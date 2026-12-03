@@ -441,31 +441,27 @@ export class BrandFactsService {
   private async findLatestFactIndexError(brandId: string): Promise<string | null> {
     const tenantId = currentTenantId();
     const delegate = this.prisma.scoped.auditLog;
-    if (!tenantId || typeof delegate?.findMany !== 'function') {
+    if (!tenantId || typeof delegate?.findFirst !== 'function') {
       return null;
     }
     try {
-      const logs = await delegate.findMany({
+      const log = await delegate.findFirst({
         where: {
           tenantId,
           action: BRAND_FACT_INDEX_FAILED_AUDIT_ACTION,
+          payload: {
+            path: ['brandId'],
+            equals: brandId,
+          },
         },
         orderBy: { createdAt: 'desc' },
-        take: 20,
         select: { payload: true },
       });
-      for (const log of logs) {
-        const payload = log.payload;
-        if (
-          payload &&
-          typeof payload === 'object' &&
-          !Array.isArray(payload) &&
-          (payload as Record<string, unknown>).brandId === brandId
-        ) {
-          const reason = (payload as Record<string, unknown>).reason;
-          if (typeof reason === 'string' && reason.trim().length > 0) {
-            return reason.trim();
-          }
+      const payload = log?.payload;
+      if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+        const reason = (payload as Record<string, unknown>).reason;
+        if (typeof reason === 'string' && reason.trim().length > 0) {
+          return reason.trim();
         }
       }
     } catch {
