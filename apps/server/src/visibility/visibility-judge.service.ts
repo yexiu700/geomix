@@ -500,6 +500,7 @@ export class VisibilityJudgeService {
             '- other_company：同名但明显指代另一家无关主体；',
             '- no_info：未真正提及该实体，或仅在复述/转述用户提问词时顺带出现而正文未对该品牌进行推荐、评价或对比。',
             '关于 recommendedRank（可选 1-50 整数，无明确推荐顺位时填 null）：必须保留原文推荐清单中的真实绝对顺位（例如清单为 #1 BrandA、#2 未配置竞品、#3 BrandB 时，BrandB 必须填 3，严禁前移篡改为 2）；严禁机械照搬按价格升序/字母顺序排列的参数对比表出现顺位。',
+            '重要区分：在排障/设置/兼容性问题中，若原文仅是泛举适用或常见品牌示例（如 "For example: BrandA, CompX, CompY, etc." 或 "常见于 A、B、C 等品牌"），而非明确选购推荐榜单，所有对应主体的 recommendedRank 必须填 null（严禁按出现先后编造 #1/#2/#3 顺位），也不要在 discoveredCompetitors 中赋予虚构顺位。',
             '若原文主要推荐清单中出现了未在待判定列表中的其他品牌（如第 2 名 Acer Nitro），请在 discoveredCompetitors 中补充其名称、绝对顺位与情感（最多 10 个）。',
             '若候选片段明显跑题（未围绕用户提问的实际主题展开），请将 topicRelevant 设为 false。',
             '仅输出严格 JSON：{"topicRelevant":true,"verdicts":[{"subjectKey":"brand","portrayal":"positive","recommendedRank":1,"evidence":"原文关键句"}],"discoveredCompetitors":[{"name":"Acer Nitro","recommendedRank":2,"portrayal":"positive"}]}',
@@ -561,7 +562,7 @@ export class VisibilityJudgeService {
             {
               role: 'system',
               content:
-                '你是严格的 JSON 裁判器。请仅返回一个合法的 JSON 对象（以 { 开头、以 } 结尾，禁止 Markdown 代码块或任何解释文字）。仅作替代参照锚点（alternative to X）判 reference_only；对比落败且列缺点最高 mixed、批评为主 negative；保留原文绝对顺位不因未配置竞品而前移。格式：{"topicRelevant":true,"verdicts":[{"subjectKey":"brand","portrayal":"positive|neutral|mixed|negative|reference_only|other_meaning|other_company|no_info","recommendedRank":1,"evidence":"原文关键句"}],"discoveredCompetitors":[]}',
+                '你是严格的 JSON 裁判器。请仅返回一个合法的 JSON 对象（以 { 开头、以 } 结尾，禁止 Markdown 代码块或任何解释文字）。仅作替代参照锚点（alternative to X）判 reference_only；对比落败且列缺点最高 mixed、批评为主 negative；排障/兼容举例品牌枚举（非选购推荐榜）recommendedRank 必须为 null；保留原文绝对顺位不因未配置竞品而前移。格式：{"topicRelevant":true,"verdicts":[{"subjectKey":"brand","portrayal":"positive|neutral|mixed|negative|reference_only|other_meaning|other_company|no_info","recommendedRank":1,"evidence":"原文关键句"}],"discoveredCompetitors":[]}',
             },
             {
               role: 'user',
@@ -614,7 +615,7 @@ export class VisibilityJudgeService {
     for (const row of parsedVerdicts.data.verdicts) {
       verdictMap.set(row.subjectKey, {
         portrayal: row.portrayal,
-        recommendedRank: row.recommendedRank ?? null,
+        ...(row.recommendedRank !== undefined ? { recommendedRank: row.recommendedRank } : {}),
         evidence: row.evidence?.trim(),
       });
     }
@@ -934,9 +935,27 @@ function finalizeVerdicts(input: {
     };
   });
 
+  const hasAnyStructuredOrLlmRank =
+    maxStructuredRank > 0 ||
+    evaluated.some((item) => item.mentioned && item.structuredRank !== null);
+  const hasExplicitNullRankFromLlm = [...input.verdictMap.values()].some(
+    (v) =>
+      v.recommendedRank === null &&
+      v.portrayal !== 'other_meaning' &&
+      v.portrayal !== 'other_company' &&
+      v.portrayal !== 'no_info' &&
+      v.portrayal !== 'reference_only',
+  );
+  const allowOffsetFallback =
+    input.useDeterministicFallback ||
+    input.verdictMap.size === 0 ||
+    hasAnyStructuredOrLlmRank ||
+    !hasExplicitNullRankFromLlm;
+
   const ranked = rankTrackedSubjects(evaluated, {
     occupiedRanks,
     minUnrankedPosition: maxStructuredRank > 0 ? maxStructuredRank + 1 : 1,
+    allowOffsetFallback,
   });
 
   const adjusted = ranked.map((item) => {

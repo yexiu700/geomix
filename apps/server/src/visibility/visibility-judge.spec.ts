@@ -1149,4 +1149,56 @@ describe('VisibilityJudgeService', () => {
       true,
     );
   });
+
+  it('keeps positions null for unranked troubleshooting examples when judge returns recommendedRank null (#479)', async () => {
+    const { llm } = createMockLlm((prompt) => {
+      expect(prompt).toContain('BrandA');
+      return JSON.stringify({
+        topicRelevant: true,
+        verdicts: [
+          {
+            subjectKey: 'brand',
+            portrayal: 'neutral',
+            recommendedRank: null,
+            evidence: 'Troubleshooting compatibility note.',
+          },
+          {
+            subjectKey: 'comp_0',
+            portrayal: 'neutral',
+            recommendedRank: null,
+            evidence: 'Troubleshooting compatibility note.',
+          },
+          {
+            subjectKey: 'comp_1',
+            portrayal: 'neutral',
+            recommendedRank: null,
+            evidence: 'Troubleshooting compatibility note.',
+          },
+        ],
+        discoveredCompetitors: [],
+      });
+    });
+    const service = new VisibilityJudgeService(llm);
+
+    const res = await service.evaluate({
+      tenantId: 'tenant_demo',
+      engine: 'chatgpt',
+      promptText: 'My MacBook M4 external monitor shows black screen with Thunderbolt dock',
+      answerText:
+        'A black screen on an external monitor is usually caused by HDCP or bandwidth limits on USB-C docks. For example, docks from BrandA, CompX, and CompY can trigger this when dual 4K60 streams exceed HBR2 bandwidth.',
+      profile: {
+        brandName: 'BrandA',
+        ownedDomains: ['branda.com'],
+        competitors: [
+          { name: 'CompX', aliases: [], domains: [] },
+          { name: 'CompY', aliases: [], domains: [] },
+        ],
+      },
+    });
+
+    expect(res.brandMentioned).toBe(true);
+    expect(res.brandPosition).toBeNull();
+    expect(res.competitorHits.find((c) => c.name === 'CompX')?.position).toBeNull();
+    expect(res.competitorHits.find((c) => c.name === 'CompY')?.position).toBeNull();
+  });
 });

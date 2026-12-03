@@ -69,11 +69,18 @@ function cloneOutline(outline: readonly GeoOutlineHeading[]): DraftOutlineRow[] 
   }));
 }
 
-function normalizeDraftOutline(rows: readonly DraftOutlineRow[]): GeoOutlineHeading[] {
+function normalizeDraftOutline(
+  rows: readonly DraftOutlineRow[],
+  market?: 'CN' | 'GLOBAL',
+): GeoOutlineHeading[] {
+  const defaultIntent =
+    market === 'GLOBAL'
+      ? 'Expand structured explanation grounded in verified brand facts.'
+      : '结合品牌事实展开结构化说明';
   return rows
     .map((row) => {
       const heading = row.heading.trim();
-      const intent = row.intent.trim() || '结合品牌事实展开结构化说明';
+      const intent = row.intent.trim() || defaultIntent;
       const fanOutRef = row.fanOutRef.trim();
       return {
         heading,
@@ -181,7 +188,10 @@ export function GeoBriefDrawer({
     }
   }, []);
 
-  const normalizedDraftOutline = useMemo(() => normalizeDraftOutline(draftOutline), [draftOutline]);
+  const normalizedDraftOutline = useMemo(
+    () => normalizeDraftOutline(draftOutline, brief?.market),
+    [brief?.market, draftOutline],
+  );
 
   const isDirty = useMemo(() => {
     if (!brief) return false;

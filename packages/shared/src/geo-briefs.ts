@@ -1524,7 +1524,9 @@ export function computeGeoBriefPriorityScore(input: GeoBriefPriorityInput): numb
         return clampInt(
           78,
           88,
-          78 + Math.round(missingRatio * 6) + Math.min(4, competitorEngineHits + Math.min(2, competitorCount)),
+          78 +
+            Math.round(missingRatio * 6) +
+            Math.min(4, competitorEngineHits + Math.min(2, competitorCount)),
         );
       }
       if (competitorEngineHits >= 2) {
@@ -1591,6 +1593,13 @@ export function compareGeoBriefPriority(
   const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
   const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
   return timeB - timeA;
+}
+
+const HOWTO_TROUBLESHOOT_PROMPT_RE =
+  /\b(?:how\s+to|connect|setup|set\s+up|fix|troubleshoot|no\s+signal|blank\s+screen|black\s+screen|flicker(?:ing)?|not\s+working|pair|compatibility)\b|怎么连|如何连接|连接教程|黑屏|无信号|无法显示|闪屏|闪烁|排查|故障|教程|设置方法|解决/i;
+
+export function isHowToTroubleshootPrompt(text: string): boolean {
+  return HOWTO_TROUBLESHOOT_PROMPT_RE.test(text);
 }
 
 export function defaultRecipeForBriefSource(sourceType: GeoBriefSource): GeoRecipe {

@@ -882,7 +882,11 @@ export class VisibilityNearMissService {
     };
 
     const brandIdentityRegexes = Array.from(
-      new Set([brand.name, market.localBrandName, ...brandAliases].map((t) => t.trim()).filter((t) => t.length >= 2)),
+      new Set(
+        [brand.name, market.localBrandName, ...brandAliases]
+          .map((t) => t.trim())
+          .filter((t) => t.length >= 2),
+      ),
     ).map((term) => wholeWordPattern(term));
     const competitorIdentityRegexes = Array.from(
       new Set(

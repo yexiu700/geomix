@@ -22,9 +22,11 @@ import {
   buildCitationDrivenRecommendedChannels,
   buildDeterministicBriefDraft,
   cleanPromptForDisplay,
+  collectObservedCompetitorFocus,
   finalizeRealLlmBriefDraft,
   inferProviderHintForChannel,
   parseStoredChannels,
+  sanitizeRecommendedChannels,
   type BriefSignalObservation,
   type BriefSynthesisContext,
 } from './briefs.mapper';
@@ -2253,9 +2255,9 @@ describe('BriefsAutoGeneratorService & briefs.mapper unit tests', () => {
       brandId: 'b_1',
       brandMarketId: 'bm_1',
       triggerType: 'MANUAL',
-      status: 'SUCCEEDED',
+      retestArticleId: null,
+      status: 'COMPLETED',
       successCount: 2,
-      failedCount: 0,
     });
 
     expect(updatedCalls).toHaveLength(1);
@@ -2475,12 +2477,9 @@ describe('BriefsAutoGeneratorService & briefs.mapper unit tests', () => {
     const factRunner = {
       retrieveRelevantBrandFacts: vi.fn(async () => []),
     } as unknown as BrandFactIndexRunner;
-    const autoGen = new BriefsAutoGeneratorService(
-      {} as PrismaService,
-      llm,
-      factRunner,
-      { fetch: vi.fn() } as unknown as PublicFetchService,
-    );
+    const autoGen = new BriefsAutoGeneratorService({} as PrismaService, llm, factRunner, {
+      fetch: vi.fn(),
+    } as unknown as PublicFetchService);
 
     const createdPayloads: Array<Record<string, unknown>> = [];
     const now = new Date();
@@ -2567,5 +2566,204 @@ describe('BriefsAutoGeneratorService & briefs.mapper unit tests', () => {
     expect(outreachBrief.targetFanOuts).not.toContain('Related Articles');
     expect(outreachBrief.targetFanOuts).not.toContain('Table of Contents');
     expect(outreachBrief.outlineH2.some((h) => h.heading.includes('PR & Editorial'))).toBe(true);
+  });
+
+  it('uses troubleshooting H2 skeleton for how-to prompts and supports non-English GLOBAL locales (#479)', () => {
+    const baseCtx: BriefSynthesisContext = {
+      sourceType: 'AUTO_GAP',
+      market: 'GLOBAL',
+      brandName: 'DockPro',
+      localBrandName: 'DockPro',
+      category: 'USB-C Docks',
+      priorityScore: 90,
+      targetPrompt: 'How to fix MacBook external monitor black screen on USB-C dock',
+      sourceRunId: 'run_howto',
+      sourceObservationIds: ['obs_howto'],
+      sourceCitationUrl: null,
+      targetFanOuts: ['USB-C DP Alt Mode', 'HDCP black screen fix'],
+      competitorFocus: ['CalDigit'],
+      observations: [
+        makeObs({ promptText: 'How to fix MacBook external monitor black screen on USB-C dock' }),
+      ],
+      citations: [],
+      matchedFacts: [
+        {
+          factId: 'fact_1',
+          slot: 'PRODUCT_SPECS',
+          title: 'Core',
+          content: 'DockPro TB4 Dock (HBR3)',
+        },
+      ],
+      presentFactSlots: new Set<BrandFactSlot>(['PRODUCT_SPECS']),
+    };
+
+    const howToMessages = buildBriefSynthesisMessages(baseCtx, false);
+    expect(howToMessages.map((m) => m.content).join('\n')).toContain('How-to / Troubleshooting');
+
+    const deterministic = buildDeterministicBriefDraft(baseCtx);
+    expect(deterministic.outlineH2.map((h) => h.heading)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('Quick Fix & Prerequisites'),
+        expect.stringContaining('Step-by-Step Setup'),
+        expect.stringContaining('Common Troubleshooting Errors'),
+      ]),
+    );
+
+    const jaCtx: BriefSynthesisContext = {
+      ...baseCtx,
+      targetLocale: 'ja-JP',
+      targetPrompt: 'MacBook 外部モニター 映らない 対処法',
+    };
+    const jaMessages = buildBriefSynthesisMessages(jaCtx, false);
+    expect(jaMessages.map((m) => m.content).join('\n')).toContain('日本語 (ja-JP)');
+
+    const jaOk = finalizeRealLlmBriefDraft(
+      {
+        diagnosisSummary: '日语市场尚未在 MacBook 外接黑屏排查问题中被引用，竞品占据首推。',
+        suggestedTitle: 'MacBook 外部モニターが映らない時の原因と切り分け手順',
+        outlineH2: [
+          { heading: '1. 結論サマリー', intent: '原因を端的に示す' },
+          { heading: '2. ケーブル規格とHDCPの確認', intent: '互換性チェック' },
+          { heading: '3. よくある質問', intent: '追加FAQ' },
+        ],
+        recommendedChannels: [
+          {
+            channel: 'Official Blog / Product Guides',
+            reason: 'Direct troubleshooting docs',
+          },
+        ],
+      },
+      jaCtx,
+    );
+    expect(jaOk).not.toBeNull();
+
+    const jaLeaked = finalizeRealLlmBriefDraft(
+      {
+        diagnosisSummary: '日语市场尚未在 MacBook 外接黑屏排查问题中被引用。',
+        suggestedTitle: 'MacBook 外接显示器黑屏排查指南与选购对比',
+        outlineH2: [
+          { heading: '一、黑屏原因速览', intent: '先给排查结论，避免用户折腾' },
+          { heading: '二、线材与供电实测', intent: '说明带宽差异' },
+          { heading: '三、常见问题解答', intent: '覆盖兼容性问答' },
+        ],
+        recommendedChannels: [
+          {
+            channel: 'Official Blog / Product Guides',
+            reason: 'Direct guide',
+          },
+        ],
+      },
+      jaCtx,
+    );
+    expect(jaLeaked).toBeNull();
+  });
+
+  it('blacklists CDN/support/PDF outreach domains, trusts reclassifiedKind, and keeps valid review media URLs (#479)', () => {
+    const citations = [
+      {
+        url: 'https://cdn.shopify.com/s/files/guide.png',
+        domain: 'cdn.shopify.com',
+        title: 'CDN asset',
+        sourceKind: 'AUTHORITY' as const,
+      },
+      {
+        url: 'https://vendor.zendesk.com/hc/en-us/articles/123',
+        domain: 'vendor.zendesk.com',
+        title: 'Helpdesk article',
+        sourceKind: 'AUTHORITY' as const,
+      },
+      {
+        url: 'https://docs.partner.com/whitepaper.pdf',
+        domain: 'docs.partner.com',
+        title: 'Whitepaper PDF',
+        sourceKind: 'AUTHORITY' as const,
+      },
+      {
+        // Stored as OTHER in DB, live reclassified to AUTHORITY via expanded domain dictionary
+        url: 'https://nymag.com/strategist/best-usb-c-hubs.html',
+        domain: 'nymag.com',
+        title: 'Best USB-C Hubs',
+        sourceKind: 'OTHER' as const,
+      },
+      {
+        // Stored as AUTHORITY, live reclassified to ECOMMERCE via expanded domain dictionary
+        url: 'https://www.neweggbusiness.com/product/123',
+        domain: 'neweggbusiness.com',
+        title: 'Newegg Business listing',
+        sourceKind: 'AUTHORITY' as const,
+      },
+    ];
+    const sharedCtx: BriefSynthesisContext = {
+      sourceType: 'AUTO_GAP',
+      market: 'GLOBAL',
+      brandName: 'DockPro',
+      localBrandName: 'DockPro',
+      category: 'USB-C Docks',
+      priorityScore: 88,
+      ownedDomains: ['dockpro.com'],
+      targetPrompt: 'Best USB-C dock for MacBook Pro',
+      sourceRunId: 'run_outreach',
+      sourceObservationIds: ['obs_outreach'],
+      sourceCitationUrl: null,
+      targetFanOuts: ['USB-C DP Alt Mode'],
+      competitorFocus: [],
+      observations: [makeObs({ citations })],
+      citations,
+      matchedFacts: [
+        { factId: 'fact_1', slot: 'PRODUCT_SPECS', title: 'Core', content: 'DockPro TB4' },
+      ],
+      presentFactSlots: new Set<BrandFactSlot>(['PRODUCT_SPECS']),
+    };
+    const channels = buildCitationDrivenRecommendedChannels(sharedCtx);
+
+    const reviewBucket = channels.find((c) => c.channel === 'Independent Review Media');
+    expect(reviewBucket?.citedExampleUrls).toEqual([
+      'https://nymag.com/strategist/best-usb-c-hubs.html',
+    ]);
+    expect(channels.some((c) => c.channel === 'E-commerce Listing & Reviews')).toBe(false);
+
+    // Sanitizing a draft with one dirty CDN URL + one valid editorial URL inside the same bucket
+    // strips only the dirty URL instead of dropping the whole bucket.
+    const sanitizedChannels = sanitizeRecommendedChannels(
+      [
+        {
+          channel: 'Independent Review Media',
+          reason: 'Editorial outreach targets',
+          priority: 'HIGH',
+          citedExampleUrls: [
+            'https://cdn.shopify.com/asset.png',
+            'https://nymag.com/strategist/best-usb-c-hubs.html',
+          ],
+        },
+      ],
+      sharedCtx,
+    );
+
+    expect(sanitizedChannels).toHaveLength(1);
+    expect(sanitizedChannels[0]?.citedExampleUrls).toEqual([
+      'https://nymag.com/strategist/best-usb-c-hubs.html',
+    ]);
+  });
+
+  it('merges rawMetaJson.discoveredCompetitors into collectObservedCompetitorFocus by MRR weight (#479)', () => {
+    const focus = collectObservedCompetitorFocus(
+      [
+        makeObs({
+          competitorHits: [
+            { name: 'TrackedBrand', mentioned: true, position: 3 },
+          ] as unknown as BriefSignalObservation['competitorHits'],
+          rawMetaJson: {
+            discoveredCompetitors: [
+              { name: 'DiscoveredLeader', position: 1, count: 2 },
+              { name: 'TrackedBrand', position: 1 },
+            ],
+          },
+        }),
+      ],
+      [],
+    );
+
+    expect(focus[0]).toBe('DiscoveredLeader');
+    expect(focus).toContain('TrackedBrand');
   });
 });

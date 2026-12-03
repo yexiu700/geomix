@@ -13,10 +13,13 @@ import {
   extractArticleFromHtml,
   extractSourceHeadingsFromHtml,
   filterRelevantFanOutQueries,
+  isHowToTroubleshootPrompt,
   isNoiseCitationUrl,
   isNonCounterableCitationUrl,
   readProductLineMarketCompetitors,
   resolveEffectiveCategory,
+  resolveEffectiveLocale,
+  resolveLocaleWritingDirective,
   stripHtmlToText,
   type BrandFactSlot,
   type ChannelProvider,
@@ -43,6 +46,7 @@ import {
 import {
   buildDeterministicBriefDraft,
   cleanPromptForDisplay,
+  collectObservedCompetitorFocus,
   dedupeTrimmed,
   extractJsonCandidate,
   finalizeRealLlmBriefDraft,
@@ -142,20 +146,7 @@ function collectCompetitorFocus(
   observations: readonly BriefSignalObservation[],
   fallbackCompetitors: readonly string[],
 ): string[] {
-  const counts = new Map<string, number>();
-  for (const obs of observations) {
-    for (const hit of parseObservationCompetitorHits(obs.competitorHits)) {
-      if (!hit.mentioned) continue;
-      counts.set(hit.name, (counts.get(hit.name) ?? 0) + 1);
-    }
-  }
-  const ranked = [...counts.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([name]) => name);
-  if (ranked.length > 0) {
-    return ranked.slice(0, 6);
-  }
-  return dedupeTrimmed(fallbackCompetitors, 6);
+  return collectObservedCompetitorFocus(observations, fallbackCompetitors, 6);
 }
 
 /**
@@ -466,11 +457,15 @@ export function buildBriefSynthesisMessages(
   strictRetry: boolean,
 ): LlmMessage[] {
   const isGlobal = ctx.market === 'GLOBAL';
+  const effectiveLocale = resolveEffectiveLocale(ctx.targetLocale, ctx.market);
+  const directive = resolveLocaleWritingDirective(effectiveLocale);
+  const isHowToPrompt =
+    ctx.sourceType !== 'CITATION_COUNTER' && isHowToTroubleshootPrompt(ctx.targetPrompt);
   const languageRules = isGlobal
     ? [
         '- market=GLOBAL: diagnosisSummary MUST be concise Chinese (2-3 sentences for the Chinese operator).',
-        '- suggestedTitle MUST be native English (FTC-compliant; natural terms like Best/Top are allowed).',
-        '- EVERY outlineH2[i].heading MUST be native English.',
+        `- suggestedTitle MUST be written in natural ${directive.nativeLabel} (${directive.locale}) (FTC-compliant; natural terms like Best/Top are allowed).`,
+        `- EVERY outlineH2[i].heading MUST be written in natural ${directive.nativeLabel} (${directive.locale}).`,
         '- targetFormat MUST be "GLOBAL_AUTHORITY_GUIDE" or "GLOBAL_COMMUNITY_DISCUSSION".',
         '- recommendedChannels MUST ONLY include global channels (Independent Blog/Docs (llms.txt + JSON-LD), Reddit, Quora, Trustpilot/G2, Independent Review Media) and NEVER Chinese platforms.',
       ]
@@ -502,6 +497,11 @@ export function buildBriefSynthesisMessages(
           ctx.nearMiss?.actionKind === 'THIRD_PARTY_OUTREACH'
             ? '- 当前信号为「第三方评测/社区拓展」：目标链接属于第三方媒体或社区，用户无权直接编辑该网页。严禁建议修改目标网页的 HTML、首段或 JSON-LD，必须输出「自有官网承接对比页 + PR 媒体事实协作包 / 社区合规互动」双轨建议。'
             : '- 当前信号来源为「高潜页补强」时，须针对已诊断出的页面结构缺口（首段直答、参数对比表、FAQ/JSON-LD、核心品牌事实覆盖）给出可直接落地的补强修改大纲，并优先注入已匹配的品牌事实卡数据。',
+        ]
+      : []),
+    ...(isHowToPrompt
+      ? [
+          '- 当前问题属于实操教程 / 连接排查 / 故障修复（How-to / Troubleshooting）意图：outlineH2 必须采用「首段直答与前置条件 → 分步排查与线材/供电/协议检查表 → 常见报错对照 FAQ → 同品牌适配机型推荐」实操排查骨架，严禁强塞竞品参数选购横评表。',
         ]
       : []),
     ...languageRules,
@@ -545,7 +545,11 @@ export function buildBriefSynthesisMessages(
     ? [
         '--- 高潜候补机会层级与页面缺口诊断 ---',
         `层级：${NEAR_MISS_TIER_LABELS[ctx.nearMiss.tier] ?? '高潜候补页'}`,
-        ...(ctx.nearMiss.actionKind ? [`动作模式：${ctx.nearMiss.actionKind === 'THIRD_PARTY_OUTREACH' ? '第三方拓展与自有承接' : '自有页结构补强'}`] : []),
+        ...(ctx.nearMiss.actionKind
+          ? [
+              `动作模式：${ctx.nearMiss.actionKind === 'THIRD_PARTY_OUTREACH' ? '第三方拓展与自有承接' : '自有页结构补强'}`,
+            ]
+          : []),
         ...(ctx.nearMiss.diagnosis
           ? ctx.nearMiss.diagnosis.fetchStatus === 'OK'
             ? [
@@ -667,6 +671,7 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
             select: {
               id: true,
               market: true,
+              locale: true,
               localBrandName: true,
               localCategory: true,
               competitors: true,
@@ -703,6 +708,10 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
       }
 
       const market: GeoMarket = run.brandMarket.market === 'GLOBAL' ? 'GLOBAL' : 'CN';
+      const targetLocale = resolveEffectiveLocale(
+        (run.brandMarket as { locale?: string | null }).locale,
+        market,
+      );
       const effectiveProductLineId = run.productLineId ?? null;
       const effectiveCategory = resolveEffectiveCategory(
         run.brand,
@@ -856,9 +865,7 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
             );
             const extracted = extractArticleFromHtml(page.body, page.url);
             const plain =
-              extracted.charCount >= 20
-                ? extracted.contentText
-                : stripHtmlToText(page.body).trim();
+              extracted.charCount >= 20 ? extracted.contentText : stripHtmlToText(page.body).trim();
             const headings = extractSourceHeadingsFromHtml(page.body);
             if (headings.length > 0) {
               sourceArticleHeadings = headings;
@@ -873,6 +880,7 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
 
         const synthCtx: BriefSynthesisContext = {
           market,
+          targetLocale,
           brandName: run.brand.name,
           localBrandName: run.brandMarket.localBrandName || run.brand.name,
           category: effectiveCategory,
@@ -983,7 +991,8 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
                   competitorFocus: draft.competitorFocus,
                   matchedFactIds: draft.matchedFactIds,
                   missingFactHints: draft.missingFactHints,
-                  recommendedChannels: draft.recommendedChannels as unknown as Prisma.InputJsonValue,
+                  recommendedChannels:
+                    draft.recommendedChannels as unknown as Prisma.InputJsonValue,
                 },
               });
               continue;

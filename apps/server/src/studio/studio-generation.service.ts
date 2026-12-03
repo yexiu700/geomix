@@ -16,6 +16,7 @@ import {
   evaluateGeoArticle,
   filterRelevantFanOutQueries,
   formatComplianceBlockMessage,
+  isHowToTroubleshootPrompt,
   lockMarkdownForRewrite,
   markdownToSanitizedHtml,
   normalizeLatinFullwidthPunctuation,
@@ -880,9 +881,6 @@ const FORMAT_PROMPT_GUIDANCE_EN: Record<GeoTargetFormat, string> = {
   CN_COMMUNITY_QA: 'Community hands-on Q&A post',
 };
 
-const HOWTO_TROUBLESHOOT_PROMPT_RE =
-  /\b(?:how\s+to|connect|setup|set\s+up|fix|troubleshoot|no\s+signal|blank\s+screen|black\s+screen|flicker|not\s+working|pair|compatibility)\b|怎么连|如何连接|连接教程|黑屏|无信号|闪屏|排查|故障|教程|设置方法/i;
-
 const BRIEF_SOURCE_WRITING_DIRECTIVE: Record<GeoBriefSource, { zh: string; en: string }> = {
   SENTIMENT_RISK: {
     zh: '诊断处方（负面/褒贬风险澄清）：正面回应诊断指出的核心争议或顾虑，优先用已核验的品牌事实卡数据与适用边界客观澄清，禁止回避或空洞自夸。',
@@ -919,7 +917,10 @@ function buildBriefDiagnosisPromptBlock(
   isZh: boolean,
 ): string | null {
   const summary = params.briefDiagnosisSummary?.trim() ?? '';
-  const hints = (params.briefMissingFactHints ?? []).map((h) => h.trim()).filter(Boolean).slice(0, 5);
+  const hints = (params.briefMissingFactHints ?? [])
+    .map((h) => h.trim())
+    .filter(Boolean)
+    .slice(0, 5);
   const citationUrl = params.sourceCitationUrl?.trim() ?? '';
   const sourceType = params.briefSourceType;
 
@@ -960,9 +961,7 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
   const isZh = effectiveLocale === 'zh-CN';
   const directive = resolveLocaleWritingDirective(effectiveLocale);
   const currentYear = new Date().getUTCFullYear();
-  const isHowToIntent = HOWTO_TROUBLESHOOT_PROMPT_RE.test(
-    `${params.targetPrompt} ${params.title ?? ''}`,
-  );
+  const isHowToIntent = isHowToTroubleshootPrompt(`${params.targetPrompt} ${params.title ?? ''}`);
   const crossLingualRule = !isZh
     ? `Even when Brand Facts below are written in Chinese or another language, cross-lingually translate and integrate all verified numbers, models, certifications, and advantages into natural ${directive.nativeLabel} (${directive.locale}) prose.`
     : '';
@@ -1063,9 +1062,7 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
     .filter(Boolean)
     .slice(0, 5);
   const effectiveCompetitorsForPrompt =
-    briefFocusedCompetitors.length > 0
-      ? briefFocusedCompetitors
-      : params.market.competitors;
+    briefFocusedCompetitors.length > 0 ? briefFocusedCompetitors : params.market.competitors;
 
   const userParts = [
     `Brand: ${params.market.localBrandName} (Category: ${effectiveCategory})`,

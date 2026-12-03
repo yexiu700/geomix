@@ -451,6 +451,27 @@ export const AUTHORITY_CITATION_DOMAINS = [
   'staceyoniot.com',
   'vacuumwars.com',
   'ifixit.com',
+  'nymag.com',
+  'parents.com',
+  'goodhousekeeping.com',
+  'thespruce.com',
+  'displayninja.com',
+  'monitorsunboxed.com',
+  'monitornerds.com',
+  'techadvisor.com',
+  'wccftech.com',
+  'neowin.net',
+  'imore.com',
+  'cultofmac.com',
+  'macobserver.com',
+  'pocketnow.com',
+  'pcgamesn.com',
+  'gamesradar.com',
+  'ign.com',
+  'usatoday.com',
+  'cnn.com',
+  'time.com',
+  'independent.co.uk',
 ] as const;
 
 export const ECOMMERCE_CITATION_DOMAINS = [
@@ -504,6 +525,17 @@ export const ECOMMERCE_CITATION_DOMAINS = [
   'walmartimages.com',
   'bestbuy.com',
   'newegg.com',
+  'neweggbusiness.com',
+  'staples.com',
+  'officedepot.com',
+  'cdw.com',
+  'overclockers.co.uk',
+  'scan.co.uk',
+  'bol.com',
+  'coolblue.nl',
+  'yodobashi.com',
+  'biccamera.com',
+  'jbhifi.com.au',
   'target.com',
   'costco.com',
   'aliexpress.com',
@@ -580,12 +612,39 @@ export const NON_EDITORIAL_PR_OUTREACH_DOMAINS = [
   'camelcamelcamel.com',
   'keepa.com',
   'pricegrabber.com',
+  // Static asset / CDN domains
+  'cdn.shopify.com',
+  'ctfassets.net',
+  'cloudfront.net',
+  'amazonaws.com',
+  'storage.googleapis.com',
+  'akamaihd.net',
+  'fastly.net',
+  'jsdelivr.net',
+  'unpkg.com',
+  'm.media-amazon.com',
+  'images-amazon.com',
+  'ssl-images-amazon.com',
+  // Helpdesk / platform support sites
+  'zendesk.com',
+  'freshdesk.com',
+  'intercom.help',
+  'helpscoutdocs.com',
+  'support.apple.com',
+  'support.google.com',
+  'support.microsoft.com',
+  'support.samsung.com',
+  'help.netflix.com',
 ] as const;
 
 const NON_EDITORIAL_PR_OUTREACH_DOMAIN_SET = new Set<string>(NON_EDITORIAL_PR_OUTREACH_DOMAINS);
+const NON_EDITORIAL_DOCUMENT_EXT_RE = /\.pdf(?:$|[?#])/i;
 
 export function isNonEditorialOutreachDomain(urlOrDomain: string): boolean {
-  const domain = normalizeVisibilityDomain(urlOrDomain);
+  const trimmed = urlOrDomain.trim();
+  if (!trimmed) return false;
+  if (NON_EDITORIAL_DOCUMENT_EXT_RE.test(trimmed)) return true;
+  const domain = normalizeVisibilityDomain(trimmed);
   if (!domain) return false;
   return matchesDomainSet(domain, NON_EDITORIAL_PR_OUTREACH_DOMAIN_SET);
 }
@@ -1384,16 +1443,35 @@ export function cleanShoppingCardTitle(rawTitle: string | null | undefined): str
   return cleanCitationTitle(stripped);
 }
 
+const SHOPPING_TRAILING_MERCHANT_RE =
+  /\s*[-|–—·]\s*(?:amazon(?:\.[a-z.]+)?|best\s*buy|walmart|newegg(?:business)?|target|ebay|b&h(?:\s+photo(?:\s+video)?)?|adorama|micro\s*center|costco|rakuten)\s*$/i;
+
 /**
- * 生成用于同款 SKU 聚合的标准化商品标题键（#461）。
+ * 清洗采集到的 AI 回答正文，剥离 Google AI Overviews 等引擎界面标注残留（#479）。
+ */
+export function cleanCollectedAnswerText(raw: string): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/\[\s*Highlight\s+(?:start|end)\s*\]/gi, ' ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * 生成用于同款 SKU 聚合的标准化商品标题键（#461 / #479）。
  */
 export function normalizeShoppingTitleKey(rawTitle: string | null | undefined): string | null {
   const cleaned = cleanShoppingCardTitle(rawTitle);
   if (!cleaned || GENERIC_SHOPPING_TITLE_RE.test(cleaned)) return null;
-  const normalized = cleaned
+  const withoutMerchant = cleaned.replace(SHOPPING_TRAILING_MERCHANT_RE, '').trim();
+  const normalized = (withoutMerchant || cleaned)
     .toLowerCase()
+    .replace(/(\d+(?:\.\d+)?)\s*(?:-|\s)?(?:inch(?:es)?|in\b|[""″])/gi, '$1 ')
     .replace(/[“”"'′″]/g, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
   return normalized.length >= 3 ? normalized : null;
 }
@@ -3127,9 +3205,11 @@ export function rankTrackedSubjects<T extends RankedSubjectInput>(
   options?: {
     occupiedRanks?: ReadonlySet<number>;
     minUnrankedPosition?: number;
+    allowOffsetFallback?: boolean;
   },
 ): Array<RankedSubjectResult<T>> {
   const occupied = options?.occupiedRanks;
+  const allowOffsetFallback = options?.allowOffsetFallback ?? true;
   const minUnranked =
     typeof options?.minUnrankedPosition === 'number' && options.minUnrankedPosition >= 1
       ? Math.floor(options.minUnrankedPosition)
@@ -3146,6 +3226,12 @@ export function rankTrackedSubjects<T extends RankedSubjectInput>(
   const positionByIndex = new Map<number, number>();
 
   if (!hasAnyStructuredRank) {
+    if (!allowOffsetFallback) {
+      return subjects.map((subject) => ({
+        ...subject,
+        position: null,
+      }));
+    }
     mentioned.sort((left, right) => {
       const leftOffset = left.subject.firstMention ?? Number.MAX_SAFE_INTEGER;
       const rightOffset = right.subject.firstMention ?? Number.MAX_SAFE_INTEGER;
@@ -3956,9 +4042,59 @@ function isFullQuestionPaa(query: string): boolean {
   return false;
 }
 
+const GENERAL_BUYING_TOPIC_PHRASE_RE =
+  /\b(?:best|top|cheapest|review|reviews|guide|comparison|versus|vs|alternatives?)\b/i;
+const TRAVEL_OR_WORK_SCENARIO_RE =
+  /\b(?:travel|business|work|office|commute|productivity)\b|差旅|办公|出差/i;
+const GAMING_SCENARIO_RE = /\b(?:gaming|gamers?|esports)\b|电竞|游戏本/i;
+const FANOUT_BARE_SPEC_RE =
+  /(?:\d|[-./]|usb|hdmi|hdr|oled|4k|8k|1080p|pd|dp|wifi|wi-fi|nas|ssd|nvme|pcie)/i;
+const FANOUT_DEDUP_STOPWORDS = new Set([
+  ...EN_STOP_WORDS,
+  'can',
+  'i',
+  'my',
+  'me',
+  'you',
+  'your',
+  'do',
+  'does',
+  'will',
+  'should',
+  'with',
+  'from',
+  'that',
+  'this',
+  'it',
+  'its',
+]);
+
+function extractFanOutComparisonTokens(query: string): string[] {
+  const tokens: string[] = [];
+  const seen = new Set<string>();
+  const latin = query.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  for (let tok of latin) {
+    if (FANOUT_DEDUP_STOPWORDS.has(tok)) continue;
+    if (tok.length > 4 && tok.endsWith('s') && !tok.endsWith('ss')) {
+      tok = tok.slice(0, -1);
+    }
+    if (tok.length < 2 || seen.has(tok)) continue;
+    seen.add(tok);
+    tokens.push(tok);
+  }
+  const cjk = query.match(/[\u4e00-\u9fff]{2,}/g) ?? [];
+  for (const run of cjk) {
+    if (!seen.has(run)) {
+      seen.add(run);
+      tokens.push(run);
+    }
+  }
+  return tokens;
+}
+
 /**
  * 过滤偏离目标问题核心设备/主题的跑题 Fan-Out / PAA 追问词（如 iPhone 教程混入 laptop dongle 问题），
- * 同时完整保留合法的短规格拆解词（如 "18.5dB noise"、"2.5GbE"、"功耗对比"）。
+ * 拦截纯品牌/泛词噪音并合并高度近似重复追问词，同时保留合法短规格拆解词（#479）。
  */
 export function filterRelevantFanOutQueries(
   queries: readonly string[],
@@ -3973,6 +4109,11 @@ export function filterRelevantFanOutQueries(
 
   const promptFamilies = extractHostFamilies(safePrompt);
   const promptTokens = extractPromptTopicTokens(safePrompt, context);
+  const brandEntitySet = new Set(
+    [context.brandName ?? '', ...(context.brandAliases ?? []), ...(context.competitorNames ?? [])]
+      .map((t) => t.trim().toLowerCase())
+      .filter((t) => t.length >= 2),
+  );
   const extraTokens = [
     context.brandName ?? '',
     ...(context.brandAliases ?? []),
@@ -3982,8 +4123,26 @@ export function filterRelevantFanOutQueries(
     .map((t) => t.trim().toLowerCase())
     .filter((t) => t.length >= 2);
   const relevanceTokens = [...new Set([...promptTokens, ...extraTokens])];
+  const isTravelOrWorkPrompt =
+    TRAVEL_OR_WORK_SCENARIO_RE.test(safePrompt) && !GAMING_SCENARIO_RE.test(safePrompt);
 
-  return normalized.filter((query) => {
+  const filtered = normalized.filter((query) => {
+    const trimmed = query.trim();
+    const lower = trimmed.toLowerCase();
+    const words = trimmed.split(/\s+/).filter(Boolean);
+
+    // 0. Reject bare entity-only or single generic English word noise without technical spec cues
+    if (brandEntitySet.has(lower)) {
+      return false;
+    }
+    if (
+      words.length === 1 &&
+      !/[\u4e00-\u9fff]/.test(trimmed) &&
+      !FANOUT_BARE_SPEC_RE.test(trimmed)
+    ) {
+      return false;
+    }
+
     // 1. Conflicting device/platform guard: when targetPrompt targets a specific host device (e.g. iPhone 16),
     // reject queries explicitly targeting a different host family (e.g. laptop, PS5) without mentioning the target host.
     if (promptFamilies.size > 0) {
@@ -4002,10 +4161,17 @@ export function filterRelevantFanOutQueries(
       }
     }
 
-    // 2. Completely unrelated full-sentence PAA guard: require at least one topic/brand/category token match.
-    if (isFullQuestionPaa(query) && promptTokens.length >= 2 && relevanceTokens.length > 0) {
-      const qLower = query.toLowerCase();
-      const matched = relevanceTokens.some((tok) => doesTokenMatchBody(tok, query, qLower));
+    // 1b. Conflicting scenario vertical guard (e.g., gaming queries on a business travel prompt)
+    if (isTravelOrWorkPrompt && GAMING_SCENARIO_RE.test(trimmed)) {
+      return false;
+    }
+
+    // 2. Off-topic full-sentence PAA or multi-word buying/topic query guard: require >= 1 topic/brand/category token match.
+    const needsTopicOverlap =
+      isFullQuestionPaa(query) ||
+      (words.length >= 3 && GENERAL_BUYING_TOPIC_PHRASE_RE.test(trimmed));
+    if (needsTopicOverlap && promptTokens.length >= 2 && relevanceTokens.length > 0) {
+      const matched = relevanceTokens.some((tok) => doesTokenMatchBody(tok, query, lower));
       if (!matched) {
         return false;
       }
@@ -4013,6 +4179,50 @@ export function filterRelevantFanOutQueries(
 
     return true;
   });
+
+  // 3. Deduplicate highly similar near-duplicate fan-out queries (token Jaccard / subset), preferring the more specific query.
+  const kept: Array<{ query: string; tokens: Set<string> }> = [];
+  for (const query of filtered) {
+    const tokensArr = extractFanOutComparisonTokens(query);
+    if (tokensArr.length < 2) {
+      kept.push({ query, tokens: new Set(tokensArr) });
+      continue;
+    }
+    const qTokens = new Set(tokensArr);
+    let duplicateIdx = -1;
+    for (let i = 0; i < kept.length; i += 1) {
+      const existing = kept[i]!;
+      if (existing.tokens.size < 2) continue;
+      let intersection = 0;
+      for (const tok of qTokens) {
+        if (existing.tokens.has(tok)) intersection += 1;
+      }
+      if (intersection < 2) continue;
+      const union = qTokens.size + existing.tokens.size - intersection;
+      const jaccard = union > 0 ? intersection / union : 0;
+      const minSize = Math.min(qTokens.size, existing.tokens.size);
+      const maxSize = Math.max(qTokens.size, existing.tokens.size);
+      const isTightSubset = intersection === minSize && maxSize - minSize <= 1;
+      if (jaccard >= 0.75 || isTightSubset) {
+        duplicateIdx = i;
+        break;
+      }
+    }
+
+    if (duplicateIdx >= 0) {
+      const existing = kept[duplicateIdx]!;
+      if (
+        qTokens.size > existing.tokens.size ||
+        (qTokens.size === existing.tokens.size && query.length > existing.query.length)
+      ) {
+        kept[duplicateIdx] = { query, tokens: qTokens };
+      }
+    } else {
+      kept.push({ query, tokens: qTokens });
+    }
+  }
+
+  return kept.map((entry) => entry.query);
 }
 
 export type RawCitationForMetrics = {

@@ -20,6 +20,7 @@ import {
   assessAnswerTopicRelevance,
   classifyCitationSource,
   cleanCitationTitle,
+  cleanCollectedAnswerText,
   cleanShoppingCardTitle,
   computeAvgPosition,
   computeMrrScore,
@@ -2321,6 +2322,74 @@ describe('Issues #455, #456, #458, #461 — reference anchors, absolute ranks, s
     ).toBe(normalizeShoppingTitleKey('Aura Carver Mat'));
     expect(normalizeShoppingTitleKey('15.6" FHD 165Hz Portable Monitor')).toBe(
       normalizeShoppingTitleKey('15.6 FHD 165Hz Portable Monitor'),
+    );
+  });
+
+  it('strips [Highlight start/end] markers and disables offset fallback rank when allowOffsetFallback=false (#479)', () => {
+    expect(
+      cleanCollectedAnswerText(
+        'Check cable bandwidth.[Highlight start] Use a USB-C DP Alt Mode cable.[Highlight end] Done.',
+      ),
+    ).toBe('Check cable bandwidth. Use a USB-C DP Alt Mode cable. Done.');
+
+    const subjects = [
+      { name: 'BrandA', mentioned: true, firstMention: 100, structuredRank: null },
+      { name: 'CompX', mentioned: true, firstMention: 120, structuredRank: null },
+      { name: 'CompY', mentioned: true, firstMention: 140, structuredRank: null },
+    ];
+    expect(
+      rankTrackedSubjects(subjects, { allowOffsetFallback: false }).map((s) => s.position),
+    ).toEqual([null, null, null]);
+    expect(rankTrackedSubjects(subjects).map((s) => s.position)).toEqual([1, 2, 3]);
+  });
+
+  it('filters bare single-word/domain noise, travel-vs-gaming drift, and near-duplicate fan-out queries (#479)', () => {
+    const out = filterRelevantFanOutQueries(
+      [
+        'best',
+        'monitors',
+        'amazon',
+        'MobilePixels',
+        'best dual portable monitor for laptop travel and remote work',
+        'best dual portable monitor for remote work travel laptop',
+        'portable monitor gaming 240hz 1ms response time',
+        'best espresso grinder beans',
+        'USB-C DisplayPort Alt Mode travel monitor',
+      ],
+      'best portable monitor for laptop travel and remote work',
+      {
+        brandName: 'MobilePixels',
+      },
+    );
+
+    expect(out).toHaveLength(2);
+    expect(out[1]).toBe('USB-C DisplayPort Alt Mode travel monitor');
+    expect(out[0]).toContain('dual portable monitor');
+  });
+
+  it('blacklists CDN/SaaS support/PDF outreach domains and classifies expanded ecommerce/authority media (#479)', () => {
+    expect(isNonEditorialOutreachDomain('cdn.shopify.com')).toBe(true);
+    expect(isNonEditorialOutreachDomain('images.ctfassets.net')).toBe(true);
+    expect(isNonEditorialOutreachDomain('d123.cloudfront.net')).toBe(true);
+    expect(isNonEditorialOutreachDomain('brand.zendesk.com')).toBe(true);
+    expect(isNonEditorialOutreachDomain('help.freshdesk.com')).toBe(true);
+    expect(isNonEditorialOutreachDomain('support.apple.com')).toBe(true);
+    expect(isNonEditorialOutreachDomain('https://example.com/specs/manual.pdf')).toBe(true);
+    expect(
+      classifyCitationSource('neweggbusiness.com', {
+        ownedDomains: ['brand.com'],
+        competitorDomains: [],
+      }),
+    ).toBe('ECOMMERCE');
+    expect(
+      classifyCitationSource('nymag.com', {
+        ownedDomains: ['brand.com'],
+        competitorDomains: [],
+      }),
+    ).toBe('AUTHORITY');
+
+    expect(normalizeShoppingTitleKey('ARZOPA 15.6" Portable Monitor - Amazon')).toBe(
+      normalizeShoppingTitleKey('ARZOPA 15.6 Portable Monitor | Best Buy'),
     );
   });
 });

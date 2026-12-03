@@ -15,8 +15,10 @@ import {
   containsCjk,
   defaultRecipeForBriefSource,
   defaultTargetFormatForMarket,
+  detectLocaleLeakage,
   filterRelevantFanOutQueries,
   geoOutlineHeadingSchema,
+  isHowToTroubleshootPrompt,
   isNoiseCitationUrl,
   isNonEditorialOutreachDomain,
   isPrivateOrReservedHostLiteral,
@@ -27,6 +29,7 @@ import {
   normalizeVisibilityDomain,
   recommendBriefTargetFormat,
   recommendChannelsForMarket,
+  resolveEffectiveLocale,
   targetFormatsForMarket,
   unwrapSearchRedirectUrl,
   type BrandFactSlot,
@@ -42,7 +45,9 @@ import {
   type GeoTargetFormat,
   type NearMissActionKind,
   type NearMissTier,
+  type SupportedLocale,
 } from '@geomix/shared';
+import { parseStoredDiscoveredCompetitors } from '../visibility/visibility.mapper';
 import {
   NEAR_MISS_GAP_HINTS,
   NEAR_MISS_GAP_LABELS,
@@ -132,6 +137,7 @@ export type BriefMatchedFact = {
 
 export type BriefSynthesisContext = {
   market: GeoMarket;
+  targetLocale?: SupportedLocale;
   brandName: string;
   localBrandName: string;
   category: string;
@@ -192,6 +198,60 @@ export function dedupeTrimmed(values: readonly string[], maxItems = 20): string[
     if (out.length >= maxItems) break;
   }
   return out;
+}
+
+export function collectObservedCompetitorFocus(
+  observations: readonly BriefSignalObservation[],
+  fallbackCompetitors: readonly string[],
+  maxItems = 6,
+): string[] {
+  const scores = new Map<string, { label: string; score: number }>();
+  const addScore = (rawName: string, weight: number) => {
+    const cleaned = rawName.trim();
+    if (!cleaned) return;
+    const key = cleaned.toLowerCase();
+    const existing = scores.get(key);
+    if (existing) {
+      existing.score += weight;
+    } else {
+      scores.set(key, { label: cleaned, score: weight });
+    }
+  };
+
+  for (const obs of observations) {
+    const seenInObs = new Set<string>();
+    for (const hit of parseObservationCompetitorHits(obs.competitorHits)) {
+      if (!hit.mentioned) continue;
+      const key = hit.name.trim().toLowerCase();
+      if (!key || seenInObs.has(key)) continue;
+      seenInObs.add(key);
+      const weight =
+        typeof hit.position === 'number' && Number.isFinite(hit.position) && hit.position >= 1
+          ? 1 + 1 / hit.position
+          : 0.6;
+      addScore(hit.name, weight);
+    }
+    if (obs.rawMetaJson) {
+      for (const disc of parseStoredDiscoveredCompetitors(obs.rawMetaJson)) {
+        const key = disc.name.trim().toLowerCase();
+        if (!key || seenInObs.has(key)) continue;
+        seenInObs.add(key);
+        const weight =
+          typeof disc.position === 'number' && Number.isFinite(disc.position) && disc.position >= 1
+            ? 1 + 1 / disc.position
+            : 0.6;
+        addScore(disc.name, weight);
+      }
+    }
+  }
+
+  const ranked = [...scores.values()]
+    .sort((a, b) => b.score - a.score || a.label.localeCompare(b.label))
+    .map((entry) => entry.label);
+  if (ranked.length > 0) {
+    return ranked.slice(0, maxItems);
+  }
+  return dedupeTrimmed(fallbackCompetitors, maxItems);
 }
 
 export function parseObservationCompetitorHits(raw: Prisma.JsonValue): ParsedCompetitorHit[] {
@@ -788,7 +848,7 @@ function aggregateCitationDrivenChannels(
     }
     const domain = urlDomain || safeNormalizeCitationDomain(cite.domain);
     if (!domain || !isSafePublicCitationHost(domain)) continue;
-    if (isEcommerceDomain(domain)) {
+    if (isEcommerceDomain(domain) || isNonEditorialOutreachDomain(rawUrl || domain)) {
       continue;
     }
     if (isOwnedDomain(domain, normalizedOwnedDomains)) {
@@ -799,16 +859,15 @@ function aggregateCitationDrivenChannels(
       ownedDomains: normalizedOwnedDomains,
       competitorDomains: normalizedCompetitorDomains,
     });
-    if (reclassifiedKind === 'OWNED' || reclassifiedKind === 'ECOMMERCE') {
+    const baseKind = reclassifiedKind !== 'OTHER' ? reclassifiedKind : cite.sourceKind;
+    if (baseKind === 'OWNED' || baseKind === 'ECOMMERCE') {
       continue;
     }
     const effectiveSourceKind: CitationSourceKind =
       domainMatchesCompetitorIdentity(domain, normalizedCompetitorDomains, competitorNames) ||
-      reclassifiedKind === 'COMPETITOR'
+      baseKind === 'COMPETITOR'
         ? 'COMPETITOR'
-        : reclassifiedKind !== 'OTHER'
-          ? reclassifiedKind
-          : cite.sourceKind;
+        : baseKind;
 
     const mapped = classifyCitationDomainToChannel(domain, effectiveSourceKind, ctx.market);
     if (!mapped) continue;
@@ -1558,6 +1617,39 @@ function buildEnglishOutline(
     }));
   }
 
+  if (recipe !== 'CITATION_COUNTER' && isHowToTroubleshootPrompt(ctx.targetPrompt)) {
+    const howToBase: GeoOutlineHeading[] = [
+      {
+        heading: `Quick Fix & Prerequisites: What You Need First`,
+        intent:
+          'Deliver the direct step-by-step fix and hardware/cable prerequisites in the opening block.',
+        ...(ref0 ? { fanOutRef: ref0 } : {}),
+      },
+      {
+        heading: `Step-by-Step Setup & Cable / Power / Protocol Checklist`,
+        intent:
+          'Walk through cable bandwidth, PD power output limits, and display protocol checks in order.',
+        ...(ref1 ? { fanOutRef: ref1 } : {}),
+      },
+      {
+        heading: `Common Troubleshooting Errors & Signal Fixes (FAQ)`,
+        intent:
+          'Resolve blank screens, flickering, and compatibility errors in concise 80-150 word Q&A blocks.',
+        ...(ref2 ? { fanOutRef: ref2 } : {}),
+      },
+      {
+        heading: `Recommended ${brand} Models for Reliable Compatibility`,
+        intent:
+          'Route readers to verified brand models from BrandFact cards that natively support the setup.',
+      },
+    ];
+    return howToBase.map((item) => ({
+      heading: item.heading.slice(0, 158),
+      intent: item.intent.slice(0, 295),
+      ...(item.fanOutRef ? { fanOutRef: item.fanOutRef.slice(0, 195) } : {}),
+    }));
+  }
+
   return base.map((item) => ({
     heading: item.heading.slice(0, 158),
     intent: item.intent.slice(0, 295),
@@ -1680,12 +1772,14 @@ function buildChineseOutline(
       const outreachBase: GeoOutlineHeading[] = [
         {
           heading: `自有官网承接直答：${brand} 在「${ctx.category}」场景的核心结论`,
-          intent: '在自有阵地发布首段 60–120 字直答承接页，为 AI 引擎提供可稳定引用的一手权威信源。',
+          intent:
+            '在自有阵地发布首段 60–120 字直答承接页，为 AI 引擎提供可稳定引用的一手权威信源。',
           ...(ref0 ? { fanOutRef: ref0 } : {}),
         },
         {
           heading: `媒体/评测协作事实包：${brand} 可核验实测参数与资质背书`,
-          intent: '提炼媒体编辑与社区作者可直接引用的量化参数、测试条件与认证编号，供第三方评测更新引用。',
+          intent:
+            '提炼媒体编辑与社区作者可直接引用的量化参数、测试条件与认证编号，供第三方评测更新引用。',
           ...(ref1 ? { fanOutRef: ref1 } : {}),
         },
         {
@@ -1735,6 +1829,35 @@ function buildChineseOutline(
       },
     ];
     return boostBase.map((item) => ({
+      heading: item.heading.slice(0, 158),
+      intent: item.intent.slice(0, 295),
+      ...(item.fanOutRef ? { fanOutRef: item.fanOutRef.slice(0, 195) } : {}),
+    }));
+  }
+
+  if (recipe !== 'CITATION_COUNTER' && isHowToTroubleshootPrompt(ctx.targetPrompt)) {
+    const howToBase: GeoOutlineHeading[] = [
+      {
+        heading: `核心结论直答与排查前提条件`,
+        intent: '首段 60–120 字直给排障/连接结论，明确所需线材、接口规格与前置条件。',
+        ...(ref0 ? { fanOutRef: ref0 } : {}),
+      },
+      {
+        heading: `分步排查清单：线材、供电功率与协议核验`,
+        intent: '按线材协议、反向供电功率上限、显示输出设置依次给出可执行排查步骤。',
+        ...(ref1 ? { fanOutRef: ref1 } : {}),
+      },
+      {
+        heading: `常见报错与黑屏/闪屏对照问答（FAQ）`,
+        intent: '用 80–150 字可切片问答块逐一解答高频异常与兼容性限制。',
+        ...(ref2 ? { fanOutRef: ref2 } : {}),
+      },
+      {
+        heading: `适配推荐：${brand} 支持免驱直连的稳妥机型`,
+        intent: '结合品牌事实卡推荐原生支持对应接口与功率协议的同品牌适用型号。',
+      },
+    ];
+    return howToBase.map((item) => ({
       heading: item.heading.slice(0, 158),
       intent: item.intent.slice(0, 295),
       ...(item.fanOutRef ? { fanOutRef: item.fanOutRef.slice(0, 195) } : {}),
@@ -1798,15 +1921,38 @@ function textMentionsBlockedOutreachTarget(
   return false;
 }
 
-function sanitizeRecommendedChannels(
+export function sanitizeRecommendedChannels(
   channels: readonly GeoBriefChannelRecommendation[],
   ctx: BriefSynthesisContext,
 ): GeoBriefChannelRecommendation[] {
   const competitorDomains = collectNormalizedCompetitorDomains(ctx);
   const competitorNames = collectCompetitorNameTokens(ctx);
-  const filtered = channels.filter(
-    (rec) => !textMentionsBlockedOutreachTarget(rec, competitorDomains, competitorNames),
-  );
+  const filtered: GeoBriefChannelRecommendation[] = [];
+  for (const rec of channels) {
+    if (rec.providerHint === 'WORDPRESS') {
+      filtered.push(rec);
+      continue;
+    }
+    let candidate = rec;
+    if (rec.citedExampleUrls && rec.citedExampleUrls.length > 0) {
+      const cleanUrls = rec.citedExampleUrls.filter((url) => {
+        if (isNonEditorialOutreachDomain(url)) return false;
+        const dom = safeNormalizeCitationDomain(url);
+        return Boolean(
+          dom &&
+          !isNonEditorialOutreachDomain(dom) &&
+          !domainMatchesCompetitorIdentity(dom, competitorDomains, competitorNames),
+        );
+      });
+      if (cleanUrls.length === 0) {
+        continue;
+      }
+      candidate = { ...rec, citedExampleUrls: cleanUrls };
+    }
+    if (!textMentionsBlockedOutreachTarget(candidate, competitorDomains, competitorNames)) {
+      filtered.push(candidate);
+    }
+  }
   if (filtered.length > 0) {
     return filtered;
   }
@@ -1930,12 +2076,30 @@ export function finalizeRealLlmBriefDraft(
   }
 
   const suggestedTitle = cleanPromptForDisplay(parsed.suggestedTitle).slice(0, 120);
-  if (ctx.market === 'GLOBAL') {
-    if (!/[A-Za-z]{4,}/.test(suggestedTitle)) return null;
-    if (parsed.outlineH2.some((item) => !/[A-Za-z]{3,}/.test(item.heading))) return null;
-  } else {
+  const effectiveLocale = resolveEffectiveLocale(ctx.targetLocale, ctx.market);
+  const allowedBrandTerms = dedupeTrimmed(
+    [ctx.brandName, ctx.localBrandName, ...(ctx.competitorNames ?? []), ...ctx.competitorFocus],
+    40,
+  );
+  const titleAndHeadings = `${suggestedTitle}\n${parsed.outlineH2.map((item) => item.heading).join('\n')}`;
+
+  if (effectiveLocale === 'zh-CN') {
     if (!/[\u4e00-\u9fa5]/.test(suggestedTitle)) return null;
     if (!/[\u4e00-\u9fa5]/.test(parsed.outlineH2[0]?.heading ?? '')) return null;
+  } else if (effectiveLocale === 'ja-JP') {
+    if (!/[\u3040-\u30ff\u4e00-\u9faf]/.test(suggestedTitle)) return null;
+    if (parsed.outlineH2.some((item) => !/[\u3040-\u30ff\u4e00-\u9faf]/.test(item.heading))) {
+      return null;
+    }
+    if (detectLocaleLeakage(titleAndHeadings, effectiveLocale, allowedBrandTerms).leaked) {
+      return null;
+    }
+  } else {
+    if (!/[A-Za-zÀ-ÿ]{3,}/.test(suggestedTitle)) return null;
+    if (parsed.outlineH2.some((item) => !/[A-Za-zÀ-ÿ]{3,}/.test(item.heading))) return null;
+    if (detectLocaleLeakage(titleAndHeadings, effectiveLocale, allowedBrandTerms).leaked) {
+      return null;
+    }
   }
 
   const citationCounts = summarizeCitationKinds(ctx.citations);

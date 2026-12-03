@@ -7,6 +7,7 @@ import {
   GEO_MARKET_DEFAULTS,
   VISIBILITY_ENGINE_LABELS,
   cleanCitationTitle,
+  cleanCollectedAnswerText,
   isNoiseCitationUrl,
   isVisibilityEngine,
   normalizeCitationUrl,
@@ -1008,7 +1009,7 @@ export class VisibilityCollectorService {
     const parsed = extracted ? llmCollectorJsonSchema.safeParse(extracted) : null;
 
     if (parsed?.success) {
-      const answerText = parsed.data.answerText.trim();
+      const answerText = cleanCollectedAnswerText(parsed.data.answerText);
       const shoppingCards = extractShoppingCardsFromCitations(parsed.data.citations);
       const citations = normalizeCollectedCitations(parsed.data.citations);
       assertLiveSearchIntegrity(answerText, citations);
@@ -1031,7 +1032,7 @@ export class VisibilityCollectorService {
 
     const cleanedPlain = completion.text.startsWith(FAKE_MARK)
       ? completion.text
-      : completion.text.trim();
+      : cleanCollectedAnswerText(completion.text);
     const inlineCitations = extractPlainTextUrls(cleanedPlain).map((url) => ({ url }));
     const inlineShoppingCards = extractShoppingCardsFromCitations(inlineCitations);
     const citations = normalizeCollectedCitations(inlineCitations);
@@ -1134,7 +1135,7 @@ export class VisibilityCollectorService {
       throw new ProviderError(PROVIDER_KIND.CONTRACT, '远端采集服务响应结构不符合契约', 'schema');
     }
 
-    const answerText = parsed.data.answerText.trim();
+    const answerText = cleanCollectedAnswerText(parsed.data.answerText);
     const shoppingCards = extractShoppingCardsFromCitations(parsed.data.citations);
     const citations = normalizeCollectedCitations(parsed.data.citations);
     assertLiveSearchIntegrity(answerText, citations);

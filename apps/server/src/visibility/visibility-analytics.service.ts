@@ -9,12 +9,12 @@ import {
   cleanShoppingCardTitle,
   computeVisibilityPct,
   extractGoogleShoppingCardInfo,
+  filterRelevantFanOutQueries,
   isEngineAllowedForMarket,
   isNoiseCitationUrl,
   isSimulatedCollectorKind,
   isVisibilityEngine,
   normalizeCitationUrl,
-  normalizeFanOutQueries,
   normalizeShoppingTitleKey,
   normalizeVisibilityDomain,
   type CitationSourceKind,
@@ -724,8 +724,17 @@ export class VisibilityAnalyticsService {
         }
       }
 
-      // Always normalize & deduplicate fanOutQueries on read (F10 Fix 1).
-      const normalizedQueries = normalizeFanOutQueries(obs.fanOutQueries ?? [], obs.promptText);
+      // Always normalize, filter off-topic noise, & deduplicate fanOutQueries on read (F10 Fix 1 / #479).
+      const normalizedQueries = filterRelevantFanOutQueries(
+        obs.fanOutQueries ?? [],
+        obs.promptText,
+        {
+          brandName: profCtx.brandName,
+          brandAliases: profCtx.brandAliases,
+          competitorNames: (profCtx.competitors ?? []).map((c) => c.name),
+          category: brand.category,
+        },
+      );
       for (const cleanedQuery of normalizedQueries) {
         const qKey = cleanedQuery.toLowerCase();
 
@@ -971,9 +980,14 @@ function aggregateShoppingExposure(
     })
     .slice(0, 20);
 
+  const recomputedDedupedExposures = mergedEntries.reduce(
+    (sum, entry) => sum + entry.obsIds.size,
+    0,
+  );
+
   return {
     uniqueProducts: mergedEntries.length,
-    dedupedExposures,
+    dedupedExposures: Math.min(dedupedExposures, recomputedDedupedExposures),
     rawCardCount,
     observationCount: obsShopping.size,
     items,
