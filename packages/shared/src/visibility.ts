@@ -2843,14 +2843,15 @@ export function computeAvgPosition(
 
 /**
  * 正文提及但无清单位次时的 MRR 保守兜底得分（低于 #5 的 0.20，高于未提及的 0）。
+ * 有明确位次时亦以该值为下限保底，避免 #7 起出现顺位得分倒挂。
  */
 export const MRR_MENTIONED_NO_RANK_SCORE = 0.15 as const;
 
 export const MRR_SCORE_TOOLTIP_ZH =
-  '#1=100、#2=50、#3=33、正文提及无名次=15、未提及=0，按全部有效监测平均' as const;
+  '#1=100、#2=50、#3=33、正文提及无名次=15、未提及=0（有名次不低于 15），按全部有效监测平均' as const;
 
 export const MRR_SCORE_TOOLTIP_EN =
-  '#1=100, #2=50, #3=33, mentioned without rank=15, not mentioned=0, averaged across all valid checks' as const;
+  '#1=100, #2=50, #3=33, mentioned without rank=15, not mentioned=0 (ranked mentions floor at 15), averaged across all valid checks' as const;
 
 export type PositionMetricObservation = {
   mentioned: boolean;
@@ -2909,7 +2910,7 @@ export function computeTop3RatePct(observations: ReadonlyArray<PositionMetricObs
 
 /**
  * 顺位加权分（MRR 百分制 0–100，保留 1 位小数）：
- * - mentioned && position >= 1: 1 / position（#1=100、#2=50、#3=33.3、#4=25、#5=20...）
+ * - mentioned && position >= 1: Math.max(1 / position, 0.15)（#1=100、#2=50、#3=33.3、#4=25、#5=20、#6=16.7、#7+=15）
  * - mentioned && position == null（正文提及无清单位次）: 0.15（15 分）
  * - !mentioned: 0 分
  * - completedChecks === 0 时返回 0
@@ -2921,7 +2922,7 @@ export function computeMrrScore(observations: ReadonlyArray<PositionMetricObserv
   for (const obs of observations) {
     if (obs.mentioned !== true) continue;
     if (typeof obs.position === 'number' && Number.isFinite(obs.position) && obs.position >= 1) {
-      totalScore += 1 / obs.position;
+      totalScore += Math.max(1 / obs.position, MRR_MENTIONED_NO_RANK_SCORE);
     } else {
       totalScore += MRR_MENTIONED_NO_RANK_SCORE;
     }

@@ -1917,6 +1917,35 @@ describe('Issue #443 — position metrics upgrade (top1RatePct, top3RatePct, mrr
     });
   });
 
+  it('floors ranked mentions at MRR_MENTIONED_NO_RANK_SCORE (15) from #7 onward so rank #7+ never scores below unranked mentions (#452)', () => {
+    const noRankScore = computeMrrScore([{ mentioned: true, position: null }]);
+    expect(noRankScore).toBe(15);
+
+    const rank6 = computeMrrScore([{ mentioned: true, position: 6 }]);
+    const rank7 = computeMrrScore([{ mentioned: true, position: 7 }]);
+    const rank10 = computeMrrScore([{ mentioned: true, position: 10 }]);
+    const rank20 = computeMrrScore([{ mentioned: true, position: 20 }]);
+
+    expect(rank6).toBe(16.7);
+    expect(rank6).toBeGreaterThan(noRankScore);
+    expect(rank7).toBe(15);
+    expect(rank10).toBe(15);
+    expect(rank20).toBe(15);
+    expect(rank7).toBeGreaterThanOrEqual(noRankScore);
+    expect(rank10).toBeGreaterThanOrEqual(noRankScore);
+
+    // Mixed batch: #6 (1/6), #7 (0.15), #10 (0.15), unranked (0.15)
+    // sum = 0.166666... + 0.15 + 0.15 + 0.15 = 0.616666... -> /4 * 100 = 15.4166... -> 15.4
+    expect(
+      computeMrrScore([
+        { mentioned: true, position: 6 },
+        { mentioned: true, position: 7 },
+        { mentioned: true, position: 10 },
+        { mentioned: true, position: null },
+      ]),
+    ).toBe(15.4);
+  });
+
   it('eliminates survivor bias when 1/40 hits #1 vs 32/40 hitting #1-#2 and matches PRD line A vs B example', () => {
     const survivorBiasObs = [
       { mentioned: true, position: 1 },
