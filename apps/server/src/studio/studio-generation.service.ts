@@ -29,6 +29,7 @@ import {
   stripInlineJsonLdBlocks,
   stripModelResidue,
   verifyFactPreservation,
+  type GeoBriefSource,
   type GeoComplianceFlag,
   type GeoEvaluationResult,
   type GeoHumanizeArticleResponse,
@@ -112,6 +113,10 @@ export type StudioGenerateArticleParams = {
   recipeOverride?: string | null;
   sourceCitationUrl?: string;
   pastedReferenceText?: string;
+  briefSourceType?: GeoBriefSource;
+  briefDiagnosisSummary?: string | null;
+  briefCompetitorFocus?: readonly string[];
+  briefMissingFactHints?: readonly string[];
   wordCountTarget?: number;
   reservationShadow: boolean;
   signal?: AbortSignal;
@@ -878,6 +883,75 @@ const FORMAT_PROMPT_GUIDANCE_EN: Record<GeoTargetFormat, string> = {
 const HOWTO_TROUBLESHOOT_PROMPT_RE =
   /\b(?:how\s+to|connect|setup|set\s+up|fix|troubleshoot|no\s+signal|blank\s+screen|black\s+screen|flicker|not\s+working|pair|compatibility)\b|怎么连|如何连接|连接教程|黑屏|无信号|闪屏|排查|故障|教程|设置方法/i;
 
+const BRIEF_SOURCE_WRITING_DIRECTIVE: Record<GeoBriefSource, { zh: string; en: string }> = {
+  SENTIMENT_RISK: {
+    zh: '诊断处方（负面/褒贬风险澄清）：正面回应诊断指出的核心争议或顾虑，优先用已核验的品牌事实卡数据与适用边界客观澄清，禁止回避或空洞自夸。',
+    en: 'Diagnostic Action (Sentiment Risk Clarification): Directly address and resolve the cited controversies or trade-offs using verified Brand Facts and transparent scope boundaries rather than ignoring or glossing over objections.',
+  },
+  AUTO_GAP: {
+    zh: '诊断处方（竞品霸榜缺口追击）：AI 当前在该问题下优先露出头部竞品而漏提或低曝光我方，请用首段直答 + 核心规格参数表 + 对比维度直接建立可被 AI 摘录的差异化权威。',
+    en: 'Diagnostic Action (Competitor Visibility Gap): Competitors currently dominate AI answers for this query; lead with a quotable direct answer and concrete spec/benchmark differentiators to win inclusion.',
+  },
+  LOW_RANK: {
+    zh: '诊断处方（顺位跃升超越）：我方虽有露出但顺位落后于竞品，请强化可量化差异化优势与结构化对照表，围绕重点竞品拉开事实密度差距。',
+    en: 'Diagnostic Action (Rank Lift): Brand visibility trails top-ranked competitors; emphasize measurable differentiators and a crisp side-by-side matrix against the focused competitors.',
+  },
+  CITATION_COUNTER: {
+    zh: '诊断处方（高引用信源反制）：覆盖并超越高引用参考链接的核心议题与实测深度，确保同维度参数与场景对比更完整可信。',
+    en: 'Diagnostic Action (High-Citation Counter): Cover and surpass the cited reference page in technical depth, aligned spec comparisons, and verified Brand Facts.',
+  },
+  NEAR_MISS_BOOST: {
+    zh: '诊断处方（高潜页临门一脚补强）：优先补齐诊断指出的首段直答、参数对比表、FAQ 结构或品牌事实密度缺口，促成 AI 稳定引用。',
+    en: 'Diagnostic Action (Near-Miss Boost): Close the identified structural and brand-fact coverage gaps (direct-answer lead, comparison matrix, FAQ) to convert retrieval into citations.',
+  },
+  FANOUT_CLUSTER: {
+    zh: '诊断处方（追问词专题聚合）：围绕关联搜索拆解子词系统构建专题小节与问答块，提升长尾意图覆盖率。',
+    en: 'Diagnostic Action (Fan-Out Cluster): Systematically address the clustered follow-up sub-queries across H2 sections and FAQ blocks.',
+  },
+  MANUAL: {
+    zh: '诊断处方（定向权威创作）：围绕目标问题输出高结构化、高事实密度的可引用内容。',
+    en: 'Diagnostic Action (Targeted Authority Guide): Deliver structured, verifiable guidance tightly aligned to the target query.',
+  },
+};
+
+function buildBriefDiagnosisPromptBlock(
+  params: StudioGenerateArticleParams,
+  isZh: boolean,
+): string | null {
+  const summary = params.briefDiagnosisSummary?.trim() ?? '';
+  const hints = (params.briefMissingFactHints ?? []).map((h) => h.trim()).filter(Boolean).slice(0, 5);
+  const citationUrl = params.sourceCitationUrl?.trim() ?? '';
+  const sourceType = params.briefSourceType;
+
+  if (!sourceType && !summary && hints.length === 0 && !citationUrl) {
+    return null;
+  }
+
+  const lines: string[] = [isZh ? 'Diagnosis Context（诊断处方上下文）：' : 'Diagnosis Context:'];
+  if (sourceType) {
+    const directive = BRIEF_SOURCE_WRITING_DIRECTIVE[sourceType];
+    if (directive) {
+      lines.push(`- ${isZh ? directive.zh : directive.en}`);
+    }
+  }
+  if (summary) {
+    lines.push(`- ${isZh ? '诊断归因' : 'Diagnosis Summary'}: ${summary}`);
+  }
+  if (hints.length > 0) {
+    lines.push(
+      `- ${
+        isZh
+          ? '待重点补强/核验维度（严禁编造，若品牌事实卡未提供则使用规范占位符）'
+          : 'Priority Fact Gaps to Address (ground in Brand Facts; use [TBD: ...] only if missing)'
+      }: ${hints.join('; ')}`,
+    );
+  }
+  if (citationUrl) {
+    lines.push(`- ${isZh ? '对标/补强目标链接' : 'Reference Target URL'}: ${citationUrl}`);
+  }
+  return lines.join('\n');
+}
+
 export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmMessage[] {
   const effectiveLocale = resolveEffectiveLocale(
     params.targetLocale ?? params.market.locale,
@@ -984,12 +1058,25 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
           .join('\n\n')
       : `(No structured brand facts provided yet; keep claims conservative and mark missing specs with ${placeholderShort}.)`;
 
+  const briefFocusedCompetitors = (params.briefCompetitorFocus ?? [])
+    .map((c) => c.trim())
+    .filter(Boolean)
+    .slice(0, 5);
+  const effectiveCompetitorsForPrompt =
+    briefFocusedCompetitors.length > 0
+      ? briefFocusedCompetitors
+      : params.market.competitors;
+
   const userParts = [
     `Brand: ${params.market.localBrandName} (Category: ${effectiveCategory})`,
-    `Competitors: ${params.market.competitors.join(', ') || 'Mainstream competitors'}`,
+    `Competitors: ${effectiveCompetitorsForPrompt.join(', ') || 'Mainstream competitors'}`,
     `Target Locale: ${directive.locale} (${directive.nativeLabel})`,
     `Target Prompt: ${params.targetPrompt}`,
   ];
+  const diagnosisBlock = buildBriefDiagnosisPromptBlock(params, isZh);
+  if (diagnosisBlock) {
+    userParts.push(diagnosisBlock);
+  }
   if (params.title) userParts.push(`Preferred Title: ${params.title}`);
   if (params.outlineH2.length > 0) {
     userParts.push(

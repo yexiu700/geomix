@@ -405,6 +405,9 @@ const SAMPLE_OPPS_RES: VisibilityOpportunitiesResponse = {
       competitors: ['群晖'],
       engines: ['deepseek'],
       observationCount: 1,
+      observationIds: ['obs_gap_1'],
+      mentionedChecks: 0,
+      totalChecks: 1,
       latestCheckedAt: '2026-11-20T06:00:00.000Z',
     },
   ],
@@ -2252,5 +2255,74 @@ describe('VisibilityWorkspace 3-Tab dual-market UI', () => {
     // Zero counter-write buttons inside the Google Shopping exposure section
     expect(within(shopSection).queryByTestId('citation-counter-btn')).toBeNull();
     expect(within(shopSection).queryByText('反制重写')).toBeNull();
+  });
+
+  it('passes gap.observationIds when generating brief from an opportunity gap (#477)', async () => {
+    useWorkspaceStore.setState({
+      brands: [DUAL_BRAND],
+      brandsLoading: false,
+      brandsLoaded: true,
+      brandsError: null,
+      activeBrandId: DUAL_BRAND.id,
+      activeMarket: 'CN',
+      contextEpoch: 1,
+    });
+
+    vi.spyOn(visibilityApi, 'fetchVisibilityOverview').mockResolvedValue(CN_OVERVIEW_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityEngines').mockResolvedValue(CN_ENGINES_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityRuns').mockResolvedValue(SAMPLE_RUNS_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityRunDetail').mockResolvedValue(SAMPLE_RUN_DETAIL);
+    vi.spyOn(visibilityApi, 'fetchVisibilityCitations').mockResolvedValue(SAMPLE_CITATIONS_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityOpportunities').mockResolvedValue(SAMPLE_OPPS_RES);
+    vi.spyOn(briefsApi, 'fetchBriefs').mockResolvedValue({ total: 0, items: [] });
+
+    const createdBrief: GeoBriefRecord = {
+      id: 'brief_from_gap_477',
+      brandId: DUAL_BRAND.id,
+      brandMarketId: 'bm_cn_1',
+      market: 'CN',
+      sourceType: 'AUTO_GAP',
+      sourceRunId: 'vrun_sample_1',
+      sourceObservationIds: ['obs_gap_1'],
+      sourceCitationUrl: null,
+      targetPrompt: '入门四盘位NAS推荐',
+      priorityScore: 94,
+      diagnosisSummary: '已注入观测上下文。',
+      recommendedRecipe: 'AUTHORITY_GUIDE',
+      targetFormat: 'CN_DEEP_REVIEW',
+      suggestedTitle: '2026 入门四盘位 NAS 指南',
+      outlineH2: [{ heading: '核心结论', intent: '直答' }],
+      targetFanOuts: [],
+      competitorFocus: ['群晖'],
+      matchedFactIds: [],
+      missingFactHints: [],
+      recommendedChannels: [],
+      status: 'OPEN',
+      createdAt: '2026-11-20T06:00:00.000Z',
+      updatedAt: '2026-11-20T06:00:00.000Z',
+    };
+    const generateBriefSpy = vi.spyOn(briefsApi, 'generateBrief').mockResolvedValue(createdBrief);
+
+    render(
+      <ConsoleProvider value={makeConsoleContext()}>
+        <VisibilityWorkspace />
+      </ConsoleProvider>,
+    );
+
+    const gapBtn = await screen.findByRole('button', { name: '生成意见' });
+    fireEvent.click(gapBtn);
+
+    await waitFor(() => {
+      expect(generateBriefSpy).toHaveBeenCalledWith(
+        DUAL_BRAND.id,
+        expect.objectContaining({
+          market: 'CN',
+          sourceType: 'AUTO_GAP',
+          customPrompt: '入门四盘位NAS推荐',
+          observationIds: ['obs_gap_1'],
+        }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+    });
   });
 });

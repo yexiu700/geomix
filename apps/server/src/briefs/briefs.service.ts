@@ -96,6 +96,10 @@ function toBrandFactSlot(raw: string): BrandFactSlot {
   }
 }
 
+function normalizePromptKey(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
 function assertHttpCitationUrl(raw: string): string {
   const trimmed = raw.trim();
   let parsed: URL;
@@ -497,7 +501,9 @@ export class BriefsService {
         brandMentioned: obs.brandMentioned,
         brandPosition: obs.brandPosition,
         brandSentiment: obs.brandSentiment,
+        brandPassage: obs.brandPassage ?? null,
         competitorHits: obs.competitorHits,
+        rawMetaJson: obs.rawMetaJson ?? null,
         fanOutQueries: obs.fanOutQueries,
         citations: obs.citations.map((c) => ({
           url: c.url,
@@ -556,7 +562,9 @@ export class BriefsService {
               brandMentioned: obs.brandMentioned,
               brandPosition: obs.brandPosition,
               brandSentiment: obs.brandSentiment,
+              brandPassage: obs.brandPassage ?? null,
               competitorHits: obs.competitorHits,
+              rawMetaJson: obs.rawMetaJson ?? null,
               fanOutQueries: obs.fanOutQueries,
               citations: [],
             });
@@ -585,6 +593,56 @@ export class BriefsService {
             sourceKind: 'OTHER',
           },
         ];
+      }
+    } else if (
+      customPrompt &&
+      input.sourceType !== 'MANUAL' &&
+      typeof this.prisma.scoped.visibilityObservation?.findMany === 'function'
+    ) {
+      const effectiveLineId = explicitProductLine?.id ?? null;
+      const recentObs = await this.prisma.scoped.visibilityObservation.findMany({
+        where: {
+          brandId: brand.id,
+          brandMarketId: market.id,
+          status: 'SUCCESS',
+          ...(effectiveLineId ? { run: { productLineId: effectiveLineId } } : {}),
+        },
+        include: {
+          run: { select: { productLineId: true } },
+          citations: { orderBy: { position: 'asc' } },
+        },
+        orderBy: [{ checkedAt: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+        take: 100,
+      });
+      const targetKey = normalizePromptKey(customPrompt);
+      const matchedObs = recentObs
+        .filter((obs) => normalizePromptKey(obs.promptText) === targetKey)
+        .slice(0, 20);
+      if (matchedObs.length > 0) {
+        inheritedRunProductLineId =
+          matchedObs.find((o) => (o as { run?: { productLineId?: string | null } }).run?.productLineId)
+            ?.run?.productLineId ?? null;
+        observations = matchedObs.map((obs) => ({
+          id: obs.id,
+          runId: obs.runId,
+          promptText: obs.promptText,
+          engine: obs.engine,
+          answerText: obs.answerText,
+          brandMentioned: obs.brandMentioned,
+          brandPosition: obs.brandPosition,
+          brandSentiment: obs.brandSentiment,
+          brandPassage: obs.brandPassage ?? null,
+          competitorHits: obs.competitorHits,
+          rawMetaJson: obs.rawMetaJson ?? null,
+          fanOutQueries: obs.fanOutQueries,
+          citations: obs.citations.map((c) => ({
+            url: c.url,
+            domain: c.domain,
+            title: c.title,
+            sourceKind: toCitationSourceKind(c.sourceKind),
+            ...(typeof c.position === 'number' ? { position: c.position } : {}),
+          })),
+        }));
       }
     }
 
@@ -765,33 +823,27 @@ export class BriefsService {
 
     const draft = await this.synthesizer.synthesizeSingleBrief(tenantId, synthCtx);
 
-    const created = await this.prisma.scoped.geoBrief.create({
-      data: {
-        tenantId,
-        brandId: brand.id,
-        brandMarketId: market.id,
-        productLineId: effectiveProductLineId,
-        sourceType: input.sourceType,
-        sourceRunId,
-        sourceObservationIds,
-        sourceCitationUrl: resolvedCitationUrl,
-        targetPrompt,
-        priorityScore,
-        diagnosisSummary: draft.diagnosisSummary,
-        recommendedRecipe: draft.recommendedRecipe,
-        targetFormat: draft.targetFormat,
-        suggestedTitle: draft.suggestedTitle,
-        outlineH2: draft.outlineH2 as unknown as Prisma.InputJsonValue,
-        targetFanOuts: draft.targetFanOuts,
-        competitorFocus: draft.competitorFocus,
-        matchedFactIds: draft.matchedFactIds,
-        missingFactHints: draft.missingFactHints,
-        recommendedChannels: draft.recommendedChannels as unknown as Prisma.InputJsonValue,
-        status: 'OPEN',
-      },
-      include: {
-        brandMarket: { select: { market: true } },
-      },
+    const created = await this.upsertOrCreateActiveBrief({
+      tenantId,
+      brandId: brand.id,
+      brandMarketId: market.id,
+      productLineId: effectiveProductLineId,
+      sourceType: input.sourceType,
+      sourceRunId,
+      sourceObservationIds,
+      sourceCitationUrl: resolvedCitationUrl,
+      targetPrompt,
+      priorityScore,
+      diagnosisSummary: draft.diagnosisSummary,
+      recommendedRecipe: draft.recommendedRecipe,
+      targetFormat: draft.targetFormat,
+      suggestedTitle: draft.suggestedTitle,
+      outlineH2: draft.outlineH2 as unknown as Prisma.InputJsonValue,
+      targetFanOuts: draft.targetFanOuts,
+      competitorFocus: draft.competitorFocus,
+      matchedFactIds: draft.matchedFactIds,
+      missingFactHints: draft.missingFactHints,
+      recommendedChannels: draft.recommendedChannels as unknown as Prisma.InputJsonValue,
     });
 
     return presentBrief(created, market.market);
@@ -989,7 +1041,9 @@ export class BriefsService {
               brandMentioned: obs.brandMentioned,
               brandPosition: obs.brandPosition,
               brandSentiment: obs.brandSentiment,
+              brandPassage: obs.brandPassage ?? null,
               competitorHits: obs.competitorHits,
+              rawMetaJson: obs.rawMetaJson ?? null,
               fanOutQueries: obs.fanOutQueries,
               citations: [],
             });
@@ -1166,33 +1220,27 @@ export class BriefsService {
 
     const draft = await this.synthesizer.synthesizeSingleBrief(tenantId, synthCtx);
 
-    const created = await this.prisma.scoped.geoBrief.create({
-      data: {
-        tenantId,
-        brandId: brand.id,
-        brandMarketId: market.id,
-        productLineId: effectiveProductLineId,
-        sourceType: 'CITATION_COUNTER',
-        sourceRunId,
-        sourceObservationIds,
-        sourceCitationUrl: citationUrl,
-        targetPrompt,
-        priorityScore,
-        diagnosisSummary: draft.diagnosisSummary,
-        recommendedRecipe: 'CITATION_COUNTER',
-        targetFormat: draft.targetFormat,
-        suggestedTitle: draft.suggestedTitle,
-        outlineH2: draft.outlineH2 as unknown as Prisma.InputJsonValue,
-        targetFanOuts: draft.targetFanOuts,
-        competitorFocus: draft.competitorFocus,
-        matchedFactIds: draft.matchedFactIds,
-        missingFactHints: draft.missingFactHints,
-        recommendedChannels: draft.recommendedChannels as unknown as Prisma.InputJsonValue,
-        status: 'OPEN',
-      },
-      include: {
-        brandMarket: { select: { market: true } },
-      },
+    const created = await this.upsertOrCreateActiveBrief({
+      tenantId,
+      brandId: brand.id,
+      brandMarketId: market.id,
+      productLineId: effectiveProductLineId,
+      sourceType: 'CITATION_COUNTER',
+      sourceRunId,
+      sourceObservationIds,
+      sourceCitationUrl: citationUrl,
+      targetPrompt,
+      priorityScore,
+      diagnosisSummary: draft.diagnosisSummary,
+      recommendedRecipe: 'CITATION_COUNTER',
+      targetFormat: draft.targetFormat,
+      suggestedTitle: draft.suggestedTitle,
+      outlineH2: draft.outlineH2 as unknown as Prisma.InputJsonValue,
+      targetFanOuts: draft.targetFanOuts,
+      competitorFocus: draft.competitorFocus,
+      matchedFactIds: draft.matchedFactIds,
+      missingFactHints: draft.missingFactHints,
+      recommendedChannels: draft.recommendedChannels as unknown as Prisma.InputJsonValue,
     });
 
     return presentBrief(created, market.market);
@@ -1261,7 +1309,9 @@ export class BriefsService {
         brandMentioned: obs.brandMentioned,
         brandPosition: obs.brandPosition,
         brandSentiment: obs.brandSentiment,
+        brandPassage: obs.brandPassage ?? null,
         competitorHits: obs.competitorHits,
+        rawMetaJson: obs.rawMetaJson ?? null,
         fanOutQueries: obs.fanOutQueries,
         citations: obs.citations.map((c) => ({
           url: c.url,
@@ -1537,36 +1587,114 @@ export class BriefsService {
 
     const draft = await this.synthesizer.synthesizeSingleBrief(tenantId, synthCtx);
 
-    const created = await this.prisma.scoped.geoBrief.create({
+    const created = await this.upsertOrCreateActiveBrief({
+      tenantId,
+      brandId: brand.id,
+      brandMarketId: market.id,
+      productLineId: effectiveProductLineId,
+      sourceType: 'NEAR_MISS_BOOST',
+      sourceRunId,
+      sourceObservationIds,
+      sourceCitationUrl: canonicalSourceUrl,
+      targetPrompt,
+      priorityScore,
+      diagnosisSummary: draft.diagnosisSummary,
+      recommendedRecipe: draft.recommendedRecipe,
+      targetFormat: draft.targetFormat,
+      suggestedTitle: draft.suggestedTitle,
+      outlineH2: draft.outlineH2 as unknown as Prisma.InputJsonValue,
+      targetFanOuts: draft.targetFanOuts,
+      competitorFocus: draft.competitorFocus,
+      matchedFactIds: draft.matchedFactIds,
+      missingFactHints: draft.missingFactHints,
+      recommendedChannels: draft.recommendedChannels as unknown as Prisma.InputJsonValue,
+    });
+
+    return presentBrief(created, market.market);
+  }
+
+  private async upsertOrCreateActiveBrief(data: {
+    tenantId: string;
+    brandId: string;
+    brandMarketId: string;
+    productLineId: string | null;
+    sourceType: string;
+    sourceRunId: string | null;
+    sourceObservationIds: string[];
+    sourceCitationUrl: string | null;
+    targetPrompt: string;
+    priorityScore: number;
+    diagnosisSummary: string;
+    recommendedRecipe: string;
+    targetFormat: string;
+    suggestedTitle: string;
+    outlineH2: Prisma.InputJsonValue;
+    targetFanOuts: string[];
+    competitorFocus: string[];
+    matchedFactIds: string[];
+    missingFactHints: string[];
+    recommendedChannels: Prisma.InputJsonValue;
+  }) {
+    if (
+      typeof this.prisma.scoped.geoBrief?.findMany === 'function' &&
+      typeof this.prisma.scoped.geoBrief?.update === 'function'
+    ) {
+      const candidates = await this.prisma.scoped.geoBrief.findMany({
+        where: {
+          brandId: data.brandId,
+          brandMarketId: data.brandMarketId,
+          productLineId: data.productLineId,
+          sourceType: data.sourceType,
+          status: 'OPEN',
+        },
+        select: {
+          id: true,
+          targetPrompt: true,
+          sourceCitationUrl: true,
+        },
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+        take: 50,
+      });
+      const targetKey = normalizePromptKey(data.targetPrompt);
+      const matched = candidates.find(
+        (row) =>
+          normalizePromptKey(row.targetPrompt) === targetKey &&
+          (row.sourceCitationUrl ?? null) === (data.sourceCitationUrl ?? null),
+      );
+      if (matched) {
+        return this.prisma.scoped.geoBrief.update({
+          where: { id: matched.id },
+          data: {
+            sourceRunId: data.sourceRunId,
+            sourceObservationIds: data.sourceObservationIds,
+            priorityScore: data.priorityScore,
+            diagnosisSummary: data.diagnosisSummary,
+            recommendedRecipe: data.recommendedRecipe,
+            targetFormat: data.targetFormat,
+            suggestedTitle: data.suggestedTitle,
+            outlineH2: data.outlineH2,
+            targetFanOuts: data.targetFanOuts,
+            competitorFocus: data.competitorFocus,
+            matchedFactIds: data.matchedFactIds,
+            missingFactHints: data.missingFactHints,
+            recommendedChannels: data.recommendedChannels,
+          },
+          include: {
+            brandMarket: { select: { market: true } },
+          },
+        });
+      }
+    }
+
+    return this.prisma.scoped.geoBrief.create({
       data: {
-        tenantId,
-        brandId: brand.id,
-        brandMarketId: market.id,
-        productLineId: effectiveProductLineId,
-        sourceType: 'NEAR_MISS_BOOST',
-        sourceRunId,
-        sourceObservationIds,
-        sourceCitationUrl: canonicalSourceUrl,
-        targetPrompt,
-        priorityScore,
-        diagnosisSummary: draft.diagnosisSummary,
-        recommendedRecipe: draft.recommendedRecipe,
-        targetFormat: draft.targetFormat,
-        suggestedTitle: draft.suggestedTitle,
-        outlineH2: draft.outlineH2 as unknown as Prisma.InputJsonValue,
-        targetFanOuts: draft.targetFanOuts,
-        competitorFocus: draft.competitorFocus,
-        matchedFactIds: draft.matchedFactIds,
-        missingFactHints: draft.missingFactHints,
-        recommendedChannels: draft.recommendedChannels as unknown as Prisma.InputJsonValue,
+        ...data,
         status: 'OPEN',
       },
       include: {
         brandMarket: { select: { market: true } },
       },
     });
-
-    return presentBrief(created, market.market);
   }
 
   private async resolveProductLine(

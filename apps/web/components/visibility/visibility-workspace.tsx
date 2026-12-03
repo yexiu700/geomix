@@ -1497,6 +1497,9 @@ export function VisibilityWorkspace(): JSX.Element {
       market: activeMarket,
       sourceType: 'AUTO_GAP',
       customPrompt: gap.promptText.slice(0, 300),
+      ...(gap.observationIds && gap.observationIds.length > 0
+        ? { observationIds: gap.observationIds.slice(0, 20) }
+        : {}),
     });
   };
 

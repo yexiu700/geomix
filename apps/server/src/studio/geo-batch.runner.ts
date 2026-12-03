@@ -1,10 +1,12 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import {
+  GEO_BRIEF_SOURCES,
   defaultTargetFormatForMarket,
   finishStatus,
   readProductLineMarketCompetitors,
   targetFormatsForMarket,
+  type GeoBriefSource,
   type GeoMarket,
   type GeoRecipe,
   type GeoTargetFormat,
@@ -215,6 +217,9 @@ export class GeoBatchRunner implements GeoBatchHandler {
         const effectiveCompetitors =
           lineCompetitors.length > 0 ? lineCompetitors.map((c) => c.name) : competitors;
 
+        const briefSourceType = (GEO_BRIEF_SOURCES as readonly string[]).includes(brief.sourceType)
+          ? (brief.sourceType as GeoBriefSource)
+          : undefined;
         const overrideRaw = recipeOverrides?.[recipe];
         const generated = await this.generation.generateArticle({
           tenantId,
@@ -249,6 +254,14 @@ export class GeoBatchRunner implements GeoBatchHandler {
           customForbiddenWords: pref?.customForbiddenWords ?? [],
           recipeOverride: typeof overrideRaw === 'string' ? overrideRaw : null,
           sourceCitationUrl: brief.sourceCitationUrl ?? undefined,
+          ...(briefSourceType ? { briefSourceType } : {}),
+          briefDiagnosisSummary: brief.diagnosisSummary,
+          ...(Array.isArray(brief.competitorFocus) && brief.competitorFocus.length > 0
+            ? { briefCompetitorFocus: brief.competitorFocus }
+            : {}),
+          ...(Array.isArray(brief.missingFactHints) && brief.missingFactHints.length > 0
+            ? { briefMissingFactHints: brief.missingFactHints }
+            : {}),
           reservationShadow,
         });
 

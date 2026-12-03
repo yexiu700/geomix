@@ -55,6 +55,42 @@ import { NEAR_MISS_GAP_LABELS } from './near-miss-diagnosis';
 
 const MAX_AUTO_BRIEFS_PER_RUN = 5;
 
+const SEVERE_DEFECT_CUE_RE =
+  /(?:不推荐|慎选|差评|严重缺陷|明显短板|故障|黑屏|闪屏|烧屏|断联|not\s+recommended|avoid\b|deal-?breaker|major\s+flaw|serious\s+(?:issue|flaw|problem)|severe\s+(?:issue|defect)|reliability\s+(?:issue|problem)|defective|broken|unusable)/i;
+
+function buildObservationContextExcerpt(
+  answerText: string | null | undefined,
+  targetTerms: readonly string[],
+  maxChars = 700,
+): string {
+  const cleaned = (answerText ?? '').replace(/\s+/g, ' ').trim();
+  if (!cleaned || cleaned.length <= maxChars) {
+    return cleaned;
+  }
+
+  const lower = cleaned.toLowerCase();
+  let hitIdx = -1;
+  for (const term of targetTerms) {
+    const trimmed = term.trim().toLowerCase();
+    if (trimmed.length < 2) continue;
+    const idx = lower.indexOf(trimmed, 200);
+    if (idx >= 200 && (hitIdx < 0 || idx < hitIdx)) {
+      hitIdx = idx;
+    }
+  }
+
+  if (hitIdx >= 200) {
+    const head = cleaned.slice(0, 220).trimEnd();
+    const winStart = Math.max(220, hitIdx - 120);
+    const window = cleaned.slice(winStart, hitIdx + 340).trim();
+    return `${head} ... ${window}`.slice(0, maxChars);
+  }
+
+  const head = cleaned.slice(0, 380).trimEnd();
+  const tail = cleaned.slice(-280).trimStart();
+  return `${head} ... ${tail}`.slice(0, maxChars);
+}
+
 export type AutoBriefCandidate = {
   sourceType: GeoBriefSource;
   priorityScore: number;
@@ -181,8 +217,10 @@ export function clusterVisibilityRunCandidates(input: {
       },
     );
 
-    const negativeCount = brandMentionedObs.filter((o) => o.brandSentiment === 'negative').length;
-    const mixedCount = brandMentionedObs.filter((o) => o.brandSentiment === 'mixed').length;
+    const negativeObs = brandMentionedObs.filter((o) => o.brandSentiment === 'negative');
+    const mixedObs = brandMentionedObs.filter((o) => o.brandSentiment === 'mixed');
+    const negativeCount = negativeObs.length;
+    const mixedCount = mixedObs.length;
     const positions = brandMentionedObs
       .map((o) => o.brandPosition)
       .filter((p): p is number => typeof p === 'number' && Number.isFinite(p));
@@ -212,7 +250,20 @@ export function clusterVisibilityRunCandidates(input: {
     }
 
     // P2: SENTIMENT_RISK (80-89)
-    if (negativeCount > 0 || mixedCount > 0) {
+    const shouldTriggerSentimentRisk =
+      negativeCount > 0 ||
+      (mixedCount > 0 &&
+        (mixedCount >= 2 ||
+          mixedObs.some((o) => o.brandPosition === null || o.brandPosition >= 2) ||
+          (brandMentionedCount > 0 &&
+            mixedCount / brandMentionedCount >= 0.5 &&
+            mixedObs.some(
+              (o) =>
+                SEVERE_DEFECT_CUE_RE.test(o.brandPassage ?? '') ||
+                SEVERE_DEFECT_CUE_RE.test(o.answerText ?? ''),
+            ))));
+
+    if (shouldTriggerSentimentRisk) {
       candidates.push({
         sourceType: 'SENTIMENT_RISK',
         priorityScore: computeGeoBriefPriorityScore({
@@ -460,16 +511,26 @@ export function buildBriefSynthesisMessages(
   ].join('\n');
 
   const obsLines = ctx.observations.slice(0, 6).map((obs, idx) => {
-    const compNames = parseObservationCompetitorHits(obs.competitorHits)
-      .filter((h) => h.mentioned)
-      .map((h) => (h.position ? `${h.name}(#${h.position})` : h.name));
-    const snippet = (obs.answerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 240);
-    return `#${idx + 1} [${obs.engine}] mentioned=${String(obs.brandMentioned)} pos=${obs.brandPosition ?? 'null'} sentiment=${obs.brandSentiment ?? 'none'} competitors=${compNames.join(',') || 'none'} citations=${obs.citations.length} snippet=${snippet}`;
+    const mentionedCompHits = parseObservationCompetitorHits(obs.competitorHits).filter(
+      (h) => h.mentioned,
+    );
+    const compNames = mentionedCompHits.map((h) =>
+      h.position ? `${h.name}(#${h.position})` : h.name,
+    );
+    const targetTerms = [
+      ctx.localBrandName,
+      ctx.brandName,
+      ...mentionedCompHits.map((h) => h.name),
+      ...ctx.competitorFocus,
+    ];
+    const passage = (obs.brandPassage ?? '').replace(/\s+/g, ' ').trim().slice(0, 500);
+    const snippet = buildObservationContextExcerpt(obs.answerText, targetTerms, 700);
+    return `#${idx + 1} [${obs.engine}] mentioned=${String(obs.brandMentioned)} pos=${obs.brandPosition ?? 'null'} sentiment=${obs.brandSentiment ?? 'none'} competitors=${compNames.join(',') || 'none'} citations=${obs.citations.length}${passage ? ` passage=${passage}` : ''} snippet=${snippet}`;
   });
 
   const factLines = ctx.matchedFacts
     .slice(0, 6)
-    .map((f) => `[${f.slot}] ${f.title}: ${f.content.slice(0, 240)}`);
+    .map((f) => `[${f.slot}] ${f.title}: ${f.content.slice(0, 700)}`);
   const citeLines = ctx.citations
     .slice(0, 8)
     .map((c) => `[${c.sourceKind}] ${c.domain} ${c.title ?? ''} ${c.url}`);
@@ -709,7 +770,9 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
         brandMentioned: obs.brandMentioned,
         brandPosition: obs.brandPosition,
         brandSentiment: obs.brandSentiment,
+        brandPassage: obs.brandPassage ?? null,
         competitorHits: obs.competitorHits,
+        rawMetaJson: obs.rawMetaJson ?? null,
         fanOutQueries: obs.fanOutQueries,
         citations: obs.citations.map((c) => {
           const reclassified = classifyCitationSource(c.url || c.domain, {
@@ -828,7 +891,65 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
           return;
         }
 
+        const existingActiveBriefs =
+          typeof tx.geoBrief.findMany === 'function'
+            ? await tx.geoBrief.findMany({
+                where: {
+                  tenantId: event.tenantId,
+                  brandId: run.brandId,
+                  brandMarketId: run.brandMarketId,
+                  productLineId: effectiveProductLineId,
+                  status: { in: ['OPEN', 'WRITING'] },
+                },
+                select: {
+                  id: true,
+                  status: true,
+                  targetPrompt: true,
+                  sourceCitationUrl: true,
+                },
+                orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+              })
+            : [];
+
+        const activeBriefByKey = new Map<string, { id: string; status: string }>();
+        for (const row of existingActiveBriefs) {
+          const key = `${normalizePromptKey(row.targetPrompt)}::${row.sourceCitationUrl ?? ''}`;
+          if (!activeBriefByKey.has(key)) {
+            activeBriefByKey.set(key, { id: row.id, status: row.status });
+          }
+        }
+
         for (const { candidate, draft } of preparedRows) {
+          const dedupKey = `${normalizePromptKey(candidate.targetPrompt)}::${candidate.sourceCitationUrl ?? ''}`;
+          const existingActive = activeBriefByKey.get(dedupKey);
+          if (existingActive) {
+            if (existingActive.status === 'WRITING') {
+              continue;
+            }
+            if (existingActive.status === 'OPEN' && typeof tx.geoBrief.update === 'function') {
+              await tx.geoBrief.update({
+                where: { id: existingActive.id },
+                data: {
+                  sourceType: candidate.sourceType,
+                  sourceRunId: run.id,
+                  sourceObservationIds: candidate.sourceObservationIds,
+                  priorityScore: candidate.priorityScore,
+                  diagnosisSummary: draft.diagnosisSummary,
+                  recommendedRecipe: draft.recommendedRecipe,
+                  targetFormat: draft.targetFormat,
+                  suggestedTitle: draft.suggestedTitle,
+                  outlineH2: draft.outlineH2 as unknown as Prisma.InputJsonValue,
+                  targetFanOuts: draft.targetFanOuts,
+                  competitorFocus: draft.competitorFocus,
+                  matchedFactIds: draft.matchedFactIds,
+                  missingFactHints: draft.missingFactHints,
+                  recommendedChannels: draft.recommendedChannels as unknown as Prisma.InputJsonValue,
+                },
+              });
+              continue;
+            }
+          }
+
           await tx.geoBrief.create({
             data: {
               tenantId: event.tenantId,

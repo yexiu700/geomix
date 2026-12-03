@@ -115,7 +115,9 @@ export type BriefSignalObservation = {
   brandMentioned: boolean | null;
   brandPosition: number | null;
   brandSentiment: string | null;
+  brandPassage?: string | null;
   competitorHits: Prisma.JsonValue;
+  rawMetaJson?: Prisma.JsonValue | null;
   fanOutQueries: string[];
   citations: BriefSignalCitation[];
 };

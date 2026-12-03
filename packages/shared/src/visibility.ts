@@ -5395,6 +5395,9 @@ export type VisibilityOpportunityGapItem = {
   competitors: string[];
   engines: VisibilityEngineKey[];
   observationCount: number;
+  observationIds?: string[];
+  mentionedChecks?: number;
+  totalChecks?: number;
   latestCheckedAt?: string | null;
 };
 

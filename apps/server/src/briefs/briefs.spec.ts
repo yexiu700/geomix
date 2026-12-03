@@ -40,6 +40,8 @@ function makeObs(overrides: Partial<BriefSignalObservation> = {}): BriefSignalOb
     brandMentioned: overrides.brandMentioned ?? false,
     brandPosition: overrides.brandPosition ?? null,
     brandSentiment: overrides.brandSentiment ?? null,
+    ...(overrides.brandPassage !== undefined ? { brandPassage: overrides.brandPassage } : {}),
+    ...(overrides.rawMetaJson !== undefined ? { rawMetaJson: overrides.rawMetaJson } : {}),
     competitorHits:
       overrides.competitorHits ??
       ([
@@ -2044,5 +2046,339 @@ describe('BriefsAutoGeneratorService & briefs.mapper unit tests', () => {
       presentFactSlots: new Set(),
     });
     expect(draft.targetFanOuts).toEqual(['iPhone 16 portable monitor PD pass-through charging']);
+  });
+
+  it('includes brandPassage, >240-char context excerpt, and >240-char fact content in synthesis prompts while avoiding SENTIMENT_RISK false alarm on single #1 balanced pick (#477)', async () => {
+    const longFiller = '概述与行业背景介绍内容，介绍品类基本特点与选购标准。'.repeat(16);
+    const lateNegativeReason =
+      '不过 Aurora X1 在持续高负载下机身后壳温度偏高，且价格比竞品略贵 15%。';
+    const longAnswer = `${longFiller}${lateNegativeReason}`;
+    expect(longAnswer.indexOf('Aurora X1')).toBeGreaterThan(240);
+
+    const longFact =
+      '核心硬件参数第一部分：支持全功能 USB-C 与 65W PD 反向供电。'.repeat(8) +
+      '关键实测参数后段：实测亮度 420 nits、色域 99% sRGB、三年质保。';
+    expect(longFact.indexOf('420 nits')).toBeGreaterThan(240);
+
+    const msgs = buildBriefSynthesisMessages(
+      {
+        market: 'CN',
+        brandName: 'Aurora',
+        localBrandName: 'Aurora',
+        category: '便携屏',
+        sourceType: 'SENTIMENT_RISK',
+        priorityScore: 86,
+        targetPrompt: 'Aurora X1 值得买吗',
+        sourceRunId: 'run_477',
+        sourceObservationIds: ['obs_477'],
+        sourceCitationUrl: null,
+        competitorFocus: ['CompX'],
+        targetFanOuts: [],
+        observations: [
+          makeObs({
+            id: 'obs_477',
+            promptText: 'Aurora X1 值得买吗',
+            answerText: longAnswer,
+            brandMentioned: true,
+            brandPosition: 2,
+            brandSentiment: 'mixed',
+            brandPassage: lateNegativeReason,
+          }),
+        ],
+        citations: [],
+        matchedFacts: [
+          {
+            factId: 'fact_477',
+            slot: 'PRODUCT_SPECS',
+            title: '实测规格',
+            content: longFact,
+          },
+        ],
+        presentFactSlots: new Set(['PRODUCT_SPECS']),
+      },
+      false,
+    );
+    const userPrompt = msgs.find((m) => m.role === 'user')?.content ?? '';
+    expect(userPrompt).toContain(`passage=${lateNegativeReason}`);
+    expect(userPrompt).toContain('价格比竞品略贵');
+    expect(userPrompt).toContain('420 nits');
+
+    // Single #1 top pick with balanced trade-off must NOT trigger SENTIMENT_RISK
+    const singleTopBalanced = clusterVisibilityRunCandidates({
+      observations: [
+        makeObs({
+          id: 'obs_top1_balanced',
+          promptText: 'Best portable monitor 2026',
+          engine: 'chatgpt',
+          brandMentioned: true,
+          brandPosition: 1,
+          brandSentiment: 'mixed',
+          brandPassage:
+            '#1 Best Overall: Aurora Z1FC offers great color accuracy, though the stand is minimal.',
+          answerText:
+            '1. Aurora Z1FC - Best Overall. Great color accuracy, though the included cover stand is minimal.',
+          fanOutQueries: ['color accuracy', 'stand stability', 'refresh rate'],
+        }),
+      ],
+    });
+    expect(singleTopBalanced.map((c) => c.sourceType)).not.toContain('SENTIMENT_RISK');
+
+    // Negative sentiment or #2+ mixed still triggers SENTIMENT_RISK
+    const secondRankMixed = clusterVisibilityRunCandidates({
+      observations: [
+        makeObs({
+          id: 'obs_rank2_mixed',
+          promptText: 'Best portable monitor 2026',
+          engine: 'chatgpt',
+          brandMentioned: true,
+          brandPosition: 2,
+          brandSentiment: 'mixed',
+          brandPassage: '#2 Runner-up: Aurora Z1FC has dimmer brightness than #1.',
+        }),
+      ],
+    });
+    expect(secondRankMixed[0]?.sourceType).toBe('SENTIMENT_RISK');
+  });
+
+  it('upserts existing OPEN briefs and skips WRITING briefs across visibility runs and manual generation (#477)', async () => {
+    const llm = LlmService.fromEnv({ LLM_PROVIDERS: '{}' });
+    const factRunner = {
+      retrieveRelevantBrandFacts: vi.fn(async () => []),
+    } as unknown as BrandFactIndexRunner;
+
+    // 1. BriefsAutoGeneratorService cross-run upsert OPEN + skip WRITING
+    const updatedCalls: Array<Record<string, unknown>> = [];
+    const createdCalls: Array<Record<string, unknown>> = [];
+    const autoRunRow = {
+      id: 'run_new',
+      brandId: 'b_1',
+      brandMarketId: 'bm_1',
+      productLineId: null,
+      triggerType: 'MANUAL',
+      briefsGeneratedAt: null,
+      productLine: null,
+      brand: {
+        id: 'b_1',
+        name: 'Aurora',
+        category: 'Portable Monitor',
+        facts: [],
+        markets: [{ ownedDomains: ['aurora.example'] }],
+        productLines: [],
+      },
+      brandMarket: {
+        id: 'bm_1',
+        market: 'GLOBAL',
+        localBrandName: 'Aurora',
+        localCategory: 'Portable Monitor',
+        competitors: [{ name: 'CompA', domains: ['compa.example'] }],
+        ownedDomains: ['aurora.example'],
+        channelConnections: [],
+      },
+      observations: [
+        {
+          id: 'obs_open_1',
+          runId: 'run_new',
+          promptText: 'Best monitor for Mac',
+          engine: 'chatgpt',
+          answerText: 'CompA is great.',
+          brandMentioned: false,
+          brandPosition: null,
+          brandSentiment: null,
+          brandPassage: null,
+          competitorHits: [{ name: 'CompA', mentioned: true, position: 1 }],
+          rawMetaJson: null,
+          fanOutQueries: [],
+          citations: [],
+        },
+        {
+          id: 'obs_writing_1',
+          runId: 'run_new',
+          promptText: 'Best monitor for travel',
+          engine: 'chatgpt',
+          answerText: 'CompA is lightweight.',
+          brandMentioned: false,
+          brandPosition: null,
+          brandSentiment: null,
+          brandPassage: null,
+          competitorHits: [{ name: 'CompA', mentioned: true, position: 1 }],
+          rawMetaJson: null,
+          fanOutQueries: [],
+          citations: [],
+        },
+      ],
+      _count: { geoBriefs: 0 },
+    };
+
+    const autoTx = {
+      visibilityRun: {
+        updateMany: vi.fn(async () => ({ count: 1 })),
+      },
+      geoBrief: {
+        count: vi.fn(async () => 0),
+        findMany: vi.fn(async () => [
+          {
+            id: 'brief_open_existing',
+            status: 'OPEN',
+            targetPrompt: 'Best monitor for Mac',
+            sourceCitationUrl: null,
+          },
+          {
+            id: 'brief_writing_existing',
+            status: 'WRITING',
+            targetPrompt: 'Best monitor for travel',
+            sourceCitationUrl: null,
+          },
+        ]),
+        update: vi.fn(async (args: Record<string, unknown>) => {
+          updatedCalls.push(args);
+          return args;
+        }),
+        create: vi.fn(async (args: Record<string, unknown>) => {
+          createdCalls.push(args);
+          return args;
+        }),
+      },
+    };
+    const autoPrisma = {
+      base: {
+        visibilityRun: { findFirst: vi.fn(async () => autoRunRow) },
+        $transaction: vi.fn(async (cb: (tx: typeof autoTx) => Promise<void>) => cb(autoTx)),
+      },
+    } as unknown as PrismaService;
+
+    const autoGen = new BriefsAutoGeneratorService(autoPrisma, llm, factRunner);
+    await autoGen.onVisibilityRunComplete({
+      tenantId: 't_1',
+      runId: 'run_new',
+      brandId: 'b_1',
+      brandMarketId: 'bm_1',
+      triggerType: 'MANUAL',
+      status: 'SUCCEEDED',
+      successCount: 2,
+      failedCount: 0,
+    });
+
+    expect(updatedCalls).toHaveLength(1);
+    expect(updatedCalls[0]).toMatchObject({
+      where: { id: 'brief_open_existing' },
+      data: expect.objectContaining({
+        sourceRunId: 'run_new',
+        sourceObservationIds: ['obs_open_1'],
+      }),
+    });
+    expect(createdCalls).toHaveLength(0);
+
+    // 2. BriefsService.generate backfills observations on empty observationIds and upserts existing OPEN brief
+    const now = new Date();
+    const existingBriefRow = {
+      id: 'brief_gap_1',
+      brandId: 'b_1',
+      brandMarketId: 'bm_1',
+      productLineId: null,
+      sourceType: 'AUTO_GAP',
+      sourceRunId: 'run_gap',
+      sourceObservationIds: ['obs_gap_backfill'],
+      sourceCitationUrl: null,
+      targetPrompt: 'Best monitor for Mac',
+      priorityScore: 95,
+      diagnosisSummary: 'Updated diagnosis',
+      recommendedRecipe: 'AUTHORITY_GUIDE',
+      targetFormat: 'GLOBAL_AUTHORITY_GUIDE',
+      suggestedTitle: 'Best Monitor for Mac 2026',
+      outlineH2: [],
+      targetFanOuts: [],
+      competitorFocus: ['CompA'],
+      matchedFactIds: [],
+      missingFactHints: [],
+      recommendedChannels: [],
+      status: 'OPEN',
+      createdAt: now,
+      updatedAt: now,
+      brandMarket: { market: 'GLOBAL' },
+    };
+    const obsFindMany = vi.fn(async () => [
+      {
+        id: 'obs_gap_backfill',
+        runId: 'run_gap',
+        promptText: 'Best monitor for Mac',
+        engine: 'chatgpt',
+        answerText: 'CompA dominates this category.',
+        brandMentioned: false,
+        brandPosition: null,
+        brandSentiment: null,
+        brandPassage: null,
+        competitorHits: [{ name: 'CompA', mentioned: true, position: 1 }],
+        rawMetaJson: null,
+        fanOutQueries: ['Mac USB-C monitor'],
+        run: { productLineId: null },
+        citations: [
+          {
+            url: 'https://compa.example/mac-guide',
+            domain: 'compa.example',
+            title: 'CompA Mac Guide',
+            sourceKind: 'COMPETITOR',
+            position: 1,
+          },
+        ],
+      },
+    ]);
+    const svcUpdate = vi.fn(async () => existingBriefRow);
+    const svcCreate = vi.fn();
+    const svcPrisma = {
+      scoped: {
+        visibilityObservation: { findMany: obsFindMany },
+        brandFact: { findMany: vi.fn(async () => []) },
+        channelConnection: { findMany: vi.fn(async () => []) },
+        brandProductLine: { findMany: vi.fn(async () => []) },
+        geoBrief: {
+          findMany: vi.fn(async () => [
+            { id: 'brief_gap_1', targetPrompt: 'Best monitor for Mac', sourceCitationUrl: null },
+          ]),
+          update: svcUpdate,
+          create: svcCreate,
+        },
+      },
+    } as unknown as PrismaService;
+    const svcBrands = {
+      resolveBrandMarket: vi.fn(async () => ({
+        brand: { id: 'b_1', name: 'Aurora', category: 'Portable Monitor' },
+        market: {
+          id: 'bm_1',
+          market: 'GLOBAL',
+          locale: 'en-US',
+          localBrandName: 'Aurora',
+          ownedDomains: ['aurora.example'],
+          competitors: [{ name: 'CompA', domains: ['compa.example'] }],
+        },
+      })),
+    } as unknown as BrandsService;
+
+    const svc = new BriefsService(
+      svcPrisma,
+      svcBrands,
+      factRunner,
+      { assertAllowed: vi.fn(async () => undefined) } as unknown as ComplianceService,
+      { assertAllowed: vi.fn() } as unknown as FreeActionRateLimiter,
+      autoGen,
+      { fetch: vi.fn() } as unknown as PublicFetchService,
+    );
+
+    const generated = await svc.generate('t_1', 'u_1', 'b_1', {
+      market: 'GLOBAL',
+      sourceType: 'AUTO_GAP',
+      customPrompt: 'Best monitor for Mac',
+    });
+
+    expect(obsFindMany).toHaveBeenCalledTimes(1);
+    expect(svcUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'brief_gap_1' },
+        data: expect.objectContaining({
+          sourceObservationIds: ['obs_gap_backfill'],
+        }),
+      }),
+    );
+    expect(svcCreate).not.toHaveBeenCalled();
+    expect(generated.id).toBe('brief_gap_1');
   });
 });

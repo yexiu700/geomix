@@ -798,4 +798,55 @@ describe('VisibilityAnalyticsService multi-product-line "All" aggregation (#435)
       cites.shoppingExposure?.items.some((i) => i.title.includes('Go to product viewer')),
     ).toBe(false);
   });
+
+  it('returns observationIds, mentionedChecks, and totalChecks in opportunities().gaps (#477)', async () => {
+    const now = new Date();
+    const { service } = buildAnalyticsService({
+      market: 'GLOBAL',
+      productLines: [],
+      observations: [
+        {
+          id: 'obs_gap_miss',
+          brandMarketId: 'bm_cn',
+          engine: 'chatgpt',
+          promptText: 'Best portable monitor for Mac',
+          answerText: 'CompA is top pick.',
+          brandMentioned: false,
+          competitorHits: [{ name: 'CompA', mentioned: true }],
+          fanOutQueries: [],
+          checkedAt: now,
+          createdAt: now,
+        },
+        {
+          id: 'obs_gap_hit',
+          brandMarketId: 'bm_cn',
+          engine: 'perplexity',
+          promptText: 'Best portable monitor for Mac',
+          answerText: 'SoundEdge is also mentioned.',
+          brandMentioned: true,
+          competitorHits: [],
+          fanOutQueries: [],
+          checkedAt: now,
+          createdAt: now,
+        },
+      ],
+    });
+
+    const opps = await runInTenant('tenant_a', () =>
+      service.opportunities('brand_1', {
+        market: 'GLOBAL',
+        days: 30,
+        limit: 20,
+      }),
+    );
+
+    expect(opps.gaps).toHaveLength(1);
+    expect(opps.gaps[0]).toMatchObject({
+      promptText: 'Best portable monitor for Mac',
+      observationCount: 1,
+      mentionedChecks: 1,
+      totalChecks: 2,
+      observationIds: ['obs_gap_miss', 'obs_gap_hit'],
+    });
+  });
 });
