@@ -9,7 +9,9 @@ import {
   computeSentimentSummary,
   computeVisibilityPct,
   containsCjk,
+  detectNoAiOverview,
   isCitationSourceKind,
+  isNoAiOverviewObservation,
   isNoiseCitationUrl,
   isVisibilityEngine,
   isVisibilitySentiment,
@@ -454,10 +456,12 @@ export type RunRowForMapper = {
     brand: { name: string };
   };
   observations: ReadonlyArray<{
+    engine?: string | null;
     status: string;
     brandMentioned: boolean;
     promptText: string | null;
     answerText: string | null;
+    rawMetaJson?: unknown;
   }>;
 };
 
@@ -481,7 +485,9 @@ export function presentRunRecord(
     brandAliases,
     competitorNames,
   };
-  const completedObs = row.observations.filter((obs) => obs.status === 'SUCCESS');
+  const successObs = row.observations.filter((obs) => obs.status === 'SUCCESS');
+  const noAiOverviewCount = successObs.filter((obs) => isNoAiOverviewObservation(obs)).length;
+  const completedObs = successObs.filter((obs) => !isNoAiOverviewObservation(obs));
   const mentionedObs = completedObs.filter((obs) => isEffectiveBrandMention(obs, relevanceCtx));
   const skipCount = row.observations.filter((obs) => obs.status === 'SKIPPED').length;
   const productLineName = row.productLine
@@ -511,6 +517,7 @@ export function presentRunRecord(
     doneCount: row.doneCount,
     failCount: row.failCount,
     skipCount,
+    ...(noAiOverviewCount > 0 ? { noAiOverviewCount } : {}),
     unitPrice: row.unitPrice,
     frozenPoints: reservation?.frozen ?? row.totalChecks * row.unitPrice,
     settledPoints: reservation?.settled ?? 0,
@@ -599,6 +606,48 @@ export function presentObservationRecord(
     citationContext?: CitationClassificationContext;
   },
 ): VisibilityObservationRecord {
+  const noAnswerReason =
+    obs.status === 'SUCCESS'
+      ? detectNoAiOverview({
+          engine: obs.engine,
+          answerText: obs.answerText,
+          rawMetaJson: obs.rawMetaJson,
+        })
+      : null;
+
+  if (noAnswerReason === 'no_ai_overview') {
+    return {
+      id: obs.id,
+      runId: obs.runId,
+      profileId: obs.brandMarketId,
+      brandId: obs.brandId,
+      brandMarketId: obs.brandMarketId,
+      ...(options?.market ? { market: options.market } : {}),
+      questionId: null,
+      promptText: obs.promptText,
+      engine: isVisibilityEngine(obs.engine) ? obs.engine : obs.engine,
+      status: obs.status,
+      collectorKind: obs.collectorKind,
+      answerText: obs.answerText,
+      brandMentioned: false,
+      brandPosition: null,
+      brandSentiment: null,
+      brandPassage: null,
+      topicRelevant: true,
+      relevanceReason: null,
+      noAnswerReason: 'no_ai_overview',
+      competitorHits: [],
+      fanOutQueries: [],
+      judgeModel: obs.judgeModel,
+      tokensIn: obs.tokensIn,
+      tokensOut: obs.tokensOut,
+      error: obs.error,
+      checkedAt: obs.checkedAt ? obs.checkedAt.toISOString() : null,
+      createdAt: obs.createdAt.toISOString(),
+      citations: [],
+    };
+  }
+
   const relevance = evaluateObservationRelevance(obs, ctx);
   const allowBrand = relevance.relevant;
   const discoveredCompetitors: DiscoveredCompetitorHit[] = parseStoredDiscoveredCompetitors(
@@ -671,6 +720,7 @@ export type OverviewObservationRow = {
   brandPosition: number | null;
   brandSentiment: string | null;
   competitorHits: unknown;
+  rawMetaJson?: unknown;
   checkedAt: Date | null;
   createdAt: Date;
   citations: ReadonlyArray<{ url: string; domain: string; sourceKind: string }>;
@@ -680,6 +730,7 @@ export type OverviewObservationRow = {
 export function toMetricObservation(obs: OverviewObservationRow): RawObservationForMetrics {
   return {
     id: obs.id,
+    engine: obs.engine,
     status: obs.status,
     promptText: obs.promptText,
     answerText: obs.answerText,
@@ -687,6 +738,7 @@ export function toMetricObservation(obs: OverviewObservationRow): RawObservation
     brandPosition: obs.brandPosition,
     brandSentiment: obs.brandSentiment,
     competitorHits: obs.competitorHits,
+    rawMetaJson: obs.rawMetaJson,
     citations: obs.citations
       .filter((cite) => !isNoiseCitationUrl(cite.url))
       .map(({ url, domain, sourceKind }) => ({ url, domain, sourceKind })),
@@ -795,6 +847,7 @@ export function computeOverviewMetricsAndGroups(
       }
       const profCtx = ctx.profilesById.get(pid) ?? entry.profileForMetrics;
       for (const obs of obsByProfileId.get(pid) ?? []) {
+        if (isNoAiOverviewObservation(obs)) continue;
         const relevant = isEffectiveBrandMention(obs, {
           brandName: profCtx.brandName,
           brandAliases: profCtx.brandAliases,
@@ -864,6 +917,7 @@ export function computeOverviewMetricsAndGroups(
   let totalCitations = 0;
   let ownedCitations = 0;
   let ownedCitationChecks = 0;
+  let noAiOverviewChecks = 0;
   const domainAgg = new Map<string, DomainMetricItem>();
 
   for (const pm of allProfileMetricList) {
@@ -872,6 +926,7 @@ export function computeOverviewMetricsAndGroups(
     totalCitations += pm.totalCitations;
     ownedCitations += pm.ownedCitations;
     ownedCitationChecks += pm.ownedCitationChecks;
+    noAiOverviewChecks += pm.noAiOverviewChecks ?? 0;
     for (const dom of pm.topDomains) {
       const prev = domainAgg.get(dom.domain);
       if (prev) {
@@ -891,6 +946,7 @@ export function computeOverviewMetricsAndGroups(
   const positionObs: PositionMetricObservation[] = [];
   const sentiments: Array<VisibilitySentiment | null> = [];
   for (const obs of observations) {
+    if (isNoAiOverviewObservation(obs)) continue;
     const profCtx = ctx.profilesById.get(obs.brandMarketId) ?? ctx.fallbackProfileForMetrics;
     const relevant = isEffectiveBrandMention(obs, {
       brandName: profCtx.brandName,
@@ -962,6 +1018,7 @@ export function computeOverviewMetricsAndGroups(
       ownedCitationRatePct: computeVisibilityPct(ownedCitations, totalCitations),
       ownedCitationCheckRatePct: computeVisibilityPct(ownedCitationChecks, completedChecks),
       topDomains,
+      ...(noAiOverviewChecks > 0 ? { noAiOverviewChecks } : {}),
     },
     brandGroups,
   };
@@ -998,7 +1055,8 @@ export function buildDailyTrend(
     engine: VisibilityEngineKey | 'all',
     dayObs: readonly OverviewObservationRow[],
   ): VisibilityTrendPoint => {
-    const completedChecks = dayObs.length;
+    const effectiveObs = dayObs.filter((obs) => !isNoAiOverviewObservation(obs));
+    const completedChecks = effectiveObs.length;
     if (completedChecks === 0) {
       return {
         date,
@@ -1010,11 +1068,11 @@ export function buildDailyTrend(
       };
     }
 
-    const { metrics } = computeOverviewMetricsAndGroups(dayObs, ctx);
+    const { metrics } = computeOverviewMetricsAndGroups(effectiveObs, ctx);
     return {
       date,
       engine,
-      completedChecks,
+      completedChecks: metrics.completedChecks,
       mentionedChecks: metrics.mentionedChecks,
       visibilityPct: metrics.visibilityPct,
       shareOfVoicePct: metrics.shareOfVoice.brandSharePct,
@@ -1045,14 +1103,23 @@ export function buildEngineBreakdown(
 ): VisibilityEngineBreakdownItem[] {
   const engineBucket = new Map<
     VisibilityEngineKey,
-    { completed: number; mentioned: number; positionObs: PositionMetricObservation[] }
+    {
+      completed: number;
+      mentioned: number;
+      noAiOverview: number;
+      positionObs: PositionMetricObservation[];
+    }
   >();
   for (const obs of observations) {
     if (!isVisibilityEngine(obs.engine)) continue;
     let cell = engineBucket.get(obs.engine);
     if (!cell) {
-      cell = { completed: 0, mentioned: 0, positionObs: [] };
+      cell = { completed: 0, mentioned: 0, noAiOverview: 0, positionObs: [] };
       engineBucket.set(obs.engine, cell);
+    }
+    if (isNoAiOverviewObservation(obs)) {
+      cell.noAiOverview += 1;
+      continue;
     }
     cell.completed += 1;
     const profCtx =
@@ -1082,13 +1149,14 @@ export function buildEngineBreakdown(
         top1RatePct: posMetrics.top1RatePct,
         top3RatePct: posMetrics.top3RatePct,
         mrrScore: posMetrics.mrrScore,
+        ...(cell.noAiOverview > 0 ? { noAiOverviewChecks: cell.noAiOverview } : {}),
       };
     })
     .sort((a, b) => b.visibilityPct - a.visibilityPct || b.completedChecks - a.completedChecks);
 }
 
 /**
- * 按产品线维度聚合可见度与顺位指标（Issue #443），零 DB 迁移直接由历史观测实时计算。
+ * 按产品线维度聚合可见度、顺位与同品类竞品声量指标（Issue #443 / #457），零 DB 迁移直接由历史观测实时计算。
  */
 export function buildProductLineBreakdown(
   observations: ReadonlyArray<OverviewObservationRow>,
@@ -1098,6 +1166,7 @@ export function buildProductLineBreakdown(
     localBrandName: string;
     aliases: readonly string[];
     competitors: unknown;
+    ownedDomains?: readonly string[];
   },
 ): VisibilityProductLineBreakdownItem[] {
   if (productLines.length === 0 || observations.length === 0) return [];
@@ -1113,9 +1182,8 @@ export function buildProductLineBreakdown(
   type LineBucket = {
     productLineId: string | null;
     productLineName: string;
-    completed: number;
-    mentioned: number;
-    positionObs: PositionMetricObservation[];
+    matchedLine: (ProductLineVisibilityContext & { id: string }) | null;
+    observations: OverviewObservationRow[];
   };
 
   const buckets = new Map<string, LineBucket>();
@@ -1123,6 +1191,7 @@ export function buildProductLineBreakdown(
   const generalLabel = '品牌通用';
 
   for (const obs of observations) {
+    if (isNoAiOverviewObservation(obs)) continue;
     const rawLineId = obs.run?.productLineId ?? null;
     const matchedLine = rawLineId ? (lineById.get(rawLineId) ?? null) : null;
     const bucketKey = matchedLine ? matchedLine.id : generalKey;
@@ -1138,54 +1207,48 @@ export function buildProductLineBreakdown(
       cell = {
         productLineId: matchedLine ? matchedLine.id : null,
         productLineName,
-        completed: 0,
-        mentioned: 0,
-        positionObs: [],
+        matchedLine,
+        observations: [],
       };
       buckets.set(bucketKey, cell);
     }
 
-    cell.completed += 1;
-    const lineAliases = mergeProductLineBrandAliases(
-      baseMarketContext.aliases,
-      matchedLine,
-      market,
-    );
-    const lineCompetitors = resolveEffectiveVisibilityCompetitors(
-      baseMarketContext.competitors,
-      matchedLine,
-      market,
-    );
-    const relevant = isEffectiveBrandMention(obs, {
-      brandName: baseMarketContext.localBrandName,
-      brandAliases: lineAliases,
-      competitorNames: lineCompetitors.map((c) => c.name),
-    });
-    cell.positionObs.push({
-      mentioned: relevant,
-      position: relevant ? obs.brandPosition : null,
-    });
-    if (relevant) {
-      cell.mentioned += 1;
-    }
+    cell.observations.push(obs);
   }
 
   return [...buckets.values()]
-    .filter((cell) => cell.completed > 0)
+    .filter((cell) => cell.observations.length > 0)
     .map((cell) => {
-      const posMetrics = computePositionMetrics(cell.positionObs);
+      const lineAliases = mergeProductLineBrandAliases(
+        baseMarketContext.aliases,
+        cell.matchedLine,
+        market,
+      );
+      const lineCompetitors = resolveEffectiveVisibilityCompetitors(
+        baseMarketContext.competitors,
+        cell.matchedLine,
+        market,
+      );
+      const lineMetrics = recomputeRunMetrics(cell.observations.map(toMetricObservation), {
+        brandName: baseMarketContext.localBrandName,
+        brandAliases: lineAliases,
+        ownedDomains: baseMarketContext.ownedDomains ?? [],
+        competitors: lineCompetitors,
+      });
       return {
         productLineId: cell.productLineId,
         productLineName: cell.productLineName,
-        completedChecks: cell.completed,
-        mentionedChecks: cell.mentioned,
-        visibilityPct: computeVisibilityPct(cell.mentioned, cell.completed),
-        avgPosition: posMetrics.avgPosition,
-        top1RatePct: posMetrics.top1RatePct,
-        top3RatePct: posMetrics.top3RatePct,
-        mrrScore: posMetrics.mrrScore,
+        completedChecks: lineMetrics.completedChecks,
+        mentionedChecks: lineMetrics.mentionedChecks,
+        visibilityPct: lineMetrics.visibilityPct,
+        avgPosition: lineMetrics.avgPosition,
+        top1RatePct: lineMetrics.top1RatePct,
+        top3RatePct: lineMetrics.top3RatePct,
+        mrrScore: lineMetrics.mrrScore,
+        shareOfVoice: lineMetrics.shareOfVoice,
       };
     })
+    .filter((item) => item.completedChecks > 0)
     .sort(
       (a, b) =>
         b.mrrScore - a.mrrScore ||

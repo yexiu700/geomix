@@ -4015,6 +4015,62 @@ export function filterRelevantFanOutQueries(
   });
 }
 
+export const NO_AI_OVERVIEW_MARKER = '[NO_AI_OVERVIEW]' as const;
+
+export type VisibilityNoAnswerReason = 'no_ai_overview';
+
+export type NoAiOverviewDetectInput = {
+  engine?: string | null;
+  answerText?: string | null;
+  rawMeta?: unknown;
+  rawMetaJson?: unknown;
+  noAnswerReason?: VisibilityNoAnswerReason | null;
+};
+
+function readAiOverviewTriggeredFlag(meta: unknown): boolean | null {
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
+  const value = (meta as Record<string, unknown>).aiOverviewTriggered;
+  return typeof value === 'boolean' ? value : null;
+}
+
+/**
+ * 识别 Google AI Overviews 未触发场景（Issue #359）：
+ * - 当 engine 明确传入且不是 `google_aio` 时恒返回 null（避免误伤其他引擎）；
+ * - 命中 `rawMeta.aiOverviewTriggered === false` 或 `answerText` 去空白后以 `[NO_AI_OVERVIEW]` 开头时返回 `'no_ai_overview'`；
+ * - 零 DB 迁移，新旧观测读取时均可一致判定。
+ */
+export function detectNoAiOverview(
+  input: NoAiOverviewDetectInput | null | undefined,
+): VisibilityNoAnswerReason | null {
+  if (!input) return null;
+  if (input.noAnswerReason === 'no_ai_overview') {
+    return 'no_ai_overview';
+  }
+  const normalizedEngine =
+    typeof input.engine === 'string' ? input.engine.trim().toLowerCase() : '';
+  if (normalizedEngine && normalizedEngine !== 'google_aio') {
+    return null;
+  }
+  const flag =
+    readAiOverviewTriggeredFlag(input.rawMeta) ?? readAiOverviewTriggeredFlag(input.rawMetaJson);
+  if (flag === false) {
+    return 'no_ai_overview';
+  }
+  if (typeof input.answerText === 'string') {
+    const trimmed = input.answerText.trimStart();
+    if (trimmed.toUpperCase().startsWith(NO_AI_OVERVIEW_MARKER)) {
+      return 'no_ai_overview';
+    }
+  }
+  return null;
+}
+
+export function isNoAiOverviewObservation(
+  input: NoAiOverviewDetectInput | null | undefined,
+): boolean {
+  return detectNoAiOverview(input) === 'no_ai_overview';
+}
+
 export type RawCitationForMetrics = {
   url: string;
   domain?: string | null;
@@ -4023,6 +4079,7 @@ export type RawCitationForMetrics = {
 
 export type RawObservationForMetrics = {
   id?: string;
+  engine?: string | null;
   status?: string;
   promptText?: string | null;
   answerText?: string | null;
@@ -4031,6 +4088,9 @@ export type RawObservationForMetrics = {
   brandSentiment?: string | null;
   topicRelevant?: boolean | null;
   competitorHits?: unknown;
+  rawMeta?: unknown;
+  rawMetaJson?: unknown;
+  noAnswerReason?: VisibilityNoAnswerReason | null;
   citations?: readonly RawCitationForMetrics[] | null;
 };
 
@@ -4068,6 +4128,7 @@ export type RecomputedRunMetrics = {
   ownedCitationRatePct: number;
   ownedCitationCheckRatePct: number;
   topDomains: DomainMetricItem[];
+  noAiOverviewChecks?: number;
   simulatedChecks?: number;
   hasSimulatedObservations?: boolean;
 };
@@ -4112,9 +4173,18 @@ export function recomputeRunMetrics(
   observations: readonly RawObservationForMetrics[],
   profile: ProfileForMetrics,
 ): RecomputedRunMetrics {
-  const completed = observations.filter(
+  const successObservations = observations.filter(
     (obs) => obs.status === undefined || obs.status === 'SUCCESS',
   );
+  let noAiOverviewChecks = 0;
+  const completed: RawObservationForMetrics[] = [];
+  for (const obs of successObservations) {
+    if (isNoAiOverviewObservation(obs)) {
+      noAiOverviewChecks += 1;
+      continue;
+    }
+    completed.push(obs);
+  }
   const completedChecks = completed.length;
 
   const ownedDomains = profile.ownedDomains ?? [];
@@ -4336,6 +4406,7 @@ export function recomputeRunMetrics(
     ownedCitationRatePct: computeVisibilityPct(ownedCitations, totalCitations),
     ownedCitationCheckRatePct: computeVisibilityPct(ownedCitationChecks, completedChecks),
     topDomains,
+    ...(noAiOverviewChecks > 0 ? { noAiOverviewChecks } : {}),
   };
 }
 
@@ -5035,6 +5106,7 @@ export type VisibilityObservationRecord = {
   brandPassage: string | null;
   topicRelevant?: boolean;
   relevanceReason?: string | null;
+  noAnswerReason?: VisibilityNoAnswerReason | null;
   competitorHits: CompetitorHit[];
   discoveredCompetitors?: DiscoveredCompetitorHit[];
   fanOutQueries: string[];
@@ -5070,6 +5142,7 @@ export type VisibilityRunRecord = {
   doneCount: number;
   failCount: number;
   skipCount?: number;
+  noAiOverviewCount?: number;
   unitPrice: number;
   frozenPoints?: number;
   settledPoints?: number;
@@ -5190,6 +5263,7 @@ export type VisibilityEngineBreakdownItem = {
   top1RatePct?: number;
   top3RatePct?: number;
   mrrScore?: number;
+  noAiOverviewChecks?: number;
 };
 
 export type VisibilityProductLineBreakdownItem = {
@@ -5202,6 +5276,7 @@ export type VisibilityProductLineBreakdownItem = {
   top1RatePct: number;
   top3RatePct: number;
   mrrScore: number;
+  shareOfVoice?: ShareOfVoiceSummary;
 };
 
 export type VisibilityBrandShareOfVoiceGroup = {

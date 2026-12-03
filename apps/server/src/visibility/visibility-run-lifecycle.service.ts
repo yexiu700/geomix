@@ -66,7 +66,14 @@ export type LoadedRunRow = Prisma.VisibilityRunGetPayload<{
       };
     };
     observations: {
-      select: { status: true; brandMentioned: true; promptText: true; answerText: true };
+      select: {
+        engine: true;
+        status: true;
+        brandMentioned: true;
+        promptText: true;
+        answerText: true;
+        rawMetaJson: true;
+      };
     };
   };
 }>;
@@ -156,7 +163,14 @@ export class VisibilityRunLifecycleService {
             },
           },
           observations: {
-            select: { status: true, brandMentioned: true, promptText: true, answerText: true },
+            select: {
+              engine: true,
+              status: true,
+              brandMentioned: true,
+              promptText: true,
+              answerText: true,
+              rawMetaJson: true,
+            },
           },
         },
       }),
@@ -263,6 +277,7 @@ export class VisibilityRunLifecycleService {
     const metrics = recomputeRunMetrics(
       row.observations.map((obs) => ({
         id: obs.id,
+        engine: obs.engine,
         status: obs.status,
         promptText: obs.promptText,
         answerText: obs.answerText,
@@ -270,6 +285,7 @@ export class VisibilityRunLifecycleService {
         brandPosition: obs.brandPosition,
         brandSentiment: obs.brandSentiment,
         competitorHits: obs.competitorHits,
+        rawMetaJson: obs.rawMetaJson,
         citations: obs.citations.map((cite) => ({
           url: cite.url,
           domain: cite.domain,

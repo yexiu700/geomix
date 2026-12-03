@@ -1010,4 +1010,48 @@ describe('RetestMetricsHookService brand & market scoping (B-04)', () => {
       });
     }
   });
+
+  it('excludes google_aio no_ai_overview from retest mentionRate, sampleCount, and Wilson trials (#359)', () => {
+    const brandMarket = {
+      localBrandName: 'AstraVault',
+      aliases: [],
+      ownedDomains: ['astravault.example'],
+      competitors: [],
+    };
+    const observations = [
+      ...(['chatgpt', 'perplexity', 'gemini', 'claude'] as const).map((engine, idx) => ({
+        id: `obs_rt_${idx}`,
+        engine,
+        status: 'SUCCESS',
+        promptText: 'best silent nas',
+        answerText: '1. AstraVault is top rated.',
+        brandMentioned: true,
+        brandPosition: 1,
+        brandSentiment: 'positive',
+        competitorHits: [],
+        rawMetaJson: null,
+        citations: [],
+      })),
+      {
+        id: 'obs_rt_no_aio',
+        engine: 'google_aio',
+        status: 'SUCCESS',
+        promptText: 'best silent nas',
+        answerText: '[NO_AI_OVERVIEW] 该查询未触发 Google AI Overview。',
+        brandMentioned: false,
+        brandPosition: null,
+        brandSentiment: null,
+        competitorHits: [],
+        rawMetaJson: { aiOverviewTriggered: false },
+        citations: [],
+      },
+    ];
+
+    const snap = computeScheduleMetricsSnapshot(observations, brandMarket, null);
+    expect(snap).not.toBeNull();
+    expect(snap?.mentionRate).toBe(100);
+    expect(snap?.sampleCount).toBe(4);
+    expect(snap?.hitCount).toBe(4);
+    expect(snap?.wilson?.trials).toBe(4);
+  });
 });

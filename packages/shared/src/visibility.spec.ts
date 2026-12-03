@@ -30,6 +30,7 @@ import {
   computeTop3RatePct,
   computeVisibilityPct,
   decodeGoogleGotoProtobufUrl,
+  detectNoAiOverview,
   MRR_MENTIONED_NO_RANK_SCORE,
   extractDiscoveredStructuredCompetitors,
   extractEvidencePassages,
@@ -42,6 +43,7 @@ import {
   hasMultipleDistinctProfileBrands,
   importQuestionsInputSchema,
   isCitationSourceKind,
+  isNoAiOverviewObservation,
   isNoiseCitationUrl,
   isNonCounterableCitationUrl,
   isNonEditorialOutreachDomain,
@@ -2322,5 +2324,144 @@ describe('Issues #455, #456, #458, #461 — reference anchors, absolute ranks, s
     expect(normalizeShoppingTitleKey('15.6" FHD 165Hz Portable Monitor')).toBe(
       normalizeShoppingTitleKey('15.6 FHD 165Hz Portable Monitor'),
     );
+  });
+});
+
+describe('Issue #359 — Google AI Overviews [NO_AI_OVERVIEW] / aiOverviewTriggered=false detection', () => {
+  it('detects no_ai_overview from rawMeta.aiOverviewTriggered=false or [NO_AI_OVERVIEW] marker on google_aio only', () => {
+    expect(
+      detectNoAiOverview({
+        engine: 'google_aio',
+        answerText: '[NO_AI_OVERVIEW] 该查询未触发 Google AI Overview。',
+        rawMeta: { aiOverviewTriggered: false },
+      }),
+    ).toBe('no_ai_overview');
+
+    expect(
+      detectNoAiOverview({
+        engine: 'google_aio',
+        answerText: '   [NO_AI_OVERVIEW] No AI Overview triggered.',
+        rawMetaJson: null,
+      }),
+    ).toBe('no_ai_overview');
+
+    expect(
+      detectNoAiOverview({
+        engine: 'google_aio',
+        answerText: 'Some fallback text without marker',
+        rawMetaJson: { aiOverviewTriggered: false },
+      }),
+    ).toBe('no_ai_overview');
+
+    expect(
+      detectNoAiOverview({
+        engine: 'google_aio',
+        answerText: 'AuroraNAS X4 Pro is a leading 4-bay NAS.',
+        rawMetaJson: { aiOverviewTriggered: true },
+      }),
+    ).toBeNull();
+
+    expect(
+      detectNoAiOverview({
+        engine: 'google_aio',
+        answerText: 'Normal answer with null rawMeta',
+        rawMetaJson: null,
+      }),
+    ).toBeNull();
+
+    // Non-google_aio engines must never be flagged as no_ai_overview
+    expect(
+      detectNoAiOverview({
+        engine: 'chatgpt',
+        answerText: '[NO_AI_OVERVIEW] explanation',
+        rawMetaJson: { aiOverviewTriggered: false },
+      }),
+    ).toBeNull();
+
+    expect(
+      isNoAiOverviewObservation({
+        engine: 'perplexity',
+        answerText: '[NO_AI_OVERVIEW] test',
+      }),
+    ).toBe(false);
+  });
+
+  it('excludes no_ai_overview from recomputeRunMetrics denominator (4 mentioned + 1 no_ai_overview = 100%)', () => {
+    const profile = {
+      brandName: 'AuroraNAS',
+      brandAliases: ['AuroraNAS X4'],
+      ownedDomains: ['auroranas.example.com'],
+      competitors: [{ name: 'Synology', aliases: [], domains: ['synology.com'] }],
+    };
+
+    const metrics = recomputeRunMetrics(
+      [
+        {
+          id: 'o1',
+          engine: 'chatgpt',
+          status: 'SUCCESS',
+          promptText: 'Best quiet 4-bay NAS 2026',
+          answerText: '1. AuroraNAS X4 Pro is the best quiet 4-bay NAS.',
+          brandMentioned: true,
+          brandPosition: 1,
+          brandSentiment: 'positive',
+          citations: [],
+        },
+        {
+          id: 'o2',
+          engine: 'perplexity',
+          status: 'SUCCESS',
+          promptText: 'Best quiet 4-bay NAS 2026',
+          answerText: '1. AuroraNAS X4 Pro offers 18.5dB operation.',
+          brandMentioned: true,
+          brandPosition: 1,
+          brandSentiment: 'positive',
+          citations: [],
+        },
+        {
+          id: 'o3',
+          engine: 'gemini',
+          status: 'SUCCESS',
+          promptText: 'Best quiet 4-bay NAS 2026',
+          answerText: '1. AuroraNAS X4 Pro leads home media servers.',
+          brandMentioned: true,
+          brandPosition: 1,
+          brandSentiment: 'positive',
+          citations: [],
+        },
+        {
+          id: 'o4',
+          engine: 'claude',
+          status: 'SUCCESS',
+          promptText: 'Best quiet 4-bay NAS 2026',
+          answerText: '1. AuroraNAS X4 Pro is recommended.',
+          brandMentioned: true,
+          brandPosition: 1,
+          brandSentiment: 'positive',
+          citations: [],
+        },
+        {
+          id: 'o5',
+          engine: 'google_aio',
+          status: 'SUCCESS',
+          promptText: 'Best quiet 4-bay NAS 2026',
+          answerText: '[NO_AI_OVERVIEW] 该查询未触发 Google AI Overview。',
+          brandMentioned: false,
+          brandPosition: null,
+          brandSentiment: null,
+          rawMetaJson: { aiOverviewTriggered: false },
+          citations: [],
+        },
+      ],
+      profile,
+    );
+
+    expect(metrics.completedChecks).toBe(4);
+    expect(metrics.mentionedChecks).toBe(4);
+    expect(metrics.visibilityPct).toBe(100);
+    expect(metrics.top1RatePct).toBe(100);
+    expect(metrics.top3RatePct).toBe(100);
+    expect(metrics.mrrScore).toBe(100);
+    expect(metrics.noAiOverviewChecks).toBe(1);
   });
 });

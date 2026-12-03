@@ -734,4 +734,159 @@ describe('Visibility rawMeta sanitization & retrievedSources parsing (#368)', ()
     expect(savedRetrieved).toEqual([]);
     expect(tx.visibilityRetrievedSource.createMany).not.toHaveBeenCalled();
   });
+
+  it('bypasses LLM judge on google_aio [NO_AI_OVERVIEW] / aiOverviewTriggered=false, keeps SUCCESS/COMPLETED and settles billing (#359)', async () => {
+    const obsState = {
+      id: 'obs_no_aio_1',
+      tenantId: 'tenant_a',
+      runId: 'run_no_aio',
+      brandId: 'brand_a',
+      brandMarketId: 'bm_global',
+      engine: 'google_aio',
+      promptText: 'Best quiet 4-bay NAS 2026',
+      status: 'PENDING',
+    };
+    let savedUpdateData: Record<string, unknown> | null = null;
+    let runStatus = 'QUEUED';
+
+    const tx = {
+      visibilityRun: {
+        findFirst: vi.fn(async () => ({
+          id: 'run_no_aio',
+          tenantId: 'tenant_a',
+          brandId: 'brand_a',
+          brandMarketId: 'bm_global',
+          name: 'GLOBAL Check',
+          triggerType: 'MANUAL',
+          retestArticleId: null,
+          status: runStatus,
+          totalChecks: 1,
+          doneCount: obsState.status === 'SUCCESS' ? 1 : 0,
+          failCount: 0,
+          unitPrice: 2,
+          reservationId: 'res_no_aio',
+          finishedAt: null,
+        })),
+        updateMany: vi.fn(async (args: { data: { status?: string } }) => {
+          if (args.data.status) runStatus = args.data.status;
+          return { count: 1 };
+        }),
+        update: vi.fn(async (args: { data: { status?: string } }) => {
+          if (args.data.status) runStatus = args.data.status;
+          return { id: 'run_no_aio' };
+        }),
+      },
+      visibilityObservation: {
+        count: vi.fn(async (args: { where: { status?: string } }) =>
+          args.where.status === obsState.status ? 1 : 0,
+        ),
+        findMany: vi.fn(async () => (obsState.status === 'PENDING' ? [{ id: obsState.id }] : [])),
+        findFirst: vi.fn(async () => ({ status: obsState.status })),
+        updateMany: vi.fn(
+          async (args: {
+            where?: { status?: string; checkedAt?: { lt?: Date } };
+            data: { status?: string };
+          }) => {
+            if (args.where?.checkedAt?.lt) return { count: 0 };
+            if (args.where?.status && args.where.status !== obsState.status) return { count: 0 };
+            if (args.data.status) obsState.status = args.data.status;
+            return { count: 1 };
+          },
+        ),
+        update: vi.fn(async (args: { data: Record<string, unknown> }) => {
+          obsState.status = String(args.data.status ?? obsState.status);
+          savedUpdateData = args.data;
+          return obsState;
+        }),
+      },
+      visibilityCitation: {
+        deleteMany: vi.fn(async () => ({ count: 0 })),
+        createMany: vi.fn(async () => ({ count: 0 })),
+      },
+      visibilityRetrievedSource: {
+        deleteMany: vi.fn(async () => ({ count: 0 })),
+        createMany: vi.fn(async () => ({ count: 0 })),
+      },
+    };
+
+    const prisma = {
+      base: {
+        $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
+        visibilityRun: {
+          findFirst: vi.fn(async () => ({
+            id: 'run_no_aio',
+            tenantId: 'tenant_a',
+            brandId: 'brand_a',
+            brandMarketId: 'bm_global',
+            name: 'GLOBAL Check',
+            status: 'RUNNING',
+            unitPrice: 2,
+            reservationId: 'res_no_aio',
+            brandMarket: {
+              market: 'GLOBAL',
+              locale: 'en-US',
+              region: 'US',
+              localBrandName: 'AuroraNAS',
+              aliases: [],
+              ownedDomains: ['auroranas.example.com'],
+              competitors: [],
+            },
+          })),
+        },
+        visibilityObservation: {
+          findFirst: vi.fn(async () => ({ ...obsState })),
+        },
+        pointReservation: { findFirst: vi.fn(async () => ({ id: 'res_no_aio' })) },
+      },
+    } as unknown as PrismaService;
+
+    const billing = {
+      settle: vi.fn(async () => undefined),
+      releaseUnit: vi.fn(async () => undefined),
+      close: vi.fn(async () => undefined),
+    } as unknown as BillingService;
+
+    const collector = {
+      collect: vi.fn(async () => ({
+        collectorKind: 'remote_scraper',
+        answerText: '[NO_AI_OVERVIEW] 该查询未触发 Google AI Overview。',
+        fanOutQueries: ['best nas'],
+        citations: [{ url: 'https://google.com/search?q=nas', title: 'Google' }],
+        rawMeta: {
+          provider: 'dataforseo',
+          aiOverviewTriggered: false,
+        },
+      })),
+    } as unknown as VisibilityCollectorService;
+
+    const judge = {
+      evaluate: vi.fn(async () => {
+        throw new Error('judge.evaluate should NOT be called for [NO_AI_OVERVIEW]');
+      }),
+    } as unknown as VisibilityJudgeService;
+
+    const runner = new VisibilityRunRunner(prisma, billing, collector, judge);
+    await runner.process({ tenantId: 'tenant_a', runId: 'run_no_aio' });
+
+    expect(judge.evaluate).not.toHaveBeenCalled();
+    expect(obsState.status).toBe('SUCCESS');
+    expect(runStatus).toBe('COMPLETED');
+    expect(savedUpdateData).toMatchObject({
+      status: 'SUCCESS',
+      answerText: '[NO_AI_OVERVIEW] 该查询未触发 Google AI Overview。',
+      brandMentioned: false,
+      brandPosition: null,
+      brandSentiment: null,
+      brandPassage: null,
+      competitorHits: [],
+      fanOutQueries: [],
+      judgeModel: null,
+      tokensIn: 0,
+      tokensOut: 0,
+      rawMetaJson: { provider: 'dataforseo', aiOverviewTriggered: false },
+    });
+    expect(tx.visibilityCitation.createMany).not.toHaveBeenCalled();
+    expect(tx.visibilityRetrievedSource.createMany).not.toHaveBeenCalled();
+    expect(billing.settle).toHaveBeenCalledTimes(1);
+  });
 });

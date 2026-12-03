@@ -10,6 +10,7 @@ import {
   computeVisibilityPct,
   extractGoogleShoppingCardInfo,
   isEngineAllowedForMarket,
+  isNoAiOverviewObservation,
   isNoiseCitationUrl,
   isSimulatedCollectorKind,
   isVisibilityEngine,
@@ -283,6 +284,7 @@ export class VisibilityAnalyticsService {
             localBrandName: market.localBrandName,
             aliases: market.aliases ?? [],
             competitors: market.competitors,
+            ownedDomains,
           })
         : [];
 
@@ -621,6 +623,7 @@ export class VisibilityAnalyticsService {
         brandMentioned: true,
         competitorHits: true,
         fanOutQueries: true,
+        rawMetaJson: true,
         checkedAt: true,
         createdAt: true,
       },
@@ -649,6 +652,7 @@ export class VisibilityAnalyticsService {
     >();
 
     for (const obs of observations) {
+      if (isNoAiOverviewObservation(obs)) continue;
       const cleanedPrompt = obs.promptText.replace(/\s+/g, ' ').trim();
       const engineKey = isVisibilityEngine(obs.engine) ? obs.engine : null;
       const obsTimeMs = (obs.checkedAt ?? obs.createdAt).getTime();

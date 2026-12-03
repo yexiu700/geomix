@@ -422,4 +422,39 @@ describe('RunWorkspace observation detail & fidelity (#191, #217)', () => {
     fireEvent.click(addBtn);
     expect(onAdd).toHaveBeenCalledWith('Acer Nitro');
   });
+
+  it('displays neutral 未触发 AI Overview pill and guidance notice for google_aio no_ai_overview observations (#359)', () => {
+    const noAioObs = makeObservation({
+      id: 'obs_no_aio_ui',
+      engine: 'google_aio',
+      collectorKind: 'remote_scraper',
+      promptText: 'Best quiet 4-bay NAS 2026',
+      answerText: '[NO_AI_OVERVIEW] 该查询未触发 Google AI Overview。',
+      brandMentioned: false,
+      brandPosition: null,
+      brandSentiment: null,
+      brandPassage: null,
+      noAnswerReason: 'no_ai_overview',
+      competitorHits: [],
+      fanOutQueries: [],
+      citations: [],
+    });
+
+    renderWorkspace([noAioObs]);
+
+    // List item shows neutral 未触发 AI Overview pill
+    const listBox = screen.getByRole('listbox', { name: '观测明细列表' });
+    expect(within(listBox).getByText('未触发 AI Overview')).toBeTruthy();
+
+    // Detail card shows neutral pill & notice, NOT off-topic alert or competitor-miss copy
+    const card = screen.getByTestId('observation-card-obs_no_aio_ui');
+    expect(within(card).getByTestId('obs-no-ai-overview-pill').textContent).toBe(
+      '未触发 AI Overview',
+    );
+    const notice = within(card).getByTestId('obs-no-ai-overview-notice');
+    expect(notice.textContent).toContain('未触发 AI Overview（不计入缺失）');
+    expect(notice.textContent).toContain('偏科普或指南类问句');
+    expect(within(card).queryByText('可能跑题')).toBeNull();
+    expect(within(card).queryByText('本次回答未命中已配置竞品')).toBeNull();
+  });
 });
