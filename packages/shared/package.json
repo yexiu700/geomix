@@ -124,6 +124,50 @@
     "./visibility": {
       "types": "./dist/visibility.d.ts",
       "default": "./dist/visibility.js"
+    },
+    "./visibility-citation-urls": {
+      "types": "./dist/visibility-citation-urls.d.ts",
+      "default": "./dist/visibility-citation-urls.js"
+    },
+    "./visibility-citations": {
+      "types": "./dist/visibility-citations.d.ts",
+      "default": "./dist/visibility-citations.js"
+    },
+    "./visibility-constants": {
+      "types": "./dist/visibility-constants.d.ts",
+      "default": "./dist/visibility-constants.js"
+    },
+    "./visibility-keyword-scope": {
+      "types": "./dist/visibility-keyword-scope.d.ts",
+      "default": "./dist/visibility-keyword-scope.js"
+    },
+    "./visibility-mentions": {
+      "types": "./dist/visibility-mentions.d.ts",
+      "default": "./dist/visibility-mentions.js"
+    },
+    "./visibility-metrics": {
+      "types": "./dist/visibility-metrics.d.ts",
+      "default": "./dist/visibility-metrics.js"
+    },
+    "./visibility-queries": {
+      "types": "./dist/visibility-queries.d.ts",
+      "default": "./dist/visibility-queries.js"
+    },
+    "./visibility-ranking": {
+      "types": "./dist/visibility-ranking.d.ts",
+      "default": "./dist/visibility-ranking.js"
+    },
+    "./visibility-schemas": {
+      "types": "./dist/visibility-schemas.d.ts",
+      "default": "./dist/visibility-schemas.js"
+    },
+    "./visibility-structured-parser": {
+      "types": "./dist/visibility-structured-parser.d.ts",
+      "default": "./dist/visibility-structured-parser.js"
+    },
+    "./visibility-topic-fanout": {
+      "types": "./dist/visibility-topic-fanout.d.ts",
+      "default": "./dist/visibility-topic-fanout.js"
     }
   },
   "scripts": {
