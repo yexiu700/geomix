@@ -14,6 +14,7 @@ import {
   BRAND_SEED_PROMPT_INTENT_LABELS,
   brandMarketAiSuggestResponseSchema,
   classifyBrandCategorySegment,
+  containsBrandIdentityTerm,
   containsCjk,
   generateBrandSeedPrompts,
   normalizeBrandDomain,
@@ -434,6 +435,16 @@ function normalizePromptKey(raw: string): string {
   return raw.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+const SEED_PROMPT_INTENT_GUIDANCE: Record<BrandSeedPromptIntent, string> = {
+  BUYING_GUIDE: '品类选购指南与预算筛选（纯非品牌发现词，如主流品类推荐、不同预算怎么选）',
+  SCENARIO_PAIN: '具体使用场景痛点、兼容性、无订阅或避坑需求（纯非品牌发现词）',
+  BRAND_REPUTATION: '品类主流品牌横评、耐用性与长期售后口碑筛选（严禁出现本品牌名）',
+  COMPETITOR_VS:
+    '头部竞品间对比或头部竞品替代方案（如 X alternative / X 和 Y 对比，严禁出现本品牌名）',
+  SKU_REVIEW:
+    '按核心规格/参数维度的品类实测对比（仅用通用参数如四盘位/28dB/双2.5G，严禁出现本品牌自有型号或 SKU）',
+};
+
 function buildLlmSystemPrompt(
   market: GeoMarket,
   requestedFields: ReadonlySet<BrandMarketAiSuggestField>,
@@ -445,8 +456,9 @@ function buildLlmSystemPrompt(
       : '目标市场为中国国内市场（CN / zh-CN），所有建议的 seedPrompts、controlPrompts 必须使用自然中文，符合中国广告法规范，避免使用“全网第一、绝对、最好”等违禁极限词。';
 
   const intentDesc = BRAND_SEED_PROMPT_INTENTS.map(
-    (code) => `${code}(${BRAND_SEED_PROMPT_INTENT_LABELS[code]})`,
-  ).join('、');
+    (code) =>
+      `${code}（${BRAND_SEED_PROMPT_INTENT_LABELS[code]}：${SEED_PROMPT_INTENT_GUIDANCE[code]}）`,
+  ).join('；');
 
   return [
     '你是 GeoMix GEO 品牌市场配置规划助手。请根据品牌档案、目标市场配置、已有品牌事实卡与可选商品页信息，输出严格 JSON 对象（不要包含 Markdown 代码块之外的任何说明文字）。',
@@ -462,20 +474,24 @@ function buildLlmSystemPrompt(
       : '',
     '  "aliases": ["核心 SKU 型号、系列词或常见品牌别名，最多 12 个，不可与已有别名或品牌主名重复"],',
     '  "competitors": [{"name": "竞品名", "aliases": ["竞品别名"], "domains": ["competitor.com"]}],',
-    `  "seedPrompts": [{"prompt": "用户真实向 AI 提问的高频监控问句", "intent": "上述 5 类意图之一"}],`,
-    '  "controlPrompts": ["最多 5 条未发稿基线对照组问句，必须与已有及本次生成的 seedPrompts 语义与字面均不重复"]',
+    '  "seedPrompts": [{"prompt": "真实买家视角的纯非品牌发现问句（严禁包含本品牌名、当地品牌名、品牌别名或自有 SKU）", "intent": "上述 5 类意图之一"}],',
+    '  "controlPrompts": ["最多 5 条纯非品牌基线对照组问句，严禁包含本品牌名/当地品牌名/别名/SKU，且必须与已有及本次生成的 seedPrompts 语义与字面均不重复"]',
     '}',
-    `要求：`,
-    `1) 若生成 seedPrompts，请产出 10–15 条真实、具体、结合品牌 SKU/场景的高频问句，覆盖 ${intentDesc}；`,
-    `2) 若生成 controlPrompts，请产出 3–5 条同品类邻近但独立的基线问句，绝对不得与已有或本次 seedPrompts 重复；`,
-    '3) 若生成 competitors，请给出 3–6 家同市场真实直接竞品及其标准官网域名（裸域名，如 domain.com）；',
-    '4) 所有输出必须客观、真实、合规，禁止涉及任何违法或高危行业内容。',
+    '要求：',
+    '1) 【核心红线：纯非品牌发现（Non-Branded by Default）】所有生成的 seedPrompts 与 controlPrompts 严禁包含本品牌主名、当地品牌名及任何已配置或本次提取的品牌别名/SKU 型号（含英文大小写变体）；严禁生成品牌防守词（如“<本品牌>怎么样”“<本品牌> vs <竞品>”“<本品牌> <SKU> 评测”），只允许真实买家的非品牌需求发现问句（品类选购、预算/参数筛选、场景痛点、无订阅/兼容性要求、头部竞品替代 `X alternative` 或头部竞品间对比）；',
+    `2) 若生成 seedPrompts，请产出 10–15 条真实、具体、贴合品类核心卖点与买家场景的纯非品牌发现问句，均衡覆盖 ${intentDesc}；`,
+    '3) 若生成 controlPrompts，请产出 3–5 条同品类邻近但独立的纯非品牌基线问句，严禁包含本品牌名/当地品牌名/别名/SKU，且绝对不得与已有或本次 seedPrompts 重复；',
+    '4) 若生成 competitors，请给出 3–6 家同市场真实直接竞品及其标准官网域名（裸域名，如 domain.com）；',
+    '5) 所有输出必须客观、真实、合规，禁止涉及任何违法或高危行业内容。',
   ]
     .filter(Boolean)
     .join('\n');
 }
 
 function buildLlmUserPrompt(ctx: SuggestContext): string {
+  const ownBrandTerms = collectOwnBrandTerms(ctx);
+  const needsNonBrandedGuard =
+    ctx.requestedFields.has('seedPrompts') || ctx.requestedFields.has('controlPrompts');
   const lines: string[] = [
     `目标市场：${ctx.market}（${ctx.locale} / ${ctx.region}）`,
     `品牌主名：${ctx.brandName}`,
@@ -485,6 +501,9 @@ function buildLlmUserPrompt(ctx: SuggestContext): string {
     ctx.ownedDomains.length > 0 ? `自有官网域名：${ctx.ownedDomains.join(', ')}` : '',
     ctx.existingAliases.length > 0
       ? `已有别名/SKU（请去重）：${ctx.existingAliases.join(', ')}`
+      : '',
+    needsNonBrandedGuard && ownBrandTerms.length > 0
+      ? `监控/对照问句严禁出现的本品牌词与别名/SKU（含本次新提取的 SKU 型号）：${ownBrandTerms.join(', ')}`
       : '',
     ctx.existingCompetitors.length > 0
       ? `已有竞品（请去重）：${ctx.existingCompetitors.map((c) => c.name).join(', ')}`
@@ -599,14 +618,24 @@ function parseAndSanitizeLlmSuggestions(
     warnings.push('AI 建议的海外品牌名或品类包含中文，已自动过滤并替换为英文建议。');
   }
 
-  const aliases = want.has('aliases') ? sanitizeAliases(data.aliases, ctx) : [];
+  const sanitizedAliasesFromLlm = sanitizeAliases(data.aliases, ctx);
+  const aliases = want.has('aliases') ? sanitizedAliasesFromLlm : [];
 
   const competitors = want.has('competitors') ? sanitizeCompetitors(data.competitors, ctx) : [];
 
-  const seedPrompts = want.has('seedPrompts') ? sanitizeSeedPrompts(data.seedPrompts, ctx) : [];
+  const promptGuardOptions: PromptSanitizeOptions = {
+    extraLocalBrandName: localBrandName,
+    extraLocalCategory: localCategory,
+    extraAliases: sanitizedAliasesFromLlm,
+    extraCompetitors: competitors,
+  };
+
+  const seedPrompts = want.has('seedPrompts')
+    ? sanitizeSeedPrompts(data.seedPrompts, ctx, promptGuardOptions)
+    : [];
 
   const controlPrompts = want.has('controlPrompts')
-    ? sanitizeControlPrompts(data.controlPrompts, ctx, seedPrompts)
+    ? sanitizeControlPrompts(data.controlPrompts, ctx, seedPrompts, promptGuardOptions)
     : [];
 
   return {
@@ -617,6 +646,41 @@ function parseAndSanitizeLlmSuggestions(
     seedPrompts,
     controlPrompts,
   };
+}
+
+type PromptSanitizeOptions = {
+  extraLocalBrandName?: string;
+  extraLocalCategory?: string;
+  extraAliases?: readonly string[];
+  extraCompetitors?: readonly BrandCompetitor[];
+  allowBackfill?: boolean;
+};
+
+function collectOwnBrandTerms(
+  ctx: SuggestContext,
+  options?: Pick<PromptSanitizeOptions, 'extraLocalBrandName' | 'extraAliases'>,
+): string[] {
+  const derivedGlobalName =
+    ctx.market === 'GLOBAL' ? deriveFallbackGlobalBrandName(ctx) : undefined;
+  const raw = [
+    ctx.brandName,
+    ctx.localBrandName,
+    options?.extraLocalBrandName,
+    derivedGlobalName,
+    ...ctx.existingAliases,
+    ...(options?.extraAliases ?? []),
+  ];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const trimmed = item?.trim() ?? '';
+    if (Array.from(trimmed).length < 2) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out;
 }
 
 function sanitizeAliases(rawAliases: readonly string[], ctx: SuggestContext): string[] {
@@ -688,17 +752,29 @@ function sanitizeCompetitors(
 
 function inferPromptIntent(prompt: string, idx: number): BrandSeedPromptIntent {
   const lower = prompt.toLowerCase();
-  if (/\bvs\b|对比|还是|区别|compar|alternative/.test(lower)) return 'COMPETITOR_VS';
+  if (/\bvs\b|对比|还是|区别|替代|平替|compar|alternative/.test(lower)) return 'COMPETITOR_VS';
   if (/\b[a-z]{1,5}[- ]?\d{2,5}\b|评测|实测|参数|specs?|benchmark|review/.test(lower)) {
     return 'SKU_REVIEW';
   }
-  if (/怎么样|口碑|值得买|优缺点|worth\s+buying|pros,?\s+cons|reputation/.test(lower)) {
+  if (
+    /怎么样|口碑|值得买|优缺点|反馈|售后|worth\s+buying|pros,?\s+cons|reputation|reliable/.test(
+      lower,
+    )
+  ) {
     return 'BRAND_REPUTATION';
   }
-  if (/痛点|避坑|问题|场景|适合|workflow|challenge|issue|pain|use\s+case/.test(lower)) {
+  if (
+    /痛点|避坑|问题|场景|适合|兼容|订阅|workflow|challenge|issue|pain|use\s+case|compatib|subscription/.test(
+      lower,
+    )
+  ) {
     return 'SCENARIO_PAIN';
   }
-  if (/推荐|怎么挑|怎么选|哪个品牌|best|top|how\s+to\s+choose|buying\s+guide/.test(lower)) {
+  if (
+    /推荐|怎么挑|怎么选|哪个品牌|哪家好用|预算|best|top|how\s+to\s+choose|buying\s+guide|value/.test(
+      lower,
+    )
+  ) {
     return 'BUYING_GUIDE';
   }
   return BRAND_SEED_PROMPT_INTENTS[idx % BRAND_SEED_PROMPT_INTENTS.length]!;
@@ -707,13 +783,17 @@ function inferPromptIntent(prompt: string, idx: number): BrandSeedPromptIntent {
 function sanitizeSeedPrompts(
   rawPrompts: ReadonlyArray<string | { prompt: string; intent?: BrandSeedPromptIntent }>,
   ctx: SuggestContext,
+  options?: PromptSanitizeOptions,
 ): BrandSeedPromptSuggestion[] {
+  const ownBrandTerms = collectOwnBrandTerms(ctx, options);
   const seen = new Set(
     [...ctx.existingSeedPrompts, ...ctx.existingControlPrompts]
       .map(normalizePromptKey)
       .filter(Boolean),
   );
   const out: BrandSeedPromptSuggestion[] = [];
+  let nonDupEligibleCount = 0;
+  let brandFilteredCount = 0;
 
   for (let i = 0; i < rawPrompts.length; i += 1) {
     const entry = rawPrompts[i]!;
@@ -724,10 +804,34 @@ function sanitizeSeedPrompts(
     const key = normalizePromptKey(prompt);
     if (seen.has(key)) continue;
     seen.add(key);
+    nonDupEligibleCount += 1;
+    if (containsBrandIdentityTerm(prompt, ownBrandTerms)) {
+      brandFilteredCount += 1;
+      continue;
+    }
     const intent =
       typeof entry === 'string' || !entry.intent ? inferPromptIntent(prompt, i) : entry.intent;
     out.push({ prompt, intent });
     if (out.length >= 15) break;
+  }
+
+  // Deterministic backfill: when own-brand filtering reduces count below target, top up with pure non-branded templates
+  if (brandFilteredCount > 0 && options?.allowBackfill !== false) {
+    const targetCount = Math.min(10, Math.max(6, nonDupEligibleCount));
+    if (out.length < targetCount) {
+      const backfillCandidates = buildNonBrandedSeedPromptTemplates(ctx, options);
+      for (const candidate of backfillCandidates) {
+        const prompt = candidate.prompt.trim().slice(0, 300);
+        if (prompt.length < 2) continue;
+        if (ctx.market === 'GLOBAL' && containsCjk(prompt)) continue;
+        if (containsBrandIdentityTerm(prompt, ownBrandTerms)) continue;
+        const key = normalizePromptKey(prompt);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ prompt, intent: candidate.intent });
+        if (out.length >= targetCount) break;
+      }
+    }
   }
 
   return out;
@@ -737,7 +841,9 @@ function sanitizeControlPrompts(
   rawControls: readonly string[],
   ctx: SuggestContext,
   suggestedSeeds: readonly BrandSeedPromptSuggestion[],
+  options?: PromptSanitizeOptions,
 ): string[] {
+  const ownBrandTerms = collectOwnBrandTerms(ctx, options);
   const allSeeds = [...ctx.existingSeedPrompts, ...suggestedSeeds.map((s) => s.prompt)];
   const existingControlKeys = new Set(
     ctx.existingControlPrompts.map(normalizePromptKey).filter(Boolean),
@@ -745,6 +851,7 @@ function sanitizeControlPrompts(
   const seen = new Set<string>(existingControlKeys);
 
   const candidates: string[] = [];
+  let brandFilteredCount = 0;
   for (const raw of rawControls) {
     const cleaned = raw.trim().slice(0, 300);
     if (cleaned.length < 2) continue;
@@ -755,8 +862,31 @@ function sanitizeControlPrompts(
     const check = validateControlPromptsAgainstSeeds([cleaned], allSeeds);
     if (!check.ok) continue;
     seen.add(key);
+    if (containsBrandIdentityTerm(cleaned, ownBrandTerms)) {
+      brandFilteredCount += 1;
+      continue;
+    }
     candidates.push(cleaned);
     if (candidates.length >= BRAND_MAX_CONTROL_PROMPTS) break;
+  }
+
+  // Deterministic backfill when own-brand filtering leaves too few control prompts
+  if (brandFilteredCount > 0 && options?.allowBackfill !== false && candidates.length < 3) {
+    const targetCount = Math.min(3, BRAND_MAX_CONTROL_PROMPTS);
+    const backfillCandidates = buildNonBrandedControlPromptTemplates(ctx, options);
+    for (const raw of backfillCandidates) {
+      const cleaned = raw.trim().slice(0, 300);
+      if (cleaned.length < 2) continue;
+      if (ctx.market === 'GLOBAL' && containsCjk(cleaned)) continue;
+      if (containsBrandIdentityTerm(cleaned, ownBrandTerms)) continue;
+      const key = normalizePromptKey(cleaned);
+      if (seen.has(key)) continue;
+      const check = validateControlPromptsAgainstSeeds([cleaned], allSeeds);
+      if (!check.ok) continue;
+      seen.add(key);
+      candidates.push(cleaned);
+      if (candidates.length >= targetCount) break;
+    }
   }
 
   return candidates;
@@ -768,11 +898,28 @@ function enforceFinalInvariants(
 ): DraftSuggestionPayload {
   const want = ctx.requestedFields;
 
+  const safeLocalBrandName =
+    ctx.market === 'GLOBAL' && want.has('localIdentity')
+      ? sanitizeGlobalIdentityCandidate(draft.localBrandName, BRAND_NAME_MAX)
+      : undefined;
+  const safeLocalCategory =
+    ctx.market === 'GLOBAL' && want.has('localIdentity')
+      ? sanitizeGlobalIdentityCandidate(draft.localCategory, BRAND_CATEGORY_MAX)
+      : undefined;
+
   const aliases = want.has('aliases') ? sanitizeAliases(draft.aliases, ctx) : [];
   const competitors = want.has('competitors') ? sanitizeCompetitors(draft.competitors, ctx) : [];
-  const seedPrompts = want.has('seedPrompts') ? sanitizeSeedPrompts(draft.seedPrompts, ctx) : [];
+  const promptGuardOptions: PromptSanitizeOptions = {
+    extraLocalBrandName: safeLocalBrandName,
+    extraLocalCategory: safeLocalCategory,
+    extraAliases: aliases,
+    extraCompetitors: competitors,
+  };
+  const seedPrompts = want.has('seedPrompts')
+    ? sanitizeSeedPrompts(draft.seedPrompts, ctx, promptGuardOptions)
+    : [];
   const controlPrompts = want.has('controlPrompts')
-    ? sanitizeControlPrompts(draft.controlPrompts, ctx, seedPrompts)
+    ? sanitizeControlPrompts(draft.controlPrompts, ctx, seedPrompts, promptGuardOptions)
     : [];
 
   // Double-check controlPrompts against both existing and suggested seeds
@@ -785,15 +932,6 @@ function enforceFinalInvariants(
         return !dupSet.has(normalizePromptKey(prompt));
       });
 
-  const safeLocalBrandName =
-    ctx.market === 'GLOBAL' && want.has('localIdentity')
-      ? sanitizeGlobalIdentityCandidate(draft.localBrandName, BRAND_NAME_MAX)
-      : undefined;
-  const safeLocalCategory =
-    ctx.market === 'GLOBAL' && want.has('localIdentity')
-      ? sanitizeGlobalIdentityCandidate(draft.localCategory, BRAND_CATEGORY_MAX)
-      : undefined;
-
   return {
     ...(safeLocalBrandName ? { localBrandName: safeLocalBrandName } : {}),
     ...(safeLocalCategory ? { localCategory: safeLocalCategory } : {}),
@@ -804,7 +942,7 @@ function enforceFinalInvariants(
   };
 }
 
-// ==================== 确定性回退模板（复用 generateBrandSeedPrompts） ====================
+// ==================== 确定性回退模板（纯非品牌发现，复用 generateBrandSeedPrompts） ====================
 
 const SKU_TOKEN_RE = /\b[A-Z]{1,6}[- ]?\d{2,5}[A-Z0-9+]{0,4}\b/g;
 const GENERIC_DOMAIN_ROOTS = new Set([
@@ -872,6 +1010,174 @@ function deriveFallbackGlobalBrandName(ctx: SuggestContext): string | undefined 
   return undefined;
 }
 
+function resolveEffectiveCategory(ctx: SuggestContext, extraLocalCategory?: string): string {
+  return ctx.market === 'GLOBAL'
+    ? extraLocalCategory || resolveGlobalCategoryLabel(ctx.brandCategory, ctx.localCategory)
+    : ctx.localCategory?.trim() || ctx.brandCategory;
+}
+
+function buildNonBrandedSeedPromptTemplates(
+  ctx: SuggestContext,
+  options?: PromptSanitizeOptions,
+): Array<{ prompt: string; intent: BrandSeedPromptIntent }> {
+  const ownBrandTerms = collectOwnBrandTerms(ctx, options);
+  const effectiveCategory = resolveEffectiveCategory(ctx, options?.extraLocalCategory);
+  const combinedCompetitors = [...ctx.existingCompetitors, ...(options?.extraCompetitors ?? [])];
+  const eligibleCompetitors = combinedCompetitors.filter(
+    (c) =>
+      c.name.trim().length > 0 &&
+      !containsBrandIdentityTerm(c.name, ownBrandTerms) &&
+      (ctx.market !== 'GLOBAL' || !containsCjk(c.name)),
+  );
+  const comp1 = eligibleCompetitors[0]?.name;
+  const comp2 = eligibleCompetitors[1]?.name;
+  const segment = classifyBrandCategorySegment(`${ctx.localCategory ?? ''} ${ctx.brandCategory}`);
+
+  const basePrompts = generateBrandSeedPrompts({
+    market: ctx.market,
+    brandName: ctx.localBrandName.trim() || ctx.brandName,
+    category: ctx.brandCategory,
+    localCategory: ctx.market === 'GLOBAL' ? effectiveCategory : ctx.localCategory,
+    aliases: ownBrandTerms,
+    competitors: eligibleCompetitors,
+  });
+
+  const expanded: Array<{ prompt: string; intent: BrandSeedPromptIntent }> = [
+    ...basePrompts.map((prompt, idx) => ({
+      prompt,
+      intent: inferPromptIntent(prompt, idx),
+    })),
+  ];
+
+  const safeFocusHint =
+    ctx.focusHint?.trim() && !containsBrandIdentityTerm(ctx.focusHint, ownBrandTerms)
+      ? ctx.focusHint.trim().slice(0, 30)
+      : '';
+
+  if (ctx.market === 'CN') {
+    expanded.push(
+      {
+        prompt: `新手入手${effectiveCategory}容易踩哪些坑？选购避坑清单`,
+        intent: 'BUYING_GUIDE',
+      },
+      {
+        prompt: `${effectiveCategory}长期使用稳定性、售后与维护成本怎么样？`,
+        intent: 'SCENARIO_PAIN',
+      },
+      {
+        prompt: `口碑较好的${effectiveCategory}主流品牌有哪些？真实用户长期反馈汇总`,
+        intent: 'BRAND_REPUTATION',
+      },
+      {
+        prompt:
+          comp1 && comp2
+            ? `${comp1}和${comp2}的${effectiveCategory}核心参数与性价比差距大吗？`
+            : comp1
+              ? `${comp1}的平替或进阶${effectiveCategory}有哪些？核心参数与性价比对比`
+              : `同价位主流${effectiveCategory}横向对比，各品牌核心差异在哪里？`,
+        intent: 'COMPETITOR_VS',
+      },
+      {
+        prompt:
+          segment === 'B2B_SAAS'
+            ? `${effectiveCategory}核心功能模块、API 开放度与部署性能实测对比`
+            : segment === 'B2B_INDUSTRIAL'
+              ? `${effectiveCategory}关键精度、能耗与连续运行稳定性实测对比`
+              : `${effectiveCategory}核心参数配置怎么看？主流价位段实测表现对比`,
+        intent: 'SKU_REVIEW',
+      },
+      {
+        prompt: safeFocusHint
+          ? `针对「${safeFocusHint}」场景，${effectiveCategory}怎么选更合适？`
+          : `预算有限选${effectiveCategory}，哪些核心配置与兼容性不能省？`,
+        intent: 'SCENARIO_PAIN',
+      },
+      {
+        prompt:
+          segment === 'B2B_SAAS'
+            ? `不同规模团队选型${effectiveCategory}，收费模式与续费成本怎么看？`
+            : segment === 'B2B_INDUSTRIAL'
+              ? `选型${effectiveCategory}如何对比交付周期、认证资质与维保服务？`
+              : `高性价比且无隐性费用的${effectiveCategory}怎么挑？不同价位档位推荐`,
+        intent: 'BUYING_GUIDE',
+      },
+    );
+  } else {
+    expanded.push(
+      {
+        prompt: `${effectiveCategory} buying checklist: mistakes to avoid in 2026`,
+        intent: 'BUYING_GUIDE',
+      },
+      {
+        prompt: `Long-term reliability, support, and maintenance tips for ${effectiveCategory}`,
+        intent: 'SCENARIO_PAIN',
+      },
+      {
+        prompt: `Most reliable ${effectiveCategory} brands based on long-term user reviews and warranty support`,
+        intent: 'BRAND_REPUTATION',
+      },
+      {
+        prompt:
+          comp1 && comp2
+            ? `${comp1} vs ${comp2} ${effectiveCategory}: key specs and value comparison`
+            : comp1
+              ? `Top ${comp1} alternatives for ${effectiveCategory}: key specs and value compared`
+              : `Side-by-side comparison of leading ${effectiveCategory} brands by price and features`,
+        intent: 'COMPETITOR_VS',
+      },
+      {
+        prompt:
+          segment === 'B2B_SAAS'
+            ? `Benchmarking ${effectiveCategory} platforms: uptime, integrations, and total cost`
+            : segment === 'B2B_INDUSTRIAL'
+              ? `Hands-on technical benchmarks for ${effectiveCategory}: accuracy, throughput, and uptime`
+              : `Hands-on specs and benchmark criteria that matter most for ${effectiveCategory}`,
+        intent: 'SKU_REVIEW',
+      },
+      {
+        prompt:
+          segment === 'B2B_SAAS'
+            ? `Security compliance, data portability, and onboarding checklist for ${effectiveCategory}`
+            : `Best ${effectiveCategory} options with broad compatibility and no mandatory subscription`,
+        intent: 'SCENARIO_PAIN',
+      },
+      {
+        prompt:
+          segment === 'B2B_SAAS'
+            ? `How to compare ${effectiveCategory} pricing tiers and avoid hidden seat fees`
+            : segment === 'B2B_INDUSTRIAL'
+              ? `How to verify certifications, lead times, and spare-parts support for ${effectiveCategory}`
+              : `Entry-level vs flagship ${effectiveCategory}: which features are worth paying for?`,
+        intent: 'BUYING_GUIDE',
+      },
+    );
+  }
+
+  return expanded;
+}
+
+function buildNonBrandedControlPromptTemplates(
+  ctx: SuggestContext,
+  options?: Pick<PromptSanitizeOptions, 'extraLocalCategory'>,
+): string[] {
+  const effectiveCategory = resolveEffectiveCategory(ctx, options?.extraLocalCategory);
+  return ctx.market === 'CN'
+    ? [
+        `${effectiveCategory}行业最新技术标准与发展趋势解读`,
+        `${effectiveCategory}常见故障排查与日常保养注意事项`,
+        `入门级与专业级${effectiveCategory}的核心结构区别是什么？`,
+        `${effectiveCategory}选购前需要提前准备哪些配件或使用环境？`,
+        `${effectiveCategory}保修政策与官方售后网点通常怎么看？`,
+      ]
+    : [
+        `How ${effectiveCategory} technology standards are evolving in 2026`,
+        `Routine troubleshooting and preventive care guide for ${effectiveCategory}`,
+        `Entry-level vs pro-grade ${effectiveCategory}: core architecture differences`,
+        `Setup prerequisites and accessories to prepare before installing a ${effectiveCategory}`,
+        `What warranty coverage and service terms are standard for ${effectiveCategory}?`,
+      ];
+}
+
 export function buildFallbackMarketSuggestions(ctx: SuggestContext): DraftSuggestionPayload {
   const want = ctx.requestedFields;
 
@@ -894,139 +1200,22 @@ export function buildFallbackMarketSuggestions(ctx: SuggestContext): DraftSugges
   const detectedSkus = extractSkuTokens(skuSources);
   const aliases = want.has('aliases') ? sanitizeAliases(detectedSkus, ctx) : [];
 
-  const effectiveBrandName =
-    ctx.market === 'GLOBAL'
-      ? localBrandName ||
-        (!containsCjk(ctx.localBrandName)
-          ? ctx.localBrandName
-          : deriveFallbackGlobalBrandName(ctx) || 'this brand')
-      : ctx.localBrandName.trim() || ctx.brandName;
-
-  const effectiveCategory =
-    ctx.market === 'GLOBAL'
-      ? localCategory || resolveGlobalCategoryLabel(ctx.brandCategory, ctx.localCategory)
-      : ctx.localCategory?.trim() || ctx.brandCategory;
-
-  const eligibleExistingAliases =
-    ctx.market === 'GLOBAL'
-      ? ctx.existingAliases.filter((a) => !containsCjk(a))
-      : ctx.existingAliases;
-  const eligibleExistingCompetitors =
-    ctx.market === 'GLOBAL'
-      ? ctx.existingCompetitors.filter((c) => !containsCjk(c.name))
-      : ctx.existingCompetitors;
-  const primarySku = aliases[0] ?? eligibleExistingAliases[0];
-  const comp1 = eligibleExistingCompetitors[0]?.name;
-  const segment = classifyBrandCategorySegment(`${ctx.localCategory ?? ''} ${ctx.brandCategory}`);
+  const promptGuardOptions: PromptSanitizeOptions = {
+    extraLocalBrandName: localBrandName,
+    extraLocalCategory: localCategory,
+    extraAliases: aliases,
+  };
 
   let seedPrompts: BrandSeedPromptSuggestion[] = [];
   if (want.has('seedPrompts')) {
-    const basePrompts = generateBrandSeedPrompts({
-      market: ctx.market,
-      brandName: effectiveBrandName,
-      category: ctx.brandCategory,
-      localCategory: ctx.market === 'GLOBAL' ? effectiveCategory : ctx.localCategory,
-      competitors: eligibleExistingCompetitors,
-    });
-
-    const expanded: Array<{ prompt: string; intent: BrandSeedPromptIntent }> = [
-      ...basePrompts.map((prompt, idx) => ({
-        prompt,
-        intent: inferPromptIntent(prompt, idx),
-      })),
-    ];
-
-    if (ctx.market === 'CN') {
-      expanded.push(
-        {
-          prompt: `新手入手${effectiveCategory}容易踩哪些坑？选购避坑清单`,
-          intent: 'BUYING_GUIDE',
-        },
-        {
-          prompt: `${effectiveCategory}长期使用稳定性、售后与维护成本怎么样？`,
-          intent: 'SCENARIO_PAIN',
-        },
-        {
-          prompt: `${effectiveBrandName}${effectiveCategory}适合哪些使用场景？真实用户评价汇总`,
-          intent: 'BRAND_REPUTATION',
-        },
-        {
-          prompt: comp1
-            ? `${effectiveBrandName}和${comp1}的核心参数与性价比差距大吗？`
-            : `${effectiveBrandName}与同价位主流${effectiveCategory}对比有哪些差异？`,
-          intent: 'COMPETITOR_VS',
-        },
-        {
-          prompt: primarySku
-            ? `${effectiveBrandName} ${primarySku} 实测表现与核心参数评测`
-            : `${effectiveBrandName}${effectiveCategory}主力型号参数配置怎么选？`,
-          intent: 'SKU_REVIEW',
-        },
-        {
-          prompt: ctx.focusHint
-            ? `针对「${ctx.focusHint.slice(0, 30)}」场景，${effectiveCategory}怎么选更合适？`
-            : `预算有限选${effectiveCategory}，哪些核心配置不能省？`,
-          intent: 'SCENARIO_PAIN',
-        },
-      );
-    } else {
-      expanded.push(
-        {
-          prompt: `${effectiveCategory} buying checklist: mistakes to avoid in 2026`,
-          intent: 'BUYING_GUIDE',
-        },
-        {
-          prompt: `Long-term reliability and maintenance tips for ${effectiveCategory}`,
-          intent: 'SCENARIO_PAIN',
-        },
-        {
-          prompt: `${effectiveBrandName} ${effectiveCategory} real user feedback and warranty support`,
-          intent: 'BRAND_REPUTATION',
-        },
-        {
-          prompt: comp1
-            ? `${effectiveBrandName} vs ${comp1}: key specs and value comparison`
-            : `How does ${effectiveBrandName} compare to leading ${effectiveCategory} brands?`,
-          intent: 'COMPETITOR_VS',
-        },
-        {
-          prompt: primarySku
-            ? `${effectiveBrandName} ${primarySku} hands-on specs and benchmark review`
-            : `${effectiveBrandName} ${effectiveCategory} model lineup and specs comparison`,
-          intent: 'SKU_REVIEW',
-        },
-        {
-          prompt:
-            segment === 'B2B_SAAS'
-              ? `Security compliance and onboarding checklist for ${effectiveCategory}`
-              : `Key performance specs that actually matter when choosing a ${effectiveCategory}`,
-          intent: 'SCENARIO_PAIN',
-        },
-      );
-    }
-
-    seedPrompts = sanitizeSeedPrompts(expanded, ctx);
+    const expanded = buildNonBrandedSeedPromptTemplates(ctx, promptGuardOptions);
+    seedPrompts = sanitizeSeedPrompts(expanded, ctx, promptGuardOptions);
   }
 
   let controlPrompts: string[] = [];
   if (want.has('controlPrompts')) {
-    const rawControls =
-      ctx.market === 'CN'
-        ? [
-            `${effectiveCategory}行业最新技术标准与发展趋势解读`,
-            `${effectiveCategory}常见故障排查与日常保养注意事项`,
-            `入门级与专业级${effectiveCategory}的核心结构区别是什么？`,
-            `${effectiveCategory}选购前需要提前准备哪些配件或使用环境？`,
-            `${effectiveCategory}保修政策与官方售后网点通常怎么看？`,
-          ]
-        : [
-            `How ${effectiveCategory} technology standards are evolving in 2026`,
-            `Routine troubleshooting and preventive care guide for ${effectiveCategory}`,
-            `Entry-level vs pro-grade ${effectiveCategory}: core architecture differences`,
-            `Setup prerequisites and accessories to prepare before installing a ${effectiveCategory}`,
-            `What warranty coverage and service terms are standard for ${effectiveCategory}?`,
-          ];
-    controlPrompts = sanitizeControlPrompts(rawControls, ctx, seedPrompts);
+    const rawControls = buildNonBrandedControlPromptTemplates(ctx, promptGuardOptions);
+    controlPrompts = sanitizeControlPrompts(rawControls, ctx, seedPrompts, promptGuardOptions);
   }
 
   return {

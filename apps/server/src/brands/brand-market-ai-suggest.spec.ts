@@ -6,6 +6,7 @@ import {
   AUTH_ERROR,
   BRAND_MAX_CONTROL_PROMPTS,
   BRAND_SEED_PROMPT_INTENTS,
+  containsBrandIdentityTerm,
   containsCjk,
   parseEnv,
   validateControlPromptsAgainstSeeds,
@@ -430,15 +431,22 @@ describe('POST /api/v2/brands/:id/markets/:market/ai-suggest (#405)', () => {
         domains: ['nebulabox.example.com'],
       },
     ]);
-    // 10 intent-grouped seedPrompts (existing seed deduped)
+    // 10 intent-grouped non-branded seedPrompts (existing seed deduped, branded LLM prompts stripped & backfilled)
     const seedPrompts = data.seedPrompts as Array<{ prompt: string; intent: string }>;
     expect(seedPrompts.length).toBe(10);
+    const forbiddenOwnTerms = ['青松存储', 'EXISTING-100', 'PV-400', 'PV-800'];
     for (const item of seedPrompts) {
       expect(BRAND_SEED_PROMPT_INTENTS).toContain(item.intent);
+      expect(containsBrandIdentityTerm(item.prompt, forbiddenOwnTerms)).toBe(false);
     }
-    // Control prompts capped at 5, zero overlap with existing or newly suggested seeds
+    expect(seedPrompts.map((s) => s.prompt)).toContain('新手选四盘位静音家用 NAS 怎么避坑？');
+    expect(seedPrompts.map((s) => s.prompt)).toContain('离线 AI 相册识别好用的私有云 NAS 推荐');
+    // Control prompts capped at 5, zero overlap with existing or newly suggested seeds, zero own-brand terms
     const controlPrompts = data.controlPrompts as string[];
     expect(controlPrompts.length).toBe(BRAND_MAX_CONTROL_PROMPTS);
+    expect(controlPrompts.every((p) => !containsBrandIdentityTerm(p, forbiddenOwnTerms))).toBe(
+      true,
+    );
     expect(
       validateControlPromptsAgainstSeeds(controlPrompts, [
         '2026年家用 NAS 哪个品牌好？',
@@ -596,9 +604,12 @@ describe('POST /api/v2/brands/:id/markets/:market/ai-suggest (#405)', () => {
     const seeds = data.seedPrompts as Array<{ prompt: string; intent: string }>;
     expect(seeds.length).toBeGreaterThanOrEqual(10);
     expect(seeds.every((s) => !/[\u4e00-\u9fff]/.test(s.prompt))).toBe(true);
+    const globalOwnTerms = ['青松存储', 'Pinevault', 'PV-400', 'PV-800'];
+    expect(seeds.every((s) => !containsBrandIdentityTerm(s.prompt, globalOwnTerms))).toBe(true);
     const controls = data.controlPrompts as string[];
     expect(controls.length).toBeGreaterThan(0);
     expect(controls.length).toBeLessThanOrEqual(BRAND_MAX_CONTROL_PROMPTS);
+    expect(controls.every((c) => !containsBrandIdentityTerm(c, globalOwnTerms))).toBe(true);
     expect(
       validateControlPromptsAgainstSeeds(controls, [
         'Best quiet 4-bay home NAS 2026',
@@ -619,7 +630,17 @@ describe('POST /api/v2/brands/:id/markets/:market/ai-suggest (#405)', () => {
     const badJsonRes = await postSuggest('brand_cn_gl', 'CN', { fields: ['seedPrompts'] }, tokenT1);
     expect(badJsonRes.status).toBe(200);
     expect(badJsonRes.body.data?.fallbackUsed).toBe(true);
-    expect((badJsonRes.body.data?.seedPrompts as unknown[]).length).toBeGreaterThanOrEqual(10);
+    const cnFallbackSeeds = badJsonRes.body.data?.seedPrompts as Array<{
+      prompt: string;
+      intent: string;
+    }>;
+    expect(cnFallbackSeeds.length).toBeGreaterThanOrEqual(10);
+    expect(
+      cnFallbackSeeds.every(
+        (s) =>
+          !containsBrandIdentityTerm(s.prompt, ['青松存储', 'EXISTING-100', 'PV-400', 'PV-800']),
+      ),
+    ).toBe(true);
   });
 
   it('enforces FreeActionRateLimiter per tenant and returns 429 when limit exceeded', async () => {
@@ -790,5 +811,89 @@ describe('POST /api/v2/brands/:id/markets/:market/ai-suggest (#405)', () => {
       expect(warning.length).toBeLessThanOrEqual(300);
     }
     expect(warnings.some((w) => w.startsWith('商品页抓取失败（'))).toBe(true);
+  });
+
+  it('enforces non-branded rules in LLM instructions, strips own-brand/alias seed & control prompts with word boundaries, and backfills when insufficient (#465)', async () => {
+    hasFakeFallbackSpy.mockReturnValue(false);
+    // Use short English brand "Arc" + alias "ARC-10" to verify ASCII word-boundary matching ("architecture" must survive)
+    store.brands[0]!.markets[1]!.localBrandName = 'Arc';
+    store.brands[0]!.markets[1]!.localCategory = 'Home NAS';
+    store.brands[0]!.markets[1]!.aliases = ['ARC-10'];
+    store.brands[0]!.markets[1]!.competitors = [
+      { name: 'Synology', aliases: [], domains: ['synology.com'] },
+      { name: 'QNAP', aliases: [], domains: ['qnap.com'] },
+    ];
+
+    llmCompleteSpy.mockResolvedValueOnce({
+      provider: 'deepseek',
+      model: 'cheap-model',
+      fake: false,
+      tokensIn: 200,
+      tokensOut: 300,
+      text: JSON.stringify({
+        aliases: ['ARC-20'],
+        seedPrompts: [
+          {
+            prompt: 'Is Arc Home NAS worth buying? Pros, cons, and real reviews',
+            intent: 'BRAND_REPUTATION',
+          },
+          { prompt: 'arc vs Synology: which 4-bay NAS is better?', intent: 'COMPETITOR_VS' },
+          { prompt: 'ARC-10 hands-on specs and benchmark review', intent: 'SKU_REVIEW' },
+          { prompt: 'arc 10 noise test and thermal review', intent: 'SKU_REVIEW' },
+          { prompt: 'ARC-20 dual 2.5GbE throughput benchmark', intent: 'SKU_REVIEW' },
+          { prompt: 'Best 4-bay NAS architecture for quiet home offices', intent: 'BUYING_GUIDE' },
+          { prompt: 'Synology vs QNAP for home media streaming', intent: 'COMPETITOR_VS' },
+        ],
+        controlPrompts: [
+          'Arc NAS warranty and RMA process',
+          'ARC-10 idle power consumption measurements',
+          'ARC-20 firmware upgrade checklist',
+          'How RAID5 differs from RAID10 for home backups',
+        ],
+      }),
+    });
+
+    const res = await postSuggest('brand_cn_gl', 'GLOBAL', {}, tokenT1);
+    expect(res.status).toBe(200);
+
+    // Verify system prompt enforces non-branded rule and competitor-to-competitor/alternative COMPETITOR_VS framing
+    const llmArgs = llmCompleteSpy.mock.calls[0]?.[0] as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    const systemPrompt = llmArgs.messages.find((m) => m.role === 'system')?.content ?? '';
+    const userPrompt = llmArgs.messages.find((m) => m.role === 'user')?.content ?? '';
+    expect(systemPrompt).toContain('Non-Branded by Default');
+    expect(systemPrompt).toContain('严禁包含本品牌主名、当地品牌名');
+    expect(systemPrompt).toContain('头部竞品间对比或头部竞品替代方案');
+    expect(userPrompt).toContain('Arc');
+    expect(userPrompt).toContain('ARC-10');
+
+    const data = res.body.data!;
+    const seeds = data.seedPrompts as Array<{ prompt: string; intent: string }>;
+    const controls = data.controlPrompts as string[];
+    const ownTerms = ['青松存储', 'Arc', 'ARC-10', 'ARC-20'];
+
+    // Clean non-branded prompts (including word-boundary-safe "architecture") are preserved
+    expect(seeds.map((s) => s.prompt)).toContain(
+      'Best 4-bay NAS architecture for quiet home offices',
+    );
+    expect(seeds.map((s) => s.prompt)).toContain('Synology vs QNAP for home media streaming');
+
+    // Backfilled after stripping 5 branded prompts so user still gets a full non-branded set (>= 6)
+    expect(seeds.length).toBeGreaterThanOrEqual(6);
+    expect(seeds.every((s) => !containsBrandIdentityTerm(s.prompt, ownTerms))).toBe(true);
+    expect(seeds.every((s) => !containsCjk(s.prompt))).toBe(true);
+
+    // Control prompts stripped of own-brand terms and backfilled to >= 3, disjoint from seeds
+    expect(controls).toContain('How RAID5 differs from RAID10 for home backups');
+    expect(controls.length).toBeGreaterThanOrEqual(3);
+    expect(controls.length).toBeLessThanOrEqual(BRAND_MAX_CONTROL_PROMPTS);
+    expect(controls.every((c) => !containsBrandIdentityTerm(c, ownTerms))).toBe(true);
+    expect(
+      validateControlPromptsAgainstSeeds(controls, [
+        'Best quiet 4-bay home NAS 2026',
+        ...seeds.map((s) => s.prompt),
+      ]),
+    ).toEqual({ ok: true });
   });
 });

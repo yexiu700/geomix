@@ -8,6 +8,7 @@ import {
   BRAND_MAX_SEED_PROMPTS,
   BRAND_NAME_MAX,
   BRAND_SEED_PROMPT_INTENTS,
+  containsBrandIdentityTerm,
   generateBrandSeedPrompts,
   normalizeBrandDomain,
   sanitizeMediaOriginalName,
@@ -375,12 +376,17 @@ export function mergeAiMarketSuggestions(
 
 function inferStaticSeedIntent(prompt: string, index: number): BrandSeedPromptIntent {
   const lower = prompt.toLowerCase();
-  if (/\bvs\b|对比|还是|compar/.test(lower)) return 'COMPETITOR_VS';
-  if (/怎么样|口碑|值得买|worth\s+buying|pros,?\s+cons|review/.test(lower)) {
+  if (/\bvs\b|对比|还是|替代|平替|compar|alternative/.test(lower)) return 'COMPETITOR_VS';
+  if (/参数|实测|specs?|benchmark|review/.test(lower)) return 'SKU_REVIEW';
+  if (/怎么样|口碑|值得买|耐用|售后|worth\s+buying|pros,?\s+cons|reputation|reliable/.test(lower)) {
     return 'BRAND_REPUTATION';
   }
-  if (/痛点|避坑|问题|challenge|issue|maintenance/.test(lower)) return 'SCENARIO_PAIN';
-  if (/推荐|怎么挑|怎么选|哪个品牌|best|top|how\s+to/.test(lower)) return 'BUYING_GUIDE';
+  if (/痛点|避坑|问题|兼容|订阅|challenge|issue|maintenance|compatib|subscription/.test(lower)) {
+    return 'SCENARIO_PAIN';
+  }
+  if (/推荐|怎么挑|怎么选|哪个品牌|哪家好用|预算|best|top|how\s+to|value/.test(lower)) {
+    return 'BUYING_GUIDE';
+  }
   return BRAND_SEED_PROMPT_INTENTS[index % BRAND_SEED_PROMPT_INTENTS.length]!;
 }
 
@@ -392,10 +398,12 @@ export function buildFallbackSeedPromptSuggestionResponse(input: {
   brandName: string;
   category: string;
   localCategory?: string | null;
+  aliases?: readonly string[];
   competitors?: ReadonlyArray<{ name: string }>;
   existingSeedPrompts?: readonly string[];
   existingControlPrompts?: readonly string[];
 }): BrandMarketAiSuggestResponse {
+  const ownTerms = [input.brandName, ...(input.aliases ?? [])];
   const existingSet = new Set(
     [...(input.existingSeedPrompts ?? []), ...(input.existingControlPrompts ?? [])]
       .map(normalizePromptComparison)
@@ -406,11 +414,16 @@ export function buildFallbackSeedPromptSuggestionResponse(input: {
     brandName: input.brandName,
     category: input.category,
     localCategory: input.localCategory,
+    aliases: input.aliases,
     competitors: input.competitors,
   });
 
   const seedPrompts = generated
-    .filter((prompt) => !existingSet.has(normalizePromptComparison(prompt)))
+    .filter(
+      (prompt) =>
+        !existingSet.has(normalizePromptComparison(prompt)) &&
+        !containsBrandIdentityTerm(prompt, ownTerms),
+    )
     .map((prompt, index) => ({
       prompt,
       intent: inferStaticSeedIntent(prompt, index),

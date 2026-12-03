@@ -1,4 +1,8 @@
-import { BRAND_MAX_COMPETITORS, validateControlPromptsAgainstSeeds } from '@geomix/shared';
+import {
+  BRAND_MAX_COMPETITORS,
+  containsBrandIdentityTerm,
+  validateControlPromptsAgainstSeeds,
+} from '@geomix/shared';
 import { describe, expect, it } from 'vitest';
 import {
   buildFallbackSeedPromptSuggestionResponse,
@@ -112,6 +116,8 @@ describe('brand-form-helpers AI prefill merge & fallback (#405)', () => {
       brandName: 'PineVault',
       category: '家用 NAS',
       localCategory: 'Home NAS',
+      aliases: ['PV-400', '青松存储'],
+      competitors: [{ name: 'Synology' }, { name: 'PV-400' }],
       existingSeedPrompts: ['What is the best Home NAS to buy in 2026?'],
     });
     expect(fallback.fallbackUsed).toBe(true);
@@ -121,6 +127,12 @@ describe('brand-form-helpers AI prefill merge & fallback (#405)', () => {
         (item) => item.prompt === 'What is the best Home NAS to buy in 2026?',
       ),
     ).toBe(false);
+    expect(
+      fallback.seedPrompts.every(
+        (item) => !containsBrandIdentityTerm(item.prompt, ['PineVault', 'PV-400', '青松存储']),
+      ),
+    ).toBe(true);
+    expect(fallback.seedPrompts.some((item) => item.prompt.includes('Synology'))).toBe(true);
   });
 
   it('skips selection.seedPrompts colliding with current.controlPrompts so seed/control disjoint invariant holds (Bug #2)', () => {
@@ -161,6 +173,8 @@ describe('brand-form-helpers AI prefill merge & fallback (#405)', () => {
       market: 'CN',
       brandName: '青松存储',
       category: '家用 NAS',
+      aliases: ['青松', 'PV-400'],
+      competitors: [{ name: '群晖' }],
       existingControlPrompts: ['2026年家用 NAS哪个品牌好？值得推荐的型号有哪些？'],
     });
     expect(
@@ -169,5 +183,10 @@ describe('brand-form-helpers AI prefill merge & fallback (#405)', () => {
         fallback.seedPrompts.map((item) => item.prompt),
       ),
     ).toEqual({ ok: true });
+    expect(
+      fallback.seedPrompts.every(
+        (item) => !containsBrandIdentityTerm(item.prompt, ['青松存储', '青松', 'PV-400']),
+      ),
+    ).toBe(true);
   });
 });
