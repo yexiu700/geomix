@@ -81,7 +81,6 @@ geomix/
 ├─ packages/
 │  ├─ shared/              # @geomix/shared — 跨端契约、Zod Schema、GEO/计费/队列/时间/UX 纯函数
 │  ├─ db/                  # @geomix/db — Prisma schema（31 模型）、14 个迁移、幂等种子与租户隔离扩展
-│  ├─ prompts/             # @geomix/prompts — 一期保留的独立提示词模板包（暂无下游运行时依赖）
 │  └─ config/              # @geomix/config — 共享 ESLint 与 tsconfig 预设
 ├─ e2e/                    # Playwright 全栈端到端测试套件（含 e2e/v2/ 四层与 Tier 5 对抗套件）
 ├─ scripts/                # 单机部署、备份、恢复与环境变量加载脚本

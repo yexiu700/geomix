@@ -1,9 +1,4 @@
-import {
-  pointListQueryString,
-  type PointListQuery,
-  type RightsCard,
-  type VerificationInput,
-} from '@geomix/shared';
+import { pointListQueryString, type PointListQuery, type RightsCard } from '@geomix/shared';
 import { authorizedRequest, type Envelope } from './api';
 import type { SessionStorageLike } from './session';
 
@@ -44,16 +39,6 @@ export type RightsView = {
   models: Array<{ key: string; label: string; count: number }>;
 };
 
-export type VerificationView = {
-  companyName: string;
-  creditCode: string;
-  contact: string;
-  phone: string;
-  status: string;
-  placeholder: boolean;
-  updatedAt: string;
-};
-
 export class AccountApiError extends Error {
   constructor(
     readonly code: number,
@@ -89,17 +74,6 @@ export function httpDownloadPoints(
 
 export function httpRights(storage: SessionStorageLike): Promise<RightsView> {
   return readJson(storage, 'GET', '/me/rights');
-}
-
-export function httpVerification(storage: SessionStorageLike): Promise<VerificationView | null> {
-  return readJson(storage, 'GET', '/me/verification');
-}
-
-export function httpSubmitVerification(
-  storage: SessionStorageLike,
-  input: VerificationInput,
-): Promise<VerificationView> {
-  return readJson(storage, 'POST', '/me/verification', input);
 }
 
 export async function httpAnnouncements(storage: SessionStorageLike): Promise<string[]> {

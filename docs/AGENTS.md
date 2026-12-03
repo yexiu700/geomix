@@ -126,8 +126,8 @@ pnpm test       # turbo run test（各包 Vitest 单元测试）
 | 在 `components/` 调用 `URL.revokeObjectURL(...)`                                                                                                                                                                        | `triggerBlobDownload(...)`（`lib/ux-foundation.ts`），统一挂 DOM 触发并延迟释放                                                |
 | 对 ISO 时间做 `.replace('T', ' ').slice(0, 16)` / `.expiresAt.slice(0, 10)` 等 UTC 切片                                                                                                                                 | `formatShanghaiDateTime` / `formatShanghaiDate` / `parseShanghaiDateTimeLocal`（`@geomix/shared`，固定 `Asia/Shanghai` UTC+8） |
 | 文案包含内部研发黑话（如 `影子计费`、`零拷贝`、`检索适配器`、`复刻落库状态`、`已落库查看`、`切分向量索引`、`整段注入`、`切片向量化`、`含手工槽位·不入随机池`、`模型收录计数留到后续模块`）或 `placeholder="名称或备注"` | 使用 `UX_TERMS` 与 `replaceUxJargon`（`@geomix/shared`），写业务语义清晰的占位符                                               |
-| 在标签标题、副标题、提示语中暴露裸 CUID                                                                                                                                                                                 | 使用 `isOpaqueEntityId`、`sanitizeEntityTitleSegment`、`formatShortDisplayId` 与 `useSyncTabTitle`                             |
-| 业务列表页手写 `gm-crud-toolbar` 类或传入 `toolbarOrder="default"`                                                                                                                                                      | 统一使用 `<CrudTable>` 或 `<CrudToolbar>`（创建前置顺序：`[主创建] -> [刷新] -> [删除] -> [extraLeft]`）                       |
+| 在标签标题、副标题、提示语中暴露裸 CUID                                                                                                                                                                                 | 使用 `isOpaqueEntityId`、`sanitizeEntityTitleSegment` 与 `formatShortDisplayId`                                                |
+| 业务列表页手写 `gm-crud-toolbar` 类或传入 `toolbarOrder="default"`                                                                                                                                                      | 统一禁止手写 `gm-crud-toolbar` 或 `toolbarOrder="default"`（使用 `components/ui` 原语）                                         |
 | 在 `apps/web/lib/*` 重复定义私有的 `function unwrap`                                                                                                                                                                    | 复用 `unwrapEnvelope` / `createEnvelopeUnwrapper` / `GatewayApiError`（`apps/web/lib/envelope.ts`）                            |
 
 #### C. 必用前端底座工具
@@ -136,7 +136,6 @@ pnpm test       # turbo run test（各包 Vitest 单元测试）
 - **API 客户端与 SSE 流**：v1/v2 接口统一走 [`apps/web/lib/api.ts`](../apps/web/lib/api.ts)（`apiBase()` / `apiV2Base()` 自动刷新令牌）；流式成稿统一使用 [`streamSsePost`](../apps/web/lib/sse.ts)。
 - **任务轮询**：使用 [`useTaskPolling`](../apps/web/lib/use-task-polling.ts)（传入 `active` 控制启停，内置 `inFlightRef` 防止慢请求重叠）。
 - **跨视图新鲜度同步**：使用 [`useTabFreshness`](../apps/web/lib/tab-freshness.ts) 订阅数据域（`brands` / `brand-facts` / `brand-media` / `visibility-runs` / `briefs` / `articles` / `publish-records` / `points`），写操作成功后调用 `invalidateFreshness(...domains)`。
-- **暗黑原生 `<select>` 样式**：复用 [`NATIVE_SELECT_STYLE` / `COMPACT_SELECT_STYLE`](../apps/web/lib/select-styles.ts)。
 - **ESC 浮层保护**：在自定义弹窗监听 `Escape` 时先检查 `hasOpenFloatingOverlay()`（`lib/ux-foundation.ts`），避免误关底层弹窗。
 
 #### D. 技术栈锁定、Sonar Ink 暗色主题与 DOM 契约
@@ -190,7 +189,7 @@ pnpm test       # turbo run test（各包 Vitest 单元测试）
    - `*-helpers.ts` + `*-helpers.spec.ts`：纯数据映射、筛选、校验、导出转换函数；
    - `*-modal.tsx` / `*-drawer.tsx` / `*-tab.tsx` / `*-pane.tsx`：高内聚弹窗、抽屉与子面板；
    - `use-*.ts`：需要复用的局部状态或数据钩子。
-3. **接入统一底座**：`useWorkspaceStore`、`unwrapEnvelope`、`streamSsePost`、`useUxFeedback`、`triggerBlobDownload`、`CrudTable`/`CrudToolbar`、`useTaskPolling`、`useTabFreshness`、`NATIVE_SELECT_STYLE`、`formatShanghaiDateTime`。
+3. **接入统一底座**：`useWorkspaceStore`、`unwrapEnvelope`、`streamSsePost`、`useUxFeedback`、`triggerBlobDownload`、`useTaskPolling`、`useTabFreshness`、`formatShanghaiDateTime`。
 4. 跑单页测试与守卫测试：
    ```bash
    pnpm --filter @geomix/web test lib/ux-foundation-guard.spec.ts <your-spec>

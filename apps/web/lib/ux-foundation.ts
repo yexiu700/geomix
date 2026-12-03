@@ -1,9 +1,5 @@
 'use client';
 
-import { useEffect } from 'react';
-
-export { CrudToolbar, type CrudToolbarProps } from '../components/crud/crud-toolbar';
-
 export {
   UX_TERMS,
   UX_TIMEZONE,
@@ -103,29 +99,4 @@ export function hasOpenFloatingOverlay(excludedModalWrap?: Element): boolean {
     return true;
   }
   return false;
-}
-
-export type TabTitleAction = { type: 'retitle'; id: string; title: string };
-
-/**
- * 当详情页或带筛选参数的页面加载出可读的业务实体名称后，
- * 自动同步更新页面标题或回调，彻底消除 CUID 暴露。
- */
-export function useSyncTabTitle(
-  tabId: string | undefined,
-  currentTitle: string,
-  resolvedTitle: string | null | undefined,
-  onDispatch?: (action: TabTitleAction) => void,
-): void {
-  useEffect(() => {
-    const next = resolvedTitle?.trim();
-    if (!next || next === currentTitle) return;
-    if (tabId && onDispatch && currentTitle.includes('·')) {
-      onDispatch({ type: 'retitle', id: tabId, title: next });
-      return;
-    }
-    if (typeof document !== 'undefined' && !onDispatch) {
-      document.title = next;
-    }
-  }, [tabId, currentTitle, resolvedTitle, onDispatch]);
 }

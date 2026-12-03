@@ -6,7 +6,6 @@ import { AuthModule } from './auth/auth.module';
 import { BillingModule } from './billing/billing.module';
 import { BrandsModule } from './brands/brands.module';
 import { BriefsModule } from './briefs/briefs.module';
-import { DashboardModule } from './dashboard/dashboard.module';
 import { DistributionModule } from './distribution/distribution.module';
 import { ExtensionModule } from './extension/extension.module';
 import { HealthController } from './health/health.controller';
@@ -31,7 +30,6 @@ import { VisibilityModule } from './visibility/visibility.module';
     AdaptersModule,
     QueueModule.forApi(),
     BrandsModule,
-    DashboardModule,
     VisibilityModule,
     BriefsModule,
     StudioModule,

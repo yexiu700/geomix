@@ -41,8 +41,7 @@ GeoMix 是一个基于 TypeScript Monorepo 的多租户 **GEO（Generative Engin
   - 禁止 `Modal.confirm(...)` → 用 `useUxFeedback().confirm(...)`。
   - 禁止 `URL.revokeObjectURL(...)` → 用 `triggerBlobDownload(...)`。
   - 禁止手写 UTC 字符串切片格式化时间 → 用 `@geomix/shared` 的 `formatShanghaiDateTime` / `formatShanghaiDate` / `parseShanghaiDateTimeLocal`。
-  - 禁止在组件中出现禁用研发黑话与 `placeholder="名称或备注"`，禁止向用户暴露裸 CUID（用 `UX_TERMS`、`isOpaqueEntityId`、`useSyncTabTitle`）。
-  - 列表页工具栏必须复用 `<CrudTable>` / `<CrudToolbar>` 创建前置顺序，禁止手写 `gm-crud-toolbar` 或 `toolbarOrder="default"`。
+  - 禁止在组件中出现禁用研发黑话与 `placeholder="名称或备注"`，禁止向用户暴露裸 CUID（用 `UX_TERMS`、`isOpaqueEntityId`、`formatShortDisplayId`）。
   - 禁止在 `apps/web/lib/*` 重复定义 `function unwrap` → 复用 `apps/web/lib/envelope.ts`。
   - 轮询用 `useTaskPolling`（防重叠、按 `active` 启停），跨区刷新同步用 `useTabFreshness` / `invalidateFreshness`。
 - **`@geomix/web` 路由与样式**：控制台为极简 6 工作区路由（`/home`、`/brands`、`/visibility`、`/studio`、`/publish`、`/account`），`app/(console)/**/page.tsx` 导出 `metadata` 并直接渲染各自工作区组件作为 `ConsoleLayout` → `ConsoleShell` → `ShellFrame` 的 `children`；全局品牌与双市场（`CN` / `GLOBAL`）上下文由 `lib/workspace-store.ts` 管理并与 `?brandId=&market=` 同步；不引入 Tailwind / ProComponents / React Query / ECharts；使用 `var(--gm-*)` / `GM.*` 令牌，锁定既有 `aria-label` 与 `data-testid` 不变；页面可见文案、主按钮与 `> 8` 字说明遵循 [极简交互规范（docs/极简交互规范.md）](./docs/极简交互规范.md)。

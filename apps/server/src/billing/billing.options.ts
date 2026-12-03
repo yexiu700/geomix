@@ -2,7 +2,6 @@ import type { BillingMode } from '@geomix/shared';
 import type { ActiveJobRef } from '@geomix/shared';
 
 export const BILLING_OPTIONS = Symbol('BILLING_OPTIONS');
-export const RECONCILE_INTERVAL_MS = Symbol('RECONCILE_INTERVAL_MS');
 
 export type ActiveJobProbe = (ref: ActiveJobRef) => boolean | Promise<boolean>;
 
