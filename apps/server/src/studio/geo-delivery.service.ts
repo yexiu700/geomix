@@ -7,6 +7,7 @@ import {
   buildSingleDocxBytes,
   computeWilsonInterval,
   evaluateGeoArticle,
+  filterRelevantFanOutQueries,
   htmlToExportDocument,
   htmlToExportMarkdown,
   isEngineAllowedForMarket,
@@ -242,6 +243,11 @@ export class GeoDeliveryService {
     );
     const resolvedLineName = resolveProductLineLocalName(articleProductLine, market);
 
+    const filteredFanOuts = filterRelevantFanOutQueries(evalFanOuts, article.targetPrompt, {
+      brandName: article.brandMarket.localBrandName,
+      category: effectiveCategory,
+    });
+
     const evaluation = evaluateGeoArticle({
       market,
       locale: article.targetLocale || article.brandMarket.locale,
@@ -253,7 +259,7 @@ export class GeoDeliveryService {
       title: evalTitle,
       targetPrompt: article.targetPrompt,
       contentMarkdown: evalMarkdown,
-      targetFanOuts: evalFanOuts,
+      targetFanOuts: filteredFanOuts,
       matchedFactIds,
       brandFactTexts,
       complianceFlags: normalizeComplianceFlags(article.complianceFlags),

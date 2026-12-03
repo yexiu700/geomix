@@ -9,6 +9,7 @@ import {
 } from './brands';
 import { findCnLingeringSuperlatives, type GeoComplianceFlag } from './compliance';
 import {
+  extractEmptyMarkdownLinks,
   extractMissingFactSlots,
   markdownToSanitizedHtml,
   stripHtmlTagsLinear,
@@ -17,6 +18,7 @@ import {
   type GeoRecipe,
   type GeoTargetFormat,
 } from './geo-studio';
+import { getLocaleMeta, resolveEffectiveLocale } from './locales';
 import {
   VISIBILITY_ENGINE_KEYS,
   VISIBILITY_ENGINE_LABELS,
@@ -3291,6 +3293,9 @@ const AI_CLICHE_PATTERNS: ReadonlyArray<{ pattern: RegExp; label: string }> = [
 ];
 
 const LEGACY_PLACEHOLDER_RE = /\{训练词占位符\}|\{转化词占位符\}|【品牌\d+】/;
+const MANUAL_HEDGE_RE =
+  /\b(?:check|consult|use|refer\s+to|see)\s+(?:the|your)\s+(?:user\s+)?manual\b|请?(?:查看|查阅|参考|核对)(?:产品|设备|官方)?说明书|以(?:官方)?说明书为准/gi;
+const LATIN_FULLWIDTH_PUNCT_RE = /[（），。、；：！？【】《》「」『』［］]/;
 const GFM_DIVIDER_CELL_RE = /^[ \t]*:?-{3,}:?[ \t]*$/;
 
 function isGfmTableDividerLine(line: string): boolean {
@@ -4454,6 +4459,28 @@ export function evaluateGeoArticle(input: EvaluateGeoArticleInput): GeoEvaluatio
   if (LEGACY_PLACEHOLDER_RE.test(md)) {
     deAiScore -= 6;
     deAiHints.push('检测到遗留占位符残留，请清理后发布');
+  }
+  const emptyLinks = extractEmptyMarkdownLinks(md);
+  if (emptyLinks.length > 0) {
+    deAiScore -= Math.min(8, emptyLinks.length * 5);
+    deAiHints.push(
+      `检测到 ${emptyLinks.length} 处空链接或占位死链（如 ${emptyLinks[0]!.raw}），请补全有效 URL 或转为纯文本`,
+    );
+  }
+  const manualHedgeMatches = md.match(MANUAL_HEDGE_RE) ?? [];
+  if (manualHedgeMatches.length >= 3) {
+    deAiScore -= Math.min(5, (manualHedgeMatches.length - 2) * 2);
+    deAiHints.push(
+      `正文出现 ${manualHedgeMatches.length} 处“查阅说明书”类免责套话，建议直接给出明确操作结论以提升 E-E-A-T`,
+    );
+  }
+  const effectiveLocale = resolveEffectiveLocale(input.locale, market);
+  if (
+    getLocaleMeta(effectiveLocale).scriptFamily === 'LATIN' &&
+    LATIN_FULLWIDTH_PUNCT_RE.test(md)
+  ) {
+    deAiScore -= 3;
+    deAiHints.push('海外拉丁语系正文检测到全角中文标点（如 （）、，。；：），请替换为半角英文标点');
   }
   const matchedCliches = AI_CLICHE_PATTERNS.filter((c) => c.pattern.test(md));
   if (matchedCliches.length > 0) {

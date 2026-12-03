@@ -9,7 +9,12 @@ import {
 } from './ai-taste';
 import { BRAND_ID_PATTERN, GEO_MARKETS, type GeoMarket } from './brands';
 import type { GeoComplianceFlag } from './compliance';
-import { SUPPORTED_LOCALE_CODES, type SupportedLocale } from './locales';
+import {
+  SUPPORTED_LOCALE_CODES,
+  normalizeLatinFullwidthPunctuation,
+  resolveEffectiveLocale,
+  type SupportedLocale,
+} from './locales';
 import type { TaskStatusName } from './task-status';
 
 /**
@@ -976,14 +981,346 @@ export function stripInlineJsonLdBlocks(markdown: string): string {
   return out;
 }
 
+export type EmptyMarkdownLink = {
+  raw: string;
+  label: string;
+  destination: string;
+  line: number;
+};
+
+const EMPTY_LINK_PLACEHOLDER_DESTS = new Set([
+  'url',
+  'link',
+  'href',
+  'tbd',
+  'todo',
+  'placeholder',
+  'insert-url',
+  'insert-link',
+  'insert-url-here',
+  'your-link',
+  'your-url',
+  'add-link',
+  'none',
+  'n/a',
+  'example',
+]);
+
+const MISSING_FACT_LINK_LABEL_RE = /^(?:待补充|TBD|To be verified)(?:[:：]\s*[^\n]{0,120})?$/i;
+
+const VALID_HTTPS_LINK_URL_RE =
+  /^https:\/\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?:[:/?#][^\s"'<>]*)?$/i;
+
+const VALID_IMAGE_HTTP_URL_RE =
+  /^https?:\/\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+|(?::\d+))(?:[:/?#][^\s"'<>]*)?$/i;
+
+const VALID_INPAGE_ANCHOR_RE = /^#[a-z0-9\u4e00-\u9fff][a-z0-9\u4e00-\u9fff._-]{0,120}$/i;
+
+function extractMarkdownDestinationUrl(rawDest: string): string {
+  const trimmed = rawDest.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('<')) {
+    const closeAngle = trimmed.indexOf('>');
+    if (closeAngle >= 0) {
+      return trimmed.slice(1, closeAngle).trim();
+    }
+  }
+  const titled = /^([^\s]+)[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*')$/.exec(trimmed);
+  if (titled) {
+    return titled[1] ?? '';
+  }
+  return trimmed;
+}
+
+function isEmptyOrPlaceholderMarkdownDest(rawDest: string): boolean {
+  const url = extractMarkdownDestinationUrl(rawDest).trim();
+  if (!url) return true;
+  if (url === '#') return true;
+  const lower = url.toLowerCase();
+  if (lower === 'http://' || lower === 'https://') return true;
+  return EMPTY_LINK_PLACEHOLDER_DESTS.has(lower);
+}
+
+function isPreservableMarkdownLinkDest(rawDest: string): boolean {
+  const url = extractMarkdownDestinationUrl(rawDest).trim();
+  if (!url || url.length > 2048 || /[\u0000-\u001f\u007f\s"'<>]/.test(url)) return false;
+  if (VALID_HTTPS_LINK_URL_RE.test(url)) return true;
+  if (url.startsWith('/') && url.length >= 2 && !url.startsWith('//') && !url.startsWith('/\\')) {
+    return true;
+  }
+  if (VALID_INPAGE_ANCHOR_RE.test(url)) return true;
+  return false;
+}
+
+function isPreservableMarkdownImageDest(rawDest: string): boolean {
+  const url = extractMarkdownDestinationUrl(rawDest).trim();
+  if (!url || url.length > 2048 || /[\u0000-\u001f\u007f\s"'<>]/.test(url)) return false;
+  if (VALID_IMAGE_HTTP_URL_RE.test(url)) return true;
+  if (url.startsWith('/') && url.length >= 2 && !url.startsWith('//') && !url.startsWith('/\\')) {
+    return true;
+  }
+  return false;
+}
+
+type ScannedMarkdownLinkToken = {
+  isImage: boolean;
+  start: number;
+  end: number;
+  raw: string;
+  label: string;
+  rawDest: string;
+};
+
+function scanNonCodeSegmentMarkdownLinks(segment: string): ScannedMarkdownLinkToken[] {
+  if (!segment.includes('[') || !segment.includes('(')) return [];
+  const len = segment.length;
+  const matchBracket = new Int32Array(len).fill(-1);
+  const matchParen = new Int32Array(len).fill(-1);
+  const bracketStack: number[] = [];
+  const parenStack: number[] = [];
+
+  for (let p = 0; p < len; p += 1) {
+    const ch = segment[p];
+    if (ch === '\\' && p + 1 < len) {
+      p += 1;
+      continue;
+    }
+    if (ch === '[') {
+      bracketStack.push(p);
+    } else if (ch === ']') {
+      if (bracketStack.length > 0) {
+        matchBracket[bracketStack.pop()!] = p;
+      }
+    } else if (ch === '(') {
+      parenStack.push(p);
+    } else if (ch === ')') {
+      if (parenStack.length > 0) {
+        matchParen[parenStack.pop()!] = p;
+      }
+    }
+  }
+
+  const tokens: ScannedMarkdownLinkToken[] = [];
+  let i = 0;
+  while (i < len) {
+    const isImage = segment[i] === '!' && i + 1 < len && segment[i + 1] === '[';
+    const isLink = !isImage && segment[i] === '[';
+    if (!isImage && !isLink) {
+      i += 1;
+      continue;
+    }
+    const bracketPos = isImage ? i + 1 : i;
+    const closeBracket = matchBracket[bracketPos] ?? -1;
+    if (closeBracket >= 0 && closeBracket + 1 < len && segment[closeBracket + 1] === '(') {
+      const closeParen = matchParen[closeBracket + 1] ?? -1;
+      if (closeParen >= 0) {
+        tokens.push({
+          isImage,
+          start: i,
+          end: closeParen + 1,
+          raw: segment.slice(i, closeParen + 1),
+          label: segment.slice(bracketPos + 1, closeBracket),
+          rawDest: segment.slice(closeBracket + 2, closeParen),
+        });
+        i = closeParen + 1;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return tokens;
+}
+
+function splitInlineCodeSegments(line: string): Array<{ isCode: boolean; text: string }> {
+  if (!line.includes('`')) return [{ isCode: false, text: line }];
+  const out: Array<{ isCode: boolean; text: string }> = [];
+  const len = line.length;
+  let plainStart = 0;
+  let i = 0;
+
+  while (i < len) {
+    if (line[i] !== '`') {
+      i += 1;
+      continue;
+    }
+    let tickCount = 1;
+    while (i + tickCount < len && line[i + tickCount] === '`') {
+      tickCount += 1;
+    }
+    const opener = '`'.repeat(tickCount);
+    const closePos = line.indexOf(opener, i + tickCount);
+    if (closePos < 0) {
+      i += tickCount;
+      continue;
+    }
+    if (i > plainStart) {
+      out.push({ isCode: false, text: line.slice(plainStart, i) });
+    }
+    const endPos = closePos + tickCount;
+    out.push({ isCode: true, text: line.slice(i, endPos) });
+    i = endPos;
+    plainStart = endPos;
+  }
+  if (plainStart < len) {
+    out.push({ isCode: false, text: line.slice(plainStart) });
+  }
+  return out;
+}
+
+/**
+ * 线性 O(N) 扫描 Markdown 正文中的空链接与占位死链（如 `[Apple guide]()`、`[ARZOPA](#)`、`[Guide](TBD)`、`![]()`），
+ * 自动跳过围栏代码块与行内代码片段，避免 ReDoS 与误报。
+ */
+export function extractEmptyMarkdownLinks(markdown: string): EmptyMarkdownLink[] {
+  if (!markdown || !markdown.includes('[')) return [];
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const results: EmptyMarkdownLink[] = [];
+  let inFence = false;
+  let fenceChar = '';
+
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+    const line = lines[lineIdx] ?? '';
+    const trimmed = line.trim();
+    if (!inFence && (trimmed.startsWith('```') || trimmed.startsWith('~~~'))) {
+      inFence = true;
+      fenceChar = trimmed.slice(0, 3);
+      continue;
+    }
+    if (inFence) {
+      if (trimmed.startsWith(fenceChar)) {
+        inFence = false;
+        fenceChar = '';
+      }
+      continue;
+    }
+
+    for (const seg of splitInlineCodeSegments(line)) {
+      if (seg.isCode) continue;
+      for (const tok of scanNonCodeSegmentMarkdownLinks(seg.text)) {
+        if (isEmptyOrPlaceholderMarkdownDest(tok.rawDest)) {
+          results.push({
+            raw: tok.raw,
+            label: tok.label.trim(),
+            destination: tok.rawDest.trim(),
+            line: lineIdx + 1,
+          });
+        }
+      }
+    }
+  }
+  return results;
+}
+
+function maskAndSanitizeArticleMarkdownLinks(markdown: string): {
+  masked: string;
+  sentinels: Array<{ key: string; value: string }>;
+} {
+  let sentinelPrefix = '__GM_MDTOK_';
+  while (markdown.includes(sentinelPrefix)) {
+    sentinelPrefix += 'X';
+  }
+  const sentinels: Array<{ key: string; value: string }> = [];
+  const pushSentinel = (value: string): string => {
+    const key = `${sentinelPrefix}${sentinels.length}__`;
+    sentinels.push({ key, value });
+    return key;
+  };
+
+  const lines = markdown.split('\n');
+  const outLines: string[] = [];
+  let inFence = false;
+  let fenceChar = '';
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!inFence && (trimmed.startsWith('```') || trimmed.startsWith('~~~'))) {
+      inFence = true;
+      fenceChar = trimmed.slice(0, 3);
+      outLines.push(pushSentinel(line));
+      continue;
+    }
+    if (inFence) {
+      outLines.push(pushSentinel(line));
+      if (trimmed.startsWith(fenceChar)) {
+        inFence = false;
+        fenceChar = '';
+      }
+      continue;
+    }
+
+    const rebuiltSegs = splitInlineCodeSegments(line).map((seg) => {
+      if (seg.isCode) {
+        return pushSentinel(seg.text);
+      }
+      const tokens = scanNonCodeSegmentMarkdownLinks(seg.text);
+      if (tokens.length === 0) return seg.text;
+
+      let out = '';
+      let cursor = 0;
+      for (const tok of tokens) {
+        out += seg.text.slice(cursor, tok.start);
+        cursor = tok.end;
+
+        if (tok.isImage) {
+          if (isPreservableMarkdownImageDest(tok.rawDest)) {
+            out += pushSentinel(tok.raw);
+          }
+          continue;
+        }
+
+        const trimmedLabel = tok.label.trim();
+        if (MISSING_FACT_LINK_LABEL_RE.test(trimmedLabel)) {
+          out += `[${trimmedLabel}]`;
+          continue;
+        }
+
+        if (isPreservableMarkdownLinkDest(tok.rawDest)) {
+          out += pushSentinel(tok.raw);
+        } else {
+          // Empty, placeholder, unsafe, or non-HTTPS link: downgrade cleanly to plain anchor text.
+          // Preserve any valid nested image inside the downgraded anchor.
+          const nestedImages = scanNonCodeSegmentMarkdownLinks(tok.label).filter(
+            (n) => n.isImage && isPreservableMarkdownImageDest(n.rawDest),
+          );
+          if (nestedImages.length > 0) {
+            let nestedOut = '';
+            let nestedCursor = 0;
+            for (const img of nestedImages) {
+              nestedOut += tok.label.slice(nestedCursor, img.start);
+              nestedOut += pushSentinel(img.raw);
+              nestedCursor = img.end;
+            }
+            nestedOut += tok.label.slice(nestedCursor);
+            out += nestedOut.trim();
+          } else {
+            out += trimmedLabel;
+          }
+        }
+      }
+      out += seg.text.slice(cursor);
+      return out;
+    });
+
+    outLines.push(rebuiltSegs.join(''));
+  }
+
+  return { masked: outLines.join('\n'), sentinels };
+}
+
 /**
  * 正文后处理：去开头客套话与重复一级标题、去正文内联误输出的 JSON-LD 脚本块、
- * 去手机号/固话/微信号/外部裸网址（保留 Markdown 图片链接）、
- * 按市场补齐二级标题与 FAQ、转白名单 HTML。
+ * 保留合法 https/相对路径 Markdown 链接与图片（将空链/占位链/不安全链接降级为纯文本）、
+ * 去手机号/固话/微信号/孤立裸网址、拉丁语系全角标点规整、按市场补齐二级标题与 FAQ、转白名单 HTML。
  */
 export function postProcessArticleMarkdown(
   rawMarkdown: string,
-  context?: { question?: string; mainKeyword?: string; brand?: string; market?: GeoMarket },
+  context?: {
+    question?: string;
+    mainKeyword?: string;
+    brand?: string;
+    market?: GeoMarket;
+    locale?: SupportedLocale | string;
+  },
 ): {
   cleanedMarkdown: string;
   contentHtml: string;
@@ -991,6 +1328,7 @@ export function postProcessArticleMarkdown(
   charCount: number;
 } {
   const market: GeoMarket = context?.market === 'GLOBAL' ? 'GLOBAL' : 'CN';
+  const effectiveLocale = resolveEffectiveLocale(context?.locale, market);
   let md = rawMarkdown.replace(/\r\n?/g, '\n').trim();
   const fenced = /^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i.exec(md);
   if (fenced) {
@@ -1003,15 +1341,11 @@ export function postProcessArticleMarkdown(
     md = next;
   }
 
-  // Mask Markdown images ![alt](url) so URL_PATTERN does not strip product/inline images.
-  const preservedImages: string[] = [];
-  md = md.replace(/!\[[^\]]*\]\((?:https?:\/\/|\/)[^)\s]+\)/gi, (imgToken) => {
-    const key = `__GM_IMG_${preservedImages.length}__`;
-    preservedImages.push(imgToken);
-    return key;
-  });
+  // Mask valid Markdown images, valid https/relative links, and code blocks before stripping bare URLs.
+  // Empty/placeholder/unsafe Markdown links (e.g. [Apple guide](), [Brand](#)) are downgraded to plain text.
+  const { masked, sentinels } = maskAndSanitizeArticleMarkdownLinks(md);
 
-  md = md
+  md = masked
     .split('\n')
     .filter((line) => !KB_PROMPT_WRAPPER_LINE_PATTERNS.some((re) => re.test(line.trim())))
     .join('\n')
@@ -1026,10 +1360,12 @@ export function postProcessArticleMarkdown(
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
-  for (let i = 0; i < preservedImages.length; i += 1) {
-    md = md.replaceAll(`__GM_IMG_${i}__`, preservedImages[i]!);
+  for (let i = 0; i < sentinels.length; i += 1) {
+    const entry = sentinels[i]!;
+    md = md.replaceAll(entry.key, entry.value);
   }
   md = stripModelResidue(md);
+  md = normalizeLatinFullwidthPunctuation(md, effectiveLocale);
 
   if (!/^##\s+/m.test(md)) {
     const heading =
@@ -1043,7 +1379,8 @@ export function postProcessArticleMarkdown(
     md = `${heading}\n\n${md}`;
   }
 
-  if (!/FAQ|常见问题|Frequently Asked Questions/i.test(md)) {
+  const faqProbeText = md.replace(URL_PATTERN, '');
+  if (!/FAQ|常见问题|Frequently Asked Questions/i.test(faqProbeText)) {
     if (market === 'GLOBAL') {
       const q =
         context?.question?.trim() || 'What key metrics should buyers evaluate before deciding?';

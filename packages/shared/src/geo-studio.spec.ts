@@ -347,4 +347,83 @@ describe('geo-studio v2 contracts and extracted markdown helpers', () => {
     expect(Array.from(trimmed).length).toBeGreaterThanOrEqual(60);
     expect(Array.from(trimmed).length).toBeLessThanOrEqual(80);
   });
+
+  it('Option A: preserves valid https/relative Markdown links while stripping bare URLs, downgrading empty/unsafe links, and normalizing Latin full-width punctuation', async () => {
+    const { extractEmptyMarkdownLinks } = await import('./geo-studio');
+
+    const raw = [
+      '## Setup Requirements',
+      '',
+      'For high-resolution displays, [Apple’s USB-C support guide](https://support.apple.com/en-us/105099) recommends USB 3.1+ cables, and [Wikipedia](https://en.wikipedia.org/wiki/USB-C_(connector)) details Alt Mode.',
+      'Compare our 60 Hz panel [ARZOPA Z1RC](/products/z1rc) or see [Broken Empty]() and [Placeholder Hash](#) and [TBD Link](TBD) and [Bad JS](javascript:alert(1)) and [Insecure](http://legacy.example/old) and []().',
+      'Bare spam URL https://spam.example/promo should still be stripped.',
+      'Unwrapped slot: [TBD: standby power](#faq) and valid image ![Diagram](https://cdn.example.com/wire.png) and broken ![Empty]().',
+      'Negotiated signal: 1080p（1920×1080）@ 60Hz，aspect ratio 16：9。',
+      'Keep inline code `[keep-in-code]()` untouched.',
+      '',
+      '## Frequently Asked Questions (FAQ)',
+      '**Q: Does it work?**',
+      'A: Yes.',
+    ].join('\n');
+
+    const processed = postProcessArticleMarkdown(raw, {
+      market: 'GLOBAL',
+      locale: 'en-US',
+      brand: 'ARZOPA',
+      question: 'How to connect iPhone 16 to portable monitor',
+    });
+
+    // Valid https & relative links + images preserved
+    expect(processed.cleanedMarkdown).toContain(
+      '[Apple’s USB-C support guide](https://support.apple.com/en-us/105099)',
+    );
+    expect(processed.cleanedMarkdown).toContain(
+      '[Wikipedia](https://en.wikipedia.org/wiki/USB-C_(connector))',
+    );
+    expect(processed.cleanedMarkdown).toContain('[ARZOPA Z1RC](/products/z1rc)');
+    expect(processed.cleanedMarkdown).toContain('![Diagram](https://cdn.example.com/wire.png)');
+
+    // Bare URL stripped, empty/placeholder/unsafe/non-https links downgraded cleanly to plain text
+    expect(processed.cleanedMarkdown).not.toContain('https://spam.example/promo');
+    expect(processed.cleanedMarkdown).not.toContain('[]()');
+    expect(processed.cleanedMarkdown).not.toContain('[Broken Empty]()');
+    expect(processed.cleanedMarkdown).toContain('Broken Empty');
+    expect(processed.cleanedMarkdown).not.toContain('[Placeholder Hash](#)');
+    expect(processed.cleanedMarkdown).toContain('Placeholder Hash');
+    expect(processed.cleanedMarkdown).not.toContain('[TBD Link](TBD)');
+    expect(processed.cleanedMarkdown).toContain('TBD Link');
+    expect(processed.cleanedMarkdown).not.toContain('javascript:');
+    expect(processed.cleanedMarkdown).not.toContain('http://legacy.example/old');
+    expect(processed.cleanedMarkdown).not.toContain('![Empty]()');
+
+    // Missing-fact capsule unwrapped without (#faq)
+    expect(processed.cleanedMarkdown).toContain('[TBD: standby power]');
+    expect(processed.cleanedMarkdown).not.toContain('[TBD: standby power](#faq)');
+
+    // Latin full-width punctuation normalized to ASCII
+    expect(processed.cleanedMarkdown).toContain('1080p (1920×1080) @ 60Hz, aspect ratio 16:9.');
+    expect(processed.cleanedMarkdown).not.toMatch(/[（），。；：]/);
+
+    // Inline code untouched
+    expect(processed.cleanedMarkdown).toContain('`[keep-in-code]()`');
+
+    // extractEmptyMarkdownLinks catches empty/placeholder links with exact line numbers while ignoring code & valid links
+    const detected = extractEmptyMarkdownLinks(
+      [
+        'Line 1: [Apple guide](https://support.apple.com/en-us/105099)',
+        'Line 2: [Apple guide]() and [ARZOPA Z1RC](#)',
+        'Line 3: `[ignored-in-code]()` and [Draft](TBD)',
+        '```md',
+        '[ignored-in-fence]()',
+        '```',
+        'Line 7: ![MissingChart]()',
+      ].join('\n'),
+    );
+    expect(detected).toEqual([
+      { raw: '[Apple guide]()', label: 'Apple guide', destination: '', line: 2 },
+      { raw: '[ARZOPA Z1RC](#)', label: 'ARZOPA Z1RC', destination: '#', line: 2 },
+      { raw: '[Draft](TBD)', label: 'Draft', destination: 'TBD', line: 3 },
+      { raw: '![MissingChart]()', label: 'MissingChart', destination: '', line: 7 },
+    ]);
+  });
 });

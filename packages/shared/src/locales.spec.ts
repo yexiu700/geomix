@@ -7,6 +7,7 @@ import {
   detectLocaleLeakage,
   getLocaleMeta,
   isSupportedLocale,
+  normalizeLatinFullwidthPunctuation,
   resolveEffectiveLocale,
   resolveLocaleWritingDirective,
   supportedLocalesForMarket,
@@ -150,5 +151,30 @@ describe('locales.ts — catalog, leakage detection & writing directives', () =>
     }
     // en-US & en-GB share English FAQ heading, remaining 5 locales have distinct headings
     expect(faqHeadings.size).toBeGreaterThanOrEqual(6);
+  });
+
+  it('detects and normalizes full-width CJK punctuation in Latin locales without touching zh-CN, ja-JP, or fenced code', () => {
+    const leakyEn = 'Negotiated output: 1080p（1920×1080）@ 60Hz，ratio 16：9。';
+    const leak = detectLocaleLeakage(leakyEn, 'en-US');
+    expect(leak.leaked).toBe(true);
+    expect(leak.reason).toBe('LATIN_FULLWIDTH_PUNCT_LEAK');
+    expect(leak.samples).toEqual(expect.arrayContaining(['（', '）']));
+
+    const normalized = normalizeLatinFullwidthPunctuation(
+      [leakyEn, '【TBD：power adapter】', '```text', 'keep（code）intact', '```'].join('\n'),
+      'en-US',
+    );
+    expect(normalized).toContain('Negotiated output: 1080p (1920×1080) @ 60Hz, ratio 16:9.');
+    expect(normalized).toContain('[TBD: power adapter]');
+    expect(normalized).toContain('keep（code）intact');
+    expect(detectLocaleLeakage(normalized.split('```')[0]!, 'en-US').leaked).toBe(false);
+
+    // zh-CN and ja-JP full-width punctuation remain untouched
+    const jaText = '解像度は 1080p（1920×1080）に対応しています。';
+    expect(normalizeLatinFullwidthPunctuation(jaText, 'ja-JP')).toBe(jaText);
+    expect(detectLocaleLeakage(jaText, 'ja-JP').leaked).toBe(false);
+    expect(normalizeLatinFullwidthPunctuation('实测（1920×1080）。', 'zh-CN')).toBe(
+      '实测（1920×1080）。',
+    );
   });
 });

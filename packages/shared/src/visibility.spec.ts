@@ -52,6 +52,7 @@ import {
   matchesBrandOrCompetitorDomain,
   matchesDomain,
   matchesVisibilityProfileKeyword,
+  filterRelevantFanOutQueries,
   normalizeCitationUrl,
   normalizeFanOutQueries,
   normalizeShoppingTitleKey,
@@ -1171,6 +1172,37 @@ describe('F10 Fix 1 — normalizeFanOutQueries precision & ReDoS safety', () => 
     expect(res1).toEqual([]);
     expect(res2).toHaveLength(1);
     expect(elapsed).toBeLessThan(200);
+  });
+
+  it('filters cross-device and off-topic PAA queries via filterRelevantFanOutQueries while keeping on-topic and spec fan-outs', () => {
+    const filtered = filterRelevantFanOutQueries(
+      [
+        'Can I use the white USB-C cable that came with my iPhone 16?',
+        'What kind of dongle can I use to connect my laptop to a monitor?',
+        'How to connect PS5 to portable monitor?',
+        'Can I use my iPhone as a PC with a portable monitor?',
+        'USB-C DisplayPort Alt Mode cable',
+        'HDCP Netflix black screen',
+        'How do I descale my espresso machine at home?',
+      ],
+      'How to connect iPhone 16 to portable monitor',
+      { brandName: 'ARZOPA', category: 'Portable Monitor' },
+    );
+
+    expect(filtered).toEqual([
+      'Can I use the white USB-C cable that came with my iPhone 16?',
+      'Can I use my iPhone as a PC with a portable monitor?',
+      'USB-C DisplayPort Alt Mode cable',
+      'HDCP Netflix black screen',
+    ]);
+
+    // Short spec queries remain intact when prompt has no conflicting device
+    expect(
+      filterRelevantFanOutQueries(
+        ['18.5dB noise', '2.5GbE', '功耗对比'],
+        'Best 4-bay quiet home NAS 2026',
+      ),
+    ).toEqual(['18.5dB noise', '2.5GbE', '功耗对比']);
   });
 });
 

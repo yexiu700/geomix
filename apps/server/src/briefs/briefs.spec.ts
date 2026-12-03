@@ -1989,4 +1989,60 @@ describe('BriefsAutoGeneratorService & briefs.mapper unit tests', () => {
     expect(nearMissText).not.toContain('MISSING_DIRECT_ANSWER');
     expect(nearMissText).not.toContain('NEAR_MISS_BOOST');
   });
+
+  it('drops cross-device PAA queries (e.g. laptop dongle) when clustering candidates and synthesizing briefs for an iPhone prompt', () => {
+    const observations: BriefSignalObservation[] = [
+      makeObs({
+        id: 'obs_iphone_1',
+        promptText: 'How to connect iPhone 16 to portable monitor',
+        engine: 'chatgpt',
+        brandMentioned: false,
+        brandPosition: null,
+        brandSentiment: null,
+        fanOutQueries: [
+          'Can I use the white USB-C cable that came with my iPhone 16?',
+          'What kind of dongle can I use to connect my laptop to a monitor?',
+          'iPhone 16 external display 4K 60Hz',
+        ],
+      }),
+    ];
+
+    const candidates = clusterVisibilityRunCandidates({
+      observations,
+      brandName: 'ARZOPA',
+      category: 'Portable Monitor',
+      maxCandidates: 5,
+    });
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]!.targetFanOuts).toEqual([
+      'Can I use the white USB-C cable that came with my iPhone 16?',
+      'iPhone 16 external display 4K 60Hz',
+    ]);
+    expect(candidates[0]!.targetFanOuts.join(' ')).not.toContain('laptop');
+
+    const draft = buildDeterministicBriefDraft({
+      market: 'GLOBAL',
+      brandName: 'ARZOPA',
+      localBrandName: 'ARZOPA',
+      category: 'Portable Monitor',
+      sourceType: 'AUTO_GAP',
+      priorityScore: 95,
+      targetPrompt: 'How to connect iPhone 16 to portable monitor',
+      sourceRunId: 'run_1',
+      sourceObservationIds: ['obs_iphone_1'],
+      sourceCitationUrl: null,
+      sourceCitationTitle: null,
+      competitorFocus: ['ASUS ZenScreen'],
+      targetFanOuts: [
+        'What kind of dongle can I use to connect my laptop to a monitor?',
+        'iPhone 16 portable monitor PD pass-through charging',
+      ],
+      observations,
+      citations: [],
+      ownedDomains: ['arzopa.com'],
+      matchedFacts: [],
+      presentFactSlots: new Set(),
+    });
+    expect(draft.targetFanOuts).toEqual(['iPhone 16 portable monitor PD pass-through charging']);
+  });
 });

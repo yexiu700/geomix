@@ -3901,6 +3901,120 @@ export function assessAnswerTopicRelevance(
   };
 }
 
+export type FanOutRelevanceContext = TopicRelevanceContext & {
+  category?: string;
+};
+
+const FANOUT_HOST_FAMILIES: ReadonlyArray<{ id: string; pattern: RegExp }> = [
+  { id: 'iphone', pattern: /\b(?:iphones?|ios(?:\s+\d+)?)\b|苹果手机/i },
+  { id: 'ipad', pattern: /\b(?:ipads?|ipados)\b/i },
+  {
+    id: 'android_phone',
+    pattern: /\b(?:android|samsung\s+galaxy|google\s+pixel|oneplus)\b|安卓手机|华为手机|小米手机/i,
+  },
+  {
+    id: 'laptop',
+    pattern:
+      /\b(?:laptops?|notebooks?|macbooks?|chromebooks?|thinkpads?|ultrabooks?)\b|笔记本电脑|笔记本/i,
+  },
+  {
+    id: 'desktop',
+    pattern:
+      /\b(?:desktops?|desktop\s+pcs?|imacs?|mac\s+minis?|mac\s+studios?|workstations?)\b|台式机|台式电脑/i,
+  },
+  {
+    id: 'console',
+    pattern:
+      /\b(?:ps5|ps4|playstation|xbox|nintendo\s+switch|steam\s+deck|rog\s+ally)\b|switch(?=便携屏|投屏|主机|底座)|游戏机|掌机/i,
+  },
+  { id: 'tv', pattern: /\b(?:smart\s+tvs?|apple\s+tv|roku|fire\s+tv)\b|电视机|智能电视/i },
+];
+
+const FULL_QUESTION_EN_PREFIX_RE =
+  /^(?:what|how|why|can|does|do|will|is|are|should|which|where|when)\b/i;
+
+function extractHostFamilies(text: string): Set<string> {
+  const found = new Set<string>();
+  for (const family of FANOUT_HOST_FAMILIES) {
+    if (family.pattern.test(text)) {
+      found.add(family.id);
+    }
+  }
+  return found;
+}
+
+function isFullQuestionPaa(query: string): boolean {
+  const trimmed = query.trim();
+  const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+  if (wordCount >= 6 && (trimmed.endsWith('?') || FULL_QUESTION_EN_PREFIX_RE.test(trimmed))) {
+    return true;
+  }
+  const compactLen = trimmed.replace(/\s+/g, '').length;
+  if (compactLen >= 10 && /[？?]$/.test(trimmed) && /[\u4e00-\u9fff]/.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 过滤偏离目标问题核心设备/主题的跑题 Fan-Out / PAA 追问词（如 iPhone 教程混入 laptop dongle 问题），
+ * 同时完整保留合法的短规格拆解词（如 "18.5dB noise"、"2.5GbE"、"功耗对比"）。
+ */
+export function filterRelevantFanOutQueries(
+  queries: readonly string[],
+  promptText: string,
+  context: FanOutRelevanceContext = {},
+): string[] {
+  const normalized = normalizeFanOutQueries(queries, promptText);
+  const safePrompt = typeof promptText === 'string' ? promptText.trim() : '';
+  if (!safePrompt || normalized.length === 0) {
+    return normalized;
+  }
+
+  const promptFamilies = extractHostFamilies(safePrompt);
+  const promptTokens = extractPromptTopicTokens(safePrompt, context);
+  const extraTokens = [
+    context.brandName ?? '',
+    ...(context.brandAliases ?? []),
+    ...(context.competitorNames ?? []),
+    ...(context.category ? extractPromptTopicTokens(context.category) : []),
+  ]
+    .map((t) => t.trim().toLowerCase())
+    .filter((t) => t.length >= 2);
+  const relevanceTokens = [...new Set([...promptTokens, ...extraTokens])];
+
+  return normalized.filter((query) => {
+    // 1. Conflicting device/platform guard: when targetPrompt targets a specific host device (e.g. iPhone 16),
+    // reject queries explicitly targeting a different host family (e.g. laptop, PS5) without mentioning the target host.
+    if (promptFamilies.size > 0) {
+      const qFamilies = extractHostFamilies(query);
+      if (qFamilies.size > 0) {
+        let overlapsPromptFamily = false;
+        for (const fam of qFamilies) {
+          if (promptFamilies.has(fam)) {
+            overlapsPromptFamily = true;
+            break;
+          }
+        }
+        if (!overlapsPromptFamily) {
+          return false;
+        }
+      }
+    }
+
+    // 2. Completely unrelated full-sentence PAA guard: require at least one topic/brand/category token match.
+    if (isFullQuestionPaa(query) && promptTokens.length >= 2 && relevanceTokens.length > 0) {
+      const qLower = query.toLowerCase();
+      const matched = relevanceTokens.some((tok) => doesTokenMatchBody(tok, query, qLower));
+      if (!matched) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+}
+
 export type RawCitationForMetrics = {
   url: string;
   domain?: string | null;

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { GEO_MARKETS, containsCjk, type GeoMarket } from './brands';
 import { scanCnAdLawWarnings, type GeoComplianceFlag } from './compliance';
-import { extractMissingFactSlots } from './geo-studio';
+import { extractEmptyMarkdownLinks, extractMissingFactSlots } from './geo-studio';
 import {
   SUPPORTED_LOCALE_CODES,
   detectLocaleLeakage,
@@ -596,6 +596,7 @@ export type RetestScheduleConfigInput = z.infer<typeof retestScheduleConfigSchem
 /** 11. 发布前硬校验（Preflight）结果 */
 export const PREFLIGHT_ITEM_CODES = [
   'MISSING_FACT_SLOTS',
+  'EMPTY_MARKDOWN_LINK',
   'GLOBAL_CJK_LEAK',
   'COMPLIANCE_BLOCKED',
   'GLOBAL_CLAIM_WARNING',
@@ -1313,12 +1314,70 @@ function formatClaimDetail(hit: GlobalClaimScanHit): string {
   return `[${catLabel}] "${hit.match.matchedText}"（${loc}：${hit.match.excerpt}）`;
 }
 
+const EMPTY_HTML_LINK_PLACEHOLDERS = new Set([
+  '',
+  '#',
+  'url',
+  'link',
+  'href',
+  'tbd',
+  'todo',
+  'placeholder',
+  'insert-url',
+  'insert-link',
+  'insert-url-here',
+  'your-link',
+  'your-url',
+  'add-link',
+  'none',
+  'n/a',
+  'example',
+  'http://',
+  'https://',
+]);
+
+function extractEmptyHtmlLinks(html: string | null | undefined): string[] {
+  if (!html || !html.includes('<')) return [];
+  const lowerHtml = html.toLowerCase();
+  const found: string[] = [];
+  const len = html.length;
+  let i = 0;
+  while (i < len) {
+    const lt = html.indexOf('<', i);
+    if (lt === -1) break;
+    const gt = html.indexOf('>', lt + 1);
+    if (gt === -1) break;
+    const tagContent = html.slice(lt + 1, gt);
+    const openA = /^a(?:\s+([\s\S]*))?$/i.exec(tagContent.trim());
+    if (openA) {
+      const attrs = openA[1] ?? '';
+      const hrefMatch = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(attrs);
+      if (hrefMatch) {
+        const hrefVal = (hrefMatch[1] ?? hrefMatch[2] ?? hrefMatch[3] ?? '').trim();
+        if (EMPTY_HTML_LINK_PLACEHOLDERS.has(hrefVal.toLowerCase())) {
+          const closePos = lowerHtml.indexOf('</a>', gt + 1);
+          const anchorText =
+            closePos > gt ? stripHtmlTagsLinear(html.slice(gt + 1, closePos)).trim() : '';
+          found.push(
+            anchorText
+              ? `<a href="${hrefVal}">${anchorText.slice(0, 48)}</a>`
+              : `<a href="${hrefVal}">`,
+          );
+        }
+      }
+    }
+    i = gt + 1;
+  }
+  return found;
+}
+
 /**
  * 发布前硬校验（Preflight）纯函数：
  * - 硬拦截（blockers）：
  *   1. 未补全事实胶囊（[待补充：…] / [TBD: …] / [To be verified: …]）
- *   2. GLOBAL 市场正文中混入非品牌专有名词的中文字符
- *   3. 严重合规拦截项（severity === 'blocked' / code === 'PROHIBITED_INDUSTRY' 及 GLOBAL 医疗/金融夸大硬阻断词）
+ *   2. 空链接或无效占位链接（如 `[Apple guide]()`、`[Brand](#)`、`<a href="">`）
+ *   3. GLOBAL 市场正文中混入非品牌专有名词的中文字符或拉丁语系全角中文标点
+ *   4. 严重合规拦截项（severity === 'blocked' / code === 'PROHIBITED_INDUSTRY' 及 GLOBAL 医疗/金融夸大硬阻断词）
  * - 软告警（warnings）：
  *   1. GLOBAL 绝对化/无佐证最佳宣称（guaranteed / risk-free / #1 等）
  *   2. GEO 体检得分 < 70
@@ -1350,7 +1409,23 @@ export function evaluateDistributionPreflight(
     });
   }
 
-  // 2. Hard Blocker: Locale-aware CJK/script leakage check (supports ja-JP without false positives)
+  // 2. Hard Blocker: Empty / placeholder Markdown or HTML links (e.g. [Apple guide](), [Brand](#))
+  const emptyMdLinks = extractEmptyMarkdownLinks(input.contentMarkdown ?? '');
+  const emptyHtmlLinks = extractEmptyHtmlLinks(input.variantHtml);
+  const emptyLinkDetails = [
+    ...emptyMdLinks.map((link) => `第 ${link.line} 行：${link.raw}`),
+    ...emptyHtmlLinks.map((raw) => `HTML 正文：${raw}`),
+  ];
+  if (emptyLinkDetails.length > 0) {
+    blockers.push({
+      code: 'EMPTY_MARKDOWN_LINK',
+      severity: 'blocker',
+      message: `检测到 ${emptyLinkDetails.length} 处空链接或占位死链，请补全有效 URL 或转为纯文本后再发布`,
+      details: emptyLinkDetails.slice(0, 10),
+    });
+  }
+
+  // 3. Hard Blocker: Locale-aware CJK/script & Latin full-width punctuation leakage check
   const effectiveLocale = resolveEffectiveLocale(input.targetLocale, input.market);
   if (input.market === 'GLOBAL' || effectiveLocale !== 'zh-CN') {
     const leakage = detectLocaleLeakage(combinedText, effectiveLocale, input.brandNames ?? []);
@@ -1361,7 +1436,9 @@ export function evaluateDistributionPreflight(
         message:
           effectiveLocale === 'ja-JP'
             ? '日语（ja-JP）稿件中检测到疑似简体中文字符或缺失假名特征，请核验修正后再发布'
-            : '海外（GLOBAL）稿件中检测到非品牌专有名词的中文字符，请翻译清理后再发布',
+            : leakage.reason === 'LATIN_FULLWIDTH_PUNCT_LEAK'
+              ? '海外（GLOBAL）拉丁语系稿件中检测到全角中文标点（如 （）、，。；：），请替换为半角英文标点后再发布'
+              : '海外（GLOBAL）稿件中检测到非品牌专有名词的中文字符，请翻译清理后再发布',
         details: leakage.samples,
       });
     }

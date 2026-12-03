@@ -312,6 +312,11 @@ export const PREFLIGHT_CODE_LABELS: Record<
       summary:
         'Publishing is blocked until every [TBD] or unverified slot is backed by a verified fact card.',
     },
+    EMPTY_MARKDOWN_LINK: {
+      title: 'Broken or Empty Link Blocker',
+      summary:
+        'Detected an empty or placeholder Markdown/HTML link (e.g. [text]() or [text](#)); fill a real URL or convert to plain text.',
+    },
     GLOBAL_CJK_LEAK: {
       title: 'CJK Character Leak on GLOBAL Track',
       summary: 'Non-brand CJK characters detected in an English storefront variant.',
@@ -352,6 +357,10 @@ export const PREFLIGHT_CODE_LABELS: Record<
     MISSING_FACT_SLOTS: {
       title: '未补全事实占位槽位',
       summary: '检测到未核验的 [TBD] / [待补充] 占位符，必须补齐品牌事实卡后才允许发布。',
+    },
+    EMPTY_MARKDOWN_LINK: {
+      title: '空链接或占位死链拦截',
+      summary: '检测到空链接或占位锚点（如 []()、[名称](#)），请补全有效网址或改为纯文本后再发布。',
     },
     GLOBAL_CJK_LEAK: {
       title: '海外轨检测到中文残留',
