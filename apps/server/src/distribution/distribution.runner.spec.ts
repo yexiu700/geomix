@@ -106,6 +106,7 @@ type PublishRecordRow = {
 
 function makeRunnerHarness(initial?: {
   task?: Partial<TaskRow>;
+  article?: Record<string, unknown>;
   connection?: Partial<ConnectionRow> | null;
   existingRecords?: PublishRecordRow[];
   connectionsOverride?: ConnectionsService;
@@ -173,6 +174,7 @@ function makeRunnerHarness(initial?: {
     llmsTxtSnippet: '- [Acme Battery](https://blog.acme.example): Verified review',
     tags: ['battery', 'review'],
     status: 'DRAFT',
+    ...(initial?.article ?? {}),
   };
 
   const brandMarket = {
@@ -1003,5 +1005,36 @@ describe('DistributionRunner, QueueProducer & WorkerModule wiring', () => {
     );
     expect(safePayload.extras?.coverImageUrl).toBe('https://cdn.example.com/cover.png');
     expect(safePayload.extras?.targetThreadUrls).toEqual(['https://docs.example.com/thread-1']);
+  });
+
+  it('passes article seoTitle and falls back slug/metaDesc to article SEO metadata when task-level fields are null (#481)', async () => {
+    const h = makeRunnerHarness({
+      task: {
+        variantSlug: null,
+        variantMetaDesc: null,
+        publishAsDraft: true,
+      },
+      article: {
+        id: 'art_seo_1',
+        title: 'Very Long Master Title Exceeding 60 Chars',
+        seoTitle: 'AuraFrame P10 Pro Guide (2026)',
+        metaDescription: 'AuraFrame P10 Pro offers a 10.1-inch IPS display and 64GB local storage.',
+        slug: 'auraframe-p10-pro-guide-2026',
+        targetPrompt: 'Best digital photo frame',
+        schemaJsonLd: { '@context': 'https://schema.org', '@type': 'Article' },
+        llmsTxtSnippet: null,
+        tags: ['photo-frame'],
+        status: 'READY',
+      },
+    });
+
+    await h.runner.process({ tenantId: h.tenantId, taskId: 'task_1' });
+
+    const payload = h.publishMock.mock.calls[0]?.[2] as ConnectorPublishPayload;
+    expect(payload.seoTitle).toBe('AuraFrame P10 Pro Guide (2026)');
+    expect(payload.slug).toBe('auraframe-p10-pro-guide-2026');
+    expect(payload.metaDesc).toBe(
+      'AuraFrame P10 Pro offers a 10.1-inch IPS display and 64GB local storage.',
+    );
   });
 });

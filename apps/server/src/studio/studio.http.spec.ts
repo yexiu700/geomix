@@ -1126,12 +1126,21 @@ describe('Studio HTTP v2 endpoints, SSE streaming, billing refund & WorkerModule
           status: 'READY',
           tags: ['NAS', '2026'],
           usedMediaIds: ['media_1'],
+          seoTitle: 'AstraVault Quiet 4-Bay NAS Guide',
+          metaDescription:
+            'AstraVault DXP4800 delivers 18.5dB operation and 14W idle draw for home labs.',
+          slug: 'astravault-quiet-4-bay-nas-guide',
         }),
       })
     ).json()) as Envelope<GeoArticleRecord>;
     expect(patchRes.code).toBe(0);
     expect(patchRes.data.status).toBe('READY');
     expect(patchRes.data.tags).toEqual(['NAS', '2026']);
+    expect(patchRes.data.seoTitle).toBe('AstraVault Quiet 4-Bay NAS Guide');
+    expect(patchRes.data.metaDescription).toBe(
+      'AstraVault DXP4800 delivers 18.5dB operation and 14W idle draw for home labs.',
+    );
+    expect(patchRes.data.slug).toBe('astravault-quiet-4-bay-nas-guide');
     expect(mediaUsedCounts.get('media_1')).toBe(1);
 
     // 5. Inline rewrite (0 pts, TO_TABLE produces GFM table, burst triggers 429)

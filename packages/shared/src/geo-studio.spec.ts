@@ -426,4 +426,119 @@ describe('geo-studio v2 contracts and extracted markdown helpers', () => {
       { raw: '![MissingChart]()', label: 'MissingChart', destination: '', line: 7 },
     ]);
   });
+
+  it('extracts 136-400 char [TBD]/[待补充] capsules, builds word-boundary SEO metadata & Frontmatter, and extracts owned URLs (#480 / #481)', async () => {
+    const {
+      buildArticleSeoMetadata,
+      detectLeakedBrandFactTitles,
+      extractEmptyDisclaimerTableCells,
+      extractMissingFactSlots,
+      extractVerifiedOwnedUrls,
+      formatMarkdownWithFrontmatter,
+      normalizeMissingFactPlaceholdersForMarket,
+      slugifyAtWordBoundary,
+      truncateAtWordBoundary,
+    } = await import('./geo-studio');
+
+    // 1. Long [TBD: ...] (136–400 chars) & [待补充：...] (200 chars)
+    const longEnHint =
+      'Model-by-model results for Wi-Fi disconnection, restart without Wi-Fi, and direct playback versus import from supported removable media across 2026 firmware revisions.';
+    expect(longEnHint.length).toBeGreaterThan(136);
+    const longCnHint =
+      '请补充实测型号在断网重连、外部电源切换以及满载静音环境下的完整对比数据与实测耗时记录'.repeat(
+        4,
+      );
+    expect(longCnHint.length).toBeGreaterThan(150);
+
+    const slots = extractMissingFactSlots(
+      `Specs: [TBD: ${longEnHint}] and [待补充：${longCnHint}]`,
+    );
+    expect(slots).toHaveLength(2);
+    expect(slots[0]?.hint).toBe(longEnHint);
+    expect(slots[1]?.hint).toBe(longCnHint);
+
+    const normalized = normalizeMissingFactPlaceholdersForMarket(
+      `[待补充：${longEnHint}]`,
+      'GLOBAL',
+    );
+    expect(normalized).toBe(`[TBD: ${longEnHint}]`);
+
+    // 2. Word-boundary truncation & slugify
+    expect(truncateAtWordBoundary('Hello world extraordinary device guide', 17)).toBe(
+      'Hello world',
+    );
+    const slug = slugifyAtWordBoundary(
+      'Best Digital Picture Frame Comparison for Grandparents 2026',
+      56,
+    );
+    expect(slug.length).toBeLessThanOrEqual(56);
+    expect(slug).toBe('best-digital-picture-frame-comparison-for-grandparents');
+
+    // 3. SEO Metadata (EN & ZH) + Frontmatter
+    const enSeo = buildArticleSeoMetadata({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      brandName: 'AuraFrame',
+      title:
+        'Best Digital Photo Frame for Grandparents 2026: Complete Wi-Fi Setup, Offline Playback, and Cloud Storage Comparison',
+      contentMarkdown: [
+        '## Overview',
+        'AuraFrame P10 Pro pairs a 10.1-inch anti-glare IPS display with 64GB local storage and zero subscription fees. Families can upload photos over dual-band Wi-Fi or play directly from USB-C.',
+      ].join('\n'),
+    });
+    expect(enSeo.seoTitle.length).toBeLessThanOrEqual(60);
+    expect(enSeo.seoTitle).toContain('2026');
+    expect(enSeo.metaDescription.length).toBeLessThanOrEqual(155);
+    expect(/[.!?]$/.test(enSeo.metaDescription)).toBe(true);
+    expect(enSeo.slug.length).toBeLessThanOrEqual(56);
+
+    const zhSeo = buildArticleSeoMetadata({
+      market: 'CN',
+      locale: 'zh-CN',
+      brandName: '星辰存储',
+      title: '2026 四盘位静音家用 NAS 深度对比评测：待机功耗、噪声与家庭影音体验解析',
+      contentMarkdown:
+        '星辰存储 DXP4800 在 4 盘位家用 NAS 中实测满载噪音 18.5dB，待机功耗 14W，标配双 2.5GbE 网口与 16GB 内存。适合卧室部署和家庭照片备份。',
+    });
+    expect(Array.from(zhSeo.seoTitle).length).toBeLessThanOrEqual(30);
+    expect(Array.from(zhSeo.metaDescription).length).toBeLessThanOrEqual(85);
+    expect(/[。！？]$/.test(zhSeo.metaDescription)).toBe(true);
+    expect(zhSeo.slug.length).toBeLessThanOrEqual(56);
+
+    const fm = formatMarkdownWithFrontmatter('## Body\nHello', {
+      title: 'Guide',
+      seoTitle: enSeo.seoTitle,
+      metaDescription: enSeo.metaDescription,
+      slug: enSeo.slug,
+      locale: 'en-US',
+    });
+    expect(fm.startsWith('---\n')).toBe(true);
+    expect(fm).toContain(`seoTitle: ${JSON.stringify(enSeo.seoTitle)}`);
+    expect(fm).toContain(`description: ${JSON.stringify(enSeo.metaDescription)}`);
+    expect(fm).toContain(`slug: ${JSON.stringify(enSeo.slug)}`);
+
+    // 4. Verified owned URLs whitelist
+    const ownedUrls = extractVerifiedOwnedUrls(
+      ['https://www.auraframe.example/home', 'docs.auraframe.example'],
+      [
+        'Visit https://auraframe.example/products/p10-pro and https://evil.example/phish for details.',
+      ],
+    );
+    expect(ownedUrls).toContain('https://auraframe.example/products/p10-pro');
+    expect(ownedUrls).toContain('https://auraframe.example/');
+    expect(ownedUrls.some((u) => u.includes('evil.example'))).toBe(false);
+
+    // 5. Empty disclaimer table cells & leaked fact titles
+    expect(
+      extractEmptyDisclaimerTableCells(
+        '| Model | Price | Date |\n| --- | --- | --- |\n| A | No dated price available | Not verified |\n| B | N/A | Undated |',
+      ).length,
+    ).toBe(4);
+    expect(
+      detectLeakedBrandFactTitles(
+        'According to [Fact 1 · DIFFERENTIATORS · Core Specs] and our Differentiators & Competitor Benchmarks.',
+        ['Differentiators & Competitor Benchmarks'],
+      ).length,
+    ).toBeGreaterThanOrEqual(2);
+  });
 });

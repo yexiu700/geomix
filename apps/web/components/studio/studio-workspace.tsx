@@ -2236,6 +2236,26 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
     }
   };
 
+  const handleSaveSeoMeta = async (patch: {
+    seoTitle: string;
+    metaDescription: string;
+    slug: string;
+  }): Promise<void> => {
+    if (!activeArticle || readOnly) return;
+    const seq = contextSeqRef.current;
+    const artSeq = articleSeqRef.current;
+    const updated = await updateArticle(activeArticle.id, {
+      seoTitle: patch.seoTitle || null,
+      metaDescription: patch.metaDescription || null,
+      slug: patch.slug || null,
+    });
+    if (seq !== contextSeqRef.current || artSeq !== articleSeqRef.current) return;
+    setActiveArticle((prev) => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev));
+    setArticles((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+    invalidateFreshness('articles');
+    feedback.notifySuccess('SEO 元信息已保存');
+  };
+
   const renderLeftPane = (inDrawer: boolean) => (
     <StudioLeftPane
       collapsed={inDrawer ? false : leftCollapsed}
@@ -2272,6 +2292,8 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
     <StudioRightPane
       activeMarket={activeMarket}
       article={activeArticle}
+      localBrandName={activeBrandMarket?.localBrandName}
+      draftTitle={draftTitle}
       streaming={streaming}
       prewriteExpanded={!isPrewriteCollapsed}
       brandFacts={brandFacts}
@@ -2286,6 +2308,7 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
       draftMarkdown={draftMarkdown}
       aiTasteReport={liveAiTasteReport}
       onOpenHumanize={() => void handleOpenHumanize()}
+      onSaveSeoMeta={handleSaveSeoMeta}
       readOnly={readOnly}
       evaluatorSlot={
         slots?.evaluatorSlot ?? (

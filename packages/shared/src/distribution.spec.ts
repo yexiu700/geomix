@@ -1110,4 +1110,48 @@ describe('evaluateDistributionPreflight()', () => {
     expect(validLinks.ok).toBe(true);
     expect(validLinks.blockers).toEqual([]);
   });
+
+  it('blocks 150-400 char [TBD]/[待补充] placeholders and warns on empty disclaimer tables & leaked fact card titles (#480)', () => {
+    const longTbd = `[TBD: ${'Verify multi-room Wi-Fi recovery after power loss and offline SD card slideshow playback behavior across hardware revisions. '.repeat(2).trim()}]`;
+    expect(longTbd.length).toBeGreaterThan(200);
+
+    const blockedRes = evaluateDistributionPreflight({
+      market: 'GLOBAL',
+      targetLocale: 'en-US',
+      title: 'Digital Photo Frame Buying Guide',
+      contentMarkdown: [
+        'AuraFrame P10 Pro supports offline storage.',
+        '',
+        '| Model | Retail Price | Verification |',
+        '| --- | --- | --- |',
+        '| AuraFrame P10 | No dated price available | Not verified |',
+        '| Rival X1 | No dated price available | Not established |',
+        '',
+        'Details sourced from Differentiators & Competitor Benchmarks.',
+        '',
+        longTbd,
+      ].join('\n'),
+      brandFactTitles: ['Differentiators & Competitor Benchmarks'],
+      geoScore: 82,
+      matchedFactCount: 2,
+    });
+
+    expect(blockedRes.ok).toBe(false);
+    expect(blockedRes.blockers.map((b) => b.code)).toContain('MISSING_FACT_SLOTS');
+    expect(blockedRes.warnings.map((w) => w.code)).toEqual(
+      expect.arrayContaining(['EMPTY_DISCLAIMER_TABLE', 'INTERNAL_FACT_TITLE_LEAK']),
+    );
+
+    const longCnTbd = `[待补充：${'请核验产品在满载静音与断网重连条件下的具体实测分贝数值和功耗数据记录'.repeat(5)}]`;
+    const cnBlocked = evaluateDistributionPreflight({
+      market: 'CN',
+      targetLocale: 'zh-CN',
+      title: '静音 NAS 实测',
+      contentMarkdown: `正文参数：${longCnTbd}`,
+      geoScore: 82,
+      matchedFactCount: 1,
+    });
+    expect(cnBlocked.ok).toBe(false);
+    expect(cnBlocked.blockers.map((b) => b.code)).toContain('MISSING_FACT_SLOTS');
+  });
 });

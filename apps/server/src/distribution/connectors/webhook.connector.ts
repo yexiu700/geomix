@@ -153,6 +153,7 @@ export class WebhookConnector implements CmsConnector {
         market: payload.market,
         channelLabel: payload.channelLabel,
         title: payload.title,
+        seoTitle: payload.seoTitle ?? null,
         slug: payload.slug ?? null,
         metaDescription: payload.metaDesc ?? null,
         markdown: payload.markdown,

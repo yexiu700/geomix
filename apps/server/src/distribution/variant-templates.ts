@@ -88,6 +88,9 @@ export type VariantPromptContext = {
   ownedDomains: string[];
   competitors: string[];
   articleTitle: string;
+  articleSeoTitle?: string | null;
+  articleMetaDescription?: string | null;
+  articleSlug?: string | null;
   targetPrompt: string;
   masterMarkdown: string;
   articleSchemaJsonLd?: Record<string, unknown> | null;
@@ -1928,8 +1931,20 @@ export function buildOwnedBlogExtras(
 
 function templatePromptInstructions(ctx: VariantPromptContext): string[] {
   const effectiveLocale = resolveContextLocale(ctx);
+  const masterLocale = resolveEffectiveLocale(ctx.articleTargetLocale ?? ctx.locale, ctx.market);
+  const isSameLocale = effectiveLocale === masterLocale;
   const directive = resolveLocaleWritingDirective(effectiveLocale);
   const isZh = effectiveLocale === 'zh-CN';
+  const articleSeoHints =
+    isSameLocale && (ctx.articleSeoTitle || ctx.articleMetaDescription || ctx.articleSlug)
+      ? [
+          ...(ctx.articleSeoTitle ? [`Preferred master SEO Title: ${ctx.articleSeoTitle}`] : []),
+          ...(ctx.articleSlug ? [`Preferred master Slug: ${ctx.articleSlug}`] : []),
+          ...(ctx.articleMetaDescription
+            ? [`Preferred master Meta Description: ${ctx.articleMetaDescription}`]
+            : []),
+        ]
+      : [];
 
   switch (ctx.templateKey) {
     case 'OWNED_BLOG_SEO_GEO':
@@ -1939,12 +1954,14 @@ function templatePromptInstructions(ctx: VariantPromptContext): string[] {
             `- 保留完整 GEO 结构：首段直答结论、已核验参数对比表、清晰 H2/H3 结构与 FAQ 问答块（## ${directive.faqHeading}）。`,
             '- 输出纯小写英文 ASCII 的 variantSlug（仅含 a-z、0-9、-，<= 160 字符）。',
             '- 输出严格 140-160 字符的 variantMetaDesc 摘要描述。',
+            ...articleSeoHints,
           ]
         : [
             '- Template: OWNED_BLOG_SEO_GEO (Owned Blog / Docs for Shopify, WordPress, Webflow, Ghost, or Webhook).',
             `- Preserve full GEO structure in ${directive.nativeLabel} (${directive.locale}): direct quotable opening answer, verified specification comparison table, clear H2/H3 sections, and structured FAQ ("## ${directive.faqHeading}").`,
             `- Output lowercase ASCII variantSlug matching /^[a-z0-9-]+$/ (<= 160 chars). ${directive.defaultSlugHint}`,
             `- Output variantMetaDesc strictly 140-160 characters long in ${directive.nativeLabel} (${directive.locale}), grounded and concise.`,
+            ...articleSeoHints,
           ];
     case 'DEVELOPER_TECH_POST': {
       const tagRule =
@@ -1956,11 +1973,13 @@ function templatePromptInstructions(ctx: VariantPromptContext): string[] {
             '- 模板：DEVELOPER_TECH_POST（技术博客与开发者社区深度实测格式，适用于 Dev.to / Hashnode / GitHub MDX）。',
             `- 结构要求：1）开篇架构与基准测试 TL;DR 直答结论；2）已核验参数基准对照表（GFM 表格）；3）至少一段可复现配置或校验步骤代码块（\`\`\`yaml / \`\`\`bash，禁止编造未提供参数）；4）工程取舍与常见问题（## ${directive.faqHeading}）；5）指向官网权威长文的回链提示（canonicalUrl / canonicalGuideHint）。`,
             `- 输出字段：纯小写英文 ASCII 的 variantSlug（<= 160 字符）、140-160 字符的 variantMetaDesc、以及 ${tagRule}。`,
+            ...articleSeoHints,
           ]
         : [
             `- Template: DEVELOPER_TECH_POST (Developer & technical blog format for ${ctx.provider}: Dev.to / Hashnode / GitHub MDX).`,
             `- Required structure in ${directive.nativeLabel} (${directive.locale}): (1) concise architecture & benchmark TL;DR answering targetPrompt directly; (2) verified specification & benchmark comparison GFM table; (3) implementation/configuration and reproducible verification steps including at least one fenced code block (\`\`\`yaml, \`\`\`json, or \`\`\`bash grounded in verified specs—never invent unlisted numbers, preserve [TBD: ...] if missing); (4) objective trade-offs and FAQ ("## ${directive.faqHeading}"); (5) canonical backlink note referencing the owned guide.`,
             `- Output lowercase ASCII variantSlug matching /^[a-z0-9-]+$/ (<= 160 chars, ${directive.defaultSlugHint}), grounded 140-160 char variantMetaDesc in ${directive.nativeLabel}, canonicalUrl / canonicalGuideHint, and ${tagRule}.`,
+            ...articleSeoHints,
           ];
     }
     case 'WECHAT_OFFICIAL_ARTICLE':
@@ -2370,9 +2389,18 @@ export function finalizeRealLlmVariantDraft(
   let schemaReusedFromArticle = false;
   let llmsReusedFromArticle = false;
 
+  const masterLocale = resolveEffectiveLocale(ctx.articleTargetLocale ?? ctx.locale, ctx.market);
+  const isSameLocale = effectiveLocale === masterLocale;
+  const preferredSlug = isSameLocale ? ctx.articleSlug : null;
+  const preferredMeta = isSameLocale ? ctx.articleMetaDescription : null;
+
   if (ctx.templateKey === 'OWNED_BLOG_SEO_GEO') {
-    variantSlug = normalizeVariantSlug(data.variantSlug, variantTitle, brand);
-    variantMetaDesc = normalizeVariantMetaDesc(data.variantMetaDesc, ctx, variantMarkdown);
+    variantSlug = normalizeVariantSlug(data.variantSlug || preferredSlug, variantTitle, brand);
+    variantMetaDesc = normalizeVariantMetaDesc(
+      data.variantMetaDesc || preferredMeta,
+      ctx,
+      variantMarkdown,
+    );
     const blogExtras = buildOwnedBlogExtras(ctx, variantTitle, variantMarkdown);
     extras.schemaJsonLd = blogExtras.schemaJsonLd;
     extras.jsonLdSnippet = blogExtras.jsonLdSnippet;
@@ -2380,8 +2408,12 @@ export function finalizeRealLlmVariantDraft(
     schemaReusedFromArticle = blogExtras.reusedArticleSchema;
     llmsReusedFromArticle = blogExtras.reusedArticleLlmsTxt;
   } else if (ctx.templateKey === 'DEVELOPER_TECH_POST') {
-    variantSlug = normalizeVariantSlug(data.variantSlug, variantTitle, brand);
-    variantMetaDesc = normalizeVariantMetaDesc(data.variantMetaDesc, ctx, variantMarkdown);
+    variantSlug = normalizeVariantSlug(data.variantSlug || preferredSlug, variantTitle, brand);
+    variantMetaDesc = normalizeVariantMetaDesc(
+      data.variantMetaDesc || preferredMeta,
+      ctx,
+      variantMarkdown,
+    );
     extras.tags = normalizeDeveloperTechTags(data.tags, ctx);
     const canonicalUrl = resolveDeveloperCanonicalUrl(data.canonicalUrl, ctx, variantSlug);
     extras.canonicalUrl = canonicalUrl;
@@ -2566,10 +2598,16 @@ export function buildDeterministicFakeVariantDraft(
     targetLocale: effectiveLocale,
   };
 
+  const masterLocale = resolveEffectiveLocale(ctx.articleTargetLocale ?? ctx.locale, ctx.market);
+  const isSameLocale = effectiveLocale === masterLocale;
+  const preferredSlug = isSameLocale ? ctx.articleSlug : null;
+  const preferredMeta = isSameLocale ? ctx.articleMetaDescription : null;
+  const preferredSeoTitle = isSameLocale ? ctx.articleSeoTitle : null;
+
   switch (ctx.templateKey) {
     case 'OWNED_BLOG_SEO_GEO': {
       variantTitle = cleanTitleText(
-        localizedTitleBase,
+        preferredSeoTitle || localizedTitleBase,
         copy.fallbackTitle(brand, category),
         6,
         160,
@@ -2597,8 +2635,8 @@ export function buildDeterministicFakeVariantDraft(
           copy.blogFaqA2,
         ].join('\n') + missingSlotSection;
 
-      variantSlug = normalizeVariantSlug(null, variantTitle, brand);
-      variantMetaDesc = normalizeVariantMetaDesc(null, ctx, variantMarkdown);
+      variantSlug = normalizeVariantSlug(preferredSlug, variantTitle, brand);
+      variantMetaDesc = normalizeVariantMetaDesc(preferredMeta, ctx, variantMarkdown);
       const blogExtras = buildOwnedBlogExtras(ctx, variantTitle, variantMarkdown);
       extras.schemaJsonLd = blogExtras.schemaJsonLd;
       extras.jsonLdSnippet = blogExtras.jsonLdSnippet;
@@ -2610,12 +2648,12 @@ export function buildDeterministicFakeVariantDraft(
 
     case 'DEVELOPER_TECH_POST': {
       variantTitle = cleanTitleText(
-        localizedTitleBase,
+        preferredSeoTitle || localizedTitleBase,
         copy.devTitleFallback(brand, category),
         6,
         160,
       );
-      variantSlug = normalizeVariantSlug(null, variantTitle, brand);
+      variantSlug = normalizeVariantSlug(preferredSlug, variantTitle, brand);
       const canonicalUrl = resolveDeveloperCanonicalUrl(null, ctx, variantSlug);
       const canonicalGuideHint = canonicalUrl ?? buildCanonicalGuideHint(ctx, variantSlug);
       const codeBlock = [
@@ -2661,7 +2699,7 @@ export function buildDeterministicFakeVariantDraft(
           copy.devCanonicalNote(canonicalGuideHint),
         ].join('\n') + missingSlotSection;
 
-      variantMetaDesc = normalizeVariantMetaDesc(null, ctx, variantMarkdown);
+      variantMetaDesc = normalizeVariantMetaDesc(preferredMeta, ctx, variantMarkdown);
       extras.tags = normalizeDeveloperTechTags(undefined, ctx);
       extras.canonicalUrl = canonicalUrl;
       extras.canonicalGuideHint = canonicalGuideHint;

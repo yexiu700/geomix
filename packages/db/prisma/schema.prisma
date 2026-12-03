@@ -785,6 +785,9 @@ model GeoArticle {
   targetFormat    GeoTargetFormat
   targetLocale    String?
   title           String
+  seoTitle        String?
+  metaDescription String?
+  slug            String?
   targetPrompt    String
   outlineJson     Json              @default("[]")
   contentMarkdown String

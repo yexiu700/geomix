@@ -182,4 +182,17 @@ describe('ai-taste analyzer, residue cleaner, block locker & fact preservation',
     expect(enDir).toContain('not just X, but Y');
     expect(enDir.length).toBeLessThanOrEqual(600);
   });
+
+  it('locks 150+ char [TBD: ...] slots during humanize rewrite (#480)', () => {
+    const longTbd =
+      '[TBD: Model-by-model results for Wi-Fi disconnection, restart without Wi-Fi, and direct playback versus import from supported removable media across revisions.]';
+    expect(longTbd.length).toBeGreaterThan(140);
+    const md = `AuraFrame draws 8W idle.\n\n${longTbd}`;
+    const lockSession = lockMarkdownForRewrite(md, { brandNames: ['AuraFrame'] });
+    const restored = restoreLockedMarkdown(lockSession, new Map());
+    expect(restored.markdown).toContain(longTbd);
+    expect(
+      verifyFactPreservation(md, restored.markdown, { brandNames: ['AuraFrame'] }).passed,
+    ).toBe(true);
+  });
 });

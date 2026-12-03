@@ -1963,6 +1963,10 @@ export class VariantGeneratorService {
           ownedDomains: article.brandMarket.ownedDomains ?? [],
           competitors: marketCompetitors,
           articleTitle: article.title,
+          articleSeoTitle: (article as { seoTitle?: string | null }).seoTitle ?? null,
+          articleMetaDescription:
+            (article as { metaDescription?: string | null }).metaDescription ?? null,
+          articleSlug: (article as { slug?: string | null }).slug ?? null,
           targetPrompt: article.targetPrompt,
           masterMarkdown: article.contentMarkdown,
           articleSchemaJsonLd: Object.keys(articleSchemaObj).length > 0 ? articleSchemaObj : null,

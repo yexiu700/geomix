@@ -189,6 +189,9 @@ export type GeoArticleRowWithMarket = {
   targetFormat: string;
   targetLocale?: string | null;
   title: string;
+  seoTitle?: string | null;
+  metaDescription?: string | null;
+  slug?: string | null;
   targetPrompt: string;
   outlineJson: Prisma.JsonValue;
   contentMarkdown: string;
@@ -237,6 +240,9 @@ export function presentGeoArticle(
       ? (row.targetLocale.trim() as SupportedLocale)
       : null,
     title: row.title,
+    seoTitle: row.seoTitle ?? null,
+    metaDescription: row.metaDescription ?? null,
+    slug: row.slug ?? null,
     targetPrompt: row.targetPrompt,
     outlineJson: normalizeOutlineJson(row.outlineJson),
     contentMarkdown: row.contentMarkdown,

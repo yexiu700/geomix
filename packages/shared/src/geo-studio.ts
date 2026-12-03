@@ -7,10 +7,11 @@ import {
   type FactPreservationResult,
   type HumanizePreset,
 } from './ai-taste';
-import { BRAND_ID_PATTERN, GEO_MARKETS, type GeoMarket } from './brands';
+import { BRAND_ID_PATTERN, GEO_MARKETS, normalizeBrandDomain, type GeoMarket } from './brands';
 import type { GeoComplianceFlag } from './compliance';
 import {
   SUPPORTED_LOCALE_CODES,
+  getLocaleMeta,
   normalizeLatinFullwidthPunctuation,
   resolveEffectiveLocale,
   type SupportedLocale,
@@ -796,7 +797,7 @@ export function stripHtmlToText(html: string): string {
 // ==================== 缺失事实显式留槽解析与回填（F14 / #343） ====================
 
 export const MISSING_FACT_CAPSULE_RE =
-  /(?:\[(?:待补充|TBD|To be verified)(?:[:：]\s*([^\]\n]{1,120}))?\](?:\([^)\n]{1,200}\))?|【(?:待补充|TBD|To be verified)(?:[:：]\s*([^】\n]{1,120}))?】|［(?:待补充|TBD|To be verified)(?:[:：]\s*([^］\n]{1,120}))?］)/gi;
+  /(?:\[(?:待补充|TBD|To be verified)(?:[:：]\s*([^\]\n]{1,500}))?\](?:\([^)\n]{1,200}\))?|【(?:待补充|TBD|To be verified)(?:[:：]\s*([^】\n]{1,500}))?】|［(?:待补充|TBD|To be verified)(?:[:：]\s*([^］\n]{1,500}))?］)/gi;
 
 export function formatMissingFactPlaceholder(label: string, market: GeoMarket): string {
   const clean = label.trim() || (market === 'GLOBAL' ? 'verify specification' : '请补充真实参数');
@@ -809,7 +810,7 @@ export function normalizeMissingFactPlaceholdersForMarket(
 ): string {
   if (market !== 'GLOBAL') return markdown;
   return markdown.replace(
-    /\[待补充[:：]\s*([^\]\n]{1,120})\](?:\([^)\n]{1,200}\))?/g,
+    /\[待补充[:：]\s*([^\]\n]{1,500})\](?:\([^)\n]{1,200}\))?/g,
     (_full, rawHint: string) => {
       const hint = rawHint.trim();
       const hasCjk = /[\u4e00-\u9fff]/.test(hint);
@@ -1006,7 +1007,7 @@ const EMPTY_LINK_PLACEHOLDER_DESTS = new Set([
   'example',
 ]);
 
-const MISSING_FACT_LINK_LABEL_RE = /^(?:待补充|TBD|To be verified)(?:[:：]\s*[^\n]{0,120})?$/i;
+const MISSING_FACT_LINK_LABEL_RE = /^(?:待补充|TBD|To be verified)(?:[:：]\s*[^\n]{0,500})?$/i;
 
 const VALID_HTTPS_LINK_URL_RE =
   /^https:\/\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?:[:/?#][^\s"'<>]*)?$/i;
@@ -1406,6 +1407,501 @@ export function postProcessArticleMarkdown(
   };
 }
 
+// ==================== 词边界截断、SEO 元信息与不可发缺陷扫描（#480 / #481） ====================
+
+const SENTENCE_END_PUNCT_RE = /[.!?。！？]/;
+const CLAUSE_END_PUNCT_RE = /[,;:\-–—/|，；：、|｜]/;
+
+/**
+ * 按词/句边界截断文本，严禁将英文单词劈成半截。
+ */
+export function truncateAtWordBoundary(text: string, maxLen: number): string {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned || maxLen <= 0) return '';
+  const chars = Array.from(cleaned);
+  if (chars.length <= maxLen) return cleaned;
+
+  const minSentenceCut = Math.max(1, Math.floor(maxLen * 0.55));
+  for (let i = maxLen; i >= minSentenceCut; i -= 1) {
+    const ch = chars[i - 1];
+    if (!ch || !SENTENCE_END_PUNCT_RE.test(ch)) continue;
+    // Skip decimal dots like 18.5
+    if (ch === '.' && /\d/.test(chars[i - 2] ?? '') && /\d/.test(chars[i] ?? '')) {
+      continue;
+    }
+    const candidate = chars.slice(0, i).join('').trim();
+    if (candidate.length > 0) return candidate;
+  }
+
+  let cut = maxLen;
+  const minWordCut = Math.max(1, Math.floor(maxLen * 0.4));
+  if (isPartOfAsciiToken(chars, cut - 1) && isPartOfAsciiToken(chars, cut)) {
+    let backed = cut;
+    while (backed > minWordCut && isPartOfAsciiToken(chars, backed - 1)) {
+      backed -= 1;
+    }
+    if (backed >= minWordCut && (backed === 0 || !isPartOfAsciiToken(chars, backed - 1))) {
+      cut = backed;
+    }
+  }
+
+  for (let i = cut; i >= Math.max(minWordCut, Math.floor(maxLen * 0.65)); i -= 1) {
+    const ch = chars[i - 1];
+    if (ch && CLAUSE_END_PUNCT_RE.test(ch) && !isPartOfAsciiToken(chars, i - 1)) {
+      cut = i - 1;
+      break;
+    }
+  }
+
+  const trimmed = chars
+    .slice(0, cut)
+    .join('')
+    .replace(/[,;:\-–—/|，；：、|｜\s]+$/u, '')
+    .trim();
+  if (trimmed.length > 0) return trimmed;
+  return chars.slice(0, maxLen).join('').trim();
+}
+
+/**
+ * 按词段（`-`）边界生成干净小写 ASCII Slug，严禁半词截断。
+ */
+export function slugifyAtWordBoundary(text: string, maxLen = 56): string {
+  const safeMax = Math.max(8, Math.floor(maxLen));
+  const collapsed = text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (!collapsed) return 'geo-guide';
+  if (collapsed.length <= safeMax) return collapsed;
+
+  const segments = collapsed.split('-').filter(Boolean);
+  let out = '';
+  for (const seg of segments) {
+    const next = out ? `${out}-${seg}` : seg;
+    if (next.length > safeMax) break;
+    out = next;
+  }
+  if (out) return out;
+  return segments[0]!.slice(0, safeMax).replace(/-+$/g, '') || 'geo-guide';
+}
+
+const GFM_DIVIDER_ROW_RE = /^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/;
+const EMPTY_DISCLAIMER_CELL_RE =
+  /^(?:not\s+(?:verified|established|confirmed|disclosed|specified|published|available)|unverified|no\s+dated\s+price(?:\s+available)?|no\s+verification\s+date(?:\s+available)?|price\s+not\s+(?:verified|available)|undated(?:\s+price)?|n\/a|tbd|待补充|未核验|无核验日期|无报价数据|暂无核验|未公开报价)(?:[\s.,;:—–()-].*)?$/i;
+const TABLE_METRIC_VALUE_RE =
+  /\d+(?:\.\d+)?\s*(?:wh|w|v|a|mah|gb|tb|mb\/s|gb\/s|hz|db|nits|fps|mm|cm|kg|g|usd|\$|€|£|¥)/i;
+
+/**
+ * 扫描 GFM 对比表中的空洞免责单元格（如 `not verified` / `No dated price available` / `未核验`）。
+ */
+export function extractEmptyDisclaimerTableCells(markdown: string): string[] {
+  if (!markdown || !markdown.includes('|')) return [];
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const hits: string[] = [];
+  let inFence = false;
+  let fenceChar = '';
+  let inTable = false;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? '';
+    const trimmed = line.trim();
+    if (!inFence && (trimmed.startsWith('```') || trimmed.startsWith('~~~'))) {
+      inFence = true;
+      fenceChar = trimmed.slice(0, 3);
+      inTable = false;
+      continue;
+    }
+    if (inFence) {
+      if (trimmed.startsWith(fenceChar)) {
+        inFence = false;
+        fenceChar = '';
+      }
+      continue;
+    }
+
+    if (!trimmed.includes('|')) {
+      inTable = false;
+      continue;
+    }
+
+    const nextLine = (lines[i + 1] ?? '').trim();
+    if (!inTable && GFM_DIVIDER_ROW_RE.test(nextLine)) {
+      inTable = true;
+      i += 1; // skip divider row
+      continue;
+    }
+    if (!inTable) continue;
+
+    const inner = trimmed.replace(/^\|/, '').replace(/\|$/, '');
+    const cells = inner.split('|').map((c) => c.trim());
+    for (const cell of cells) {
+      if (!cell) continue;
+      if (EMPTY_DISCLAIMER_CELL_RE.test(cell) && !TABLE_METRIC_VALUE_RE.test(cell)) {
+        hits.push(cell.slice(0, 80));
+      }
+    }
+  }
+  return hits;
+}
+
+const INTERNAL_FACT_TAG_LEAK_RE =
+  /\[Fact\s+\d+\s*[·•-]\s*(?:PRODUCT_SPECS|DIFFERENTIATORS|CREDENTIALS|CASE_STUDIES|EXTRA_DOC)[^\]]*\]/gi;
+const INTERNAL_SLOT_ENUM_LEAK_RE =
+  /\b(?:PRODUCT_SPECS|DIFFERENTIATORS|CREDENTIALS|CASE_STUDIES|EXTRA_DOC)\b/g;
+const INTERNAL_AUDIT_PHRASE_LEAK_RE =
+  /\b(?:neither\s+source\s+supplies\s+a\s+verification\s+date|no\s+verification\s+date\s+in\s+(?:the\s+)?(?:provided\s+)?records|internal\s+brand\s+fact\s+card)\b/gi;
+
+const GENERIC_FACT_TITLE_SET = new Set([
+  'product specs',
+  'differentiators',
+  'credentials',
+  'case studies',
+  'extra doc',
+  'specifications',
+  'overview',
+  '核心产品与参数',
+  '差异化卖点',
+  '权威资质与背书',
+  '真实客户案例',
+  '补充长文档',
+  '核心参数',
+  '产品参数',
+  '差异卖点',
+  '权威资质',
+  '资质背书',
+  '客户案例',
+]);
+
+function stripFencedCodeBlocks(markdown: string): string {
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const kept: string[] = [];
+  let inFence = false;
+  let fenceChar = '';
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!inFence && (trimmed.startsWith('```') || trimmed.startsWith('~~~'))) {
+      inFence = true;
+      fenceChar = trimmed.slice(0, 3);
+      continue;
+    }
+    if (inFence) {
+      if (trimmed.startsWith(fenceChar)) {
+        inFence = false;
+        fenceChar = '';
+      }
+      continue;
+    }
+    kept.push(line);
+  }
+  return kept.join('\n');
+}
+
+function escapeRegexLiteral(input: string): string {
+  return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * 检测正文中是否泄露了内部事实卡标签、槽位枚举名、核验日志口径或特定事实卡标题。
+ */
+export function detectLeakedBrandFactTitles(
+  markdown: string,
+  brandFactTitles?: readonly string[],
+): string[] {
+  if (!markdown.trim()) return [];
+  const prose = stripFencedCodeBlocks(markdown);
+  const found: string[] = [];
+  const seen = new Set<string>();
+  const addHit = (label: string) => {
+    const clean = label.trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    found.push(clean);
+  };
+
+  for (const match of prose.matchAll(INTERNAL_FACT_TAG_LEAK_RE)) {
+    addHit(match[0]);
+  }
+  for (const match of prose.matchAll(INTERNAL_SLOT_ENUM_LEAK_RE)) {
+    addHit(match[0]);
+  }
+  for (const match of prose.matchAll(INTERNAL_AUDIT_PHRASE_LEAK_RE)) {
+    addHit(match[0]);
+  }
+
+  for (const rawTitle of brandFactTitles ?? []) {
+    const title = rawTitle.replace(/\s+/g, ' ').trim();
+    if (!title) continue;
+    const lower = title.toLowerCase();
+    if (GENERIC_FACT_TITLE_SET.has(lower)) continue;
+    const hasCjk = /[\u4e00-\u9fff]/.test(title);
+    if (hasCjk ? title.length < 5 : title.length < 8) continue;
+
+    if (hasCjk) {
+      if (prose.toLowerCase().includes(lower)) {
+        addHit(title);
+      }
+    } else {
+      const re = new RegExp(`\\b${escapeRegexLiteral(title)}\\b`, 'i');
+      if (re.test(prose)) {
+        addHit(title);
+      }
+    }
+  }
+
+  return found;
+}
+
+/**
+ * 从品牌自有域名与事实卡文本中提取去重且合法的自有官网 https:// 白名单链接。
+ */
+export function extractVerifiedOwnedUrls(
+  ownedDomains: readonly string[],
+  texts: readonly (string | null | undefined)[],
+): string[] {
+  const normalizedDomains: string[] = [];
+  const seenDomains = new Set<string>();
+  for (const raw of ownedDomains) {
+    const norm = normalizeBrandDomain(raw);
+    if (norm && !seenDomains.has(norm)) {
+      seenDomains.add(norm);
+      normalizedDomains.push(norm);
+    }
+  }
+  if (normalizedDomains.length === 0) return [];
+
+  const isOwnedHost = (host: string): boolean => {
+    const cleanHost = normalizeBrandDomain(host);
+    if (!cleanHost) return false;
+    return normalizedDomains.some((d) => cleanHost === d || cleanHost.endsWith(`.${d}`));
+  };
+
+  const results: string[] = [];
+  const seenUrls = new Set<string>();
+  const addUrl = (rawUrl: string) => {
+    const cleaned = rawUrl.trim().replace(/[.,;:!?]+$/, '');
+    if (!cleaned || cleaned.length > 512) return;
+    try {
+      const parsed = new URL(cleaned);
+      if (parsed.protocol !== 'https:') return;
+      if (!isOwnedHost(parsed.hostname)) return;
+      const canonical = parsed.toString();
+      if (!seenUrls.has(canonical)) {
+        seenUrls.add(canonical);
+        results.push(canonical);
+      }
+    } catch {
+      // ignore invalid URLs
+    }
+  };
+
+  for (const text of texts) {
+    if (!text) continue;
+    const matches = text.match(/https:\/\/[^\s)>"'】）\]]+/gi) ?? [];
+    for (const m of matches) {
+      addUrl(m);
+    }
+  }
+
+  for (const domain of normalizedDomains) {
+    addUrl(`https://${domain}`);
+  }
+
+  return results.slice(0, 10);
+}
+
+export type ArticleSeoMetadata = {
+  seoTitle: string;
+  metaDescription: string;
+  slug: string;
+};
+
+function stripMarkdownForSeoDescription(markdown: string): string {
+  const lines = stripFencedCodeBlocks(markdown).split('\n');
+  const proseLines: string[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (
+      trimmed.startsWith('#') ||
+      trimmed.startsWith('|') ||
+      trimmed.startsWith('>') ||
+      /^[-*•]\s+/.test(trimmed) ||
+      /^\d+[.、)]\s+/.test(trimmed) ||
+      /^!\[/.test(trimmed)
+    ) {
+      continue;
+    }
+    const cleaned = trimmed
+      .replace(/\[([^\]\n]+)\]\([^)\n]+\)/g, '$1')
+      .replace(MISSING_FACT_CAPSULE_RE, '')
+      .replace(/[*_`~]+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleaned.length >= 20) {
+      proseLines.push(cleaned);
+    }
+  }
+  return proseLines.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+function fitCompleteSentenceMetaDescription(
+  text: string,
+  maxLen: number,
+  isLatin: boolean,
+): string {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  if (Array.from(cleaned).length <= maxLen) {
+    const tail = cleaned.slice(-1);
+    return /[.!?。！？]/.test(tail) ? cleaned : `${cleaned}${isLatin ? '.' : '。'}`;
+  }
+
+  const sentenceBoundaryRe = isLatin ? /(?<!\d)\.(?!\d)|[!?]/g : /[。！？.!?]/g;
+  const sentences: string[] = [];
+  let start = 0;
+  let match: RegExpExecArray | null;
+  while ((match = sentenceBoundaryRe.exec(cleaned)) !== null) {
+    const end = match.index + match[0].length;
+    const sentence = cleaned.slice(start, end).trim();
+    if (sentence) sentences.push(sentence);
+    start = end;
+  }
+  const rest = cleaned.slice(start).trim();
+  if (rest) sentences.push(rest);
+
+  let packed = '';
+  for (const sentence of sentences) {
+    const sep = packed ? (isLatin ? ' ' : '') : '';
+    const candidate = `${packed}${sep}${sentence}`;
+    if (Array.from(candidate).length <= maxLen) {
+      packed = candidate;
+      const minComfort = isLatin ? 120 : 60;
+      if (Array.from(packed).length >= minComfort) break;
+    } else {
+      break;
+    }
+  }
+
+  if (packed) {
+    const tail = packed.slice(-1);
+    return /[.!?。！？]/.test(tail) ? packed : `${packed}${isLatin ? '.' : '。'}`;
+  }
+
+  const truncated = truncateAtWordBoundary(cleaned, Math.max(12, maxLen - 1)).replace(
+    /[.!?。！？,，;；:：\s]+$/u,
+    '',
+  );
+  return truncated ? `${truncated}${isLatin ? '.' : '。'}` : '';
+}
+
+/**
+ * 为写作台成稿生成独立 SEO 元信息（SEO Title / Meta Description / Slug）。
+ */
+export function buildArticleSeoMetadata(input: {
+  market: GeoMarket;
+  locale?: string | null;
+  brandName?: string | null;
+  title: string;
+  targetPrompt?: string;
+  contentMarkdown: string;
+  seoTitle?: string | null;
+  metaDescription?: string | null;
+  slug?: string | null;
+  year?: number;
+}): ArticleSeoMetadata {
+  const effectiveLocale = resolveEffectiveLocale(input.locale, input.market);
+  const isLatin = getLocaleMeta(effectiveLocale).scriptFamily === 'LATIN';
+  const titleMax = isLatin ? 60 : 30;
+  const descMax = isLatin ? 155 : 85;
+  const year = input.year ?? new Date().getUTCFullYear();
+
+  const rawTitle = (
+    input.seoTitle?.trim() ||
+    input.title.trim() ||
+    input.targetPrompt?.trim() ||
+    'GEO Guide'
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  let seoTitle = rawTitle;
+  if (Array.from(seoTitle).length > titleMax) {
+    const subtitleParts = seoTitle.split(/\s*(?:[:：|｜—–]|\s-\s)\s*/);
+    const mainHead = subtitleParts[0]?.trim() ?? '';
+    const yearTokenMatch = /\b(202\d)\b/.exec(seoTitle);
+    const yearSuffix =
+      yearTokenMatch && !mainHead.includes(yearTokenMatch[1]!) ? ` (${yearTokenMatch[1]})` : '';
+    if (
+      mainHead &&
+      Array.from(mainHead).length >= Math.floor(titleMax * 0.45) &&
+      Array.from(mainHead).length <= titleMax
+    ) {
+      seoTitle =
+        yearSuffix && Array.from(`${mainHead}${yearSuffix}`).length <= titleMax
+          ? `${mainHead}${yearSuffix}`
+          : mainHead;
+    } else {
+      seoTitle = truncateAtWordBoundary(seoTitle, titleMax);
+    }
+  }
+
+  const explicitDesc = input.metaDescription?.trim();
+  const proseSource = explicitDesc || stripMarkdownForSeoDescription(input.contentMarkdown);
+  const fallbackDesc = isLatin
+    ? `${seoTitle} — verified specifications, comparison criteria, and practical buyer takeaways.`
+    : `${seoTitle}：整理真实核心参数、竞品对比维度与实用选购避坑要点。`;
+  const metaDescription = fitCompleteSentenceMetaDescription(
+    proseSource || fallbackDesc,
+    descMax,
+    isLatin,
+  );
+
+  const explicitSlug = input.slug?.trim();
+  let slugSource = explicitSlug || input.title;
+  if (!explicitSlug && !/[a-zA-Z0-9]{2,}/.test(slugSource)) {
+    const asciiTokens = [
+      ...(input.brandName?.match(/[A-Za-z0-9]+/g) ?? []),
+      ...(input.title.match(/[A-Za-z0-9]+/g) ?? []),
+      String(year),
+      'guide',
+    ];
+    slugSource = asciiTokens.join(' ');
+  }
+  const slug = slugifyAtWordBoundary(slugSource, 56);
+
+  return { seoTitle, metaDescription, slug };
+}
+
+/**
+ * 为导出 Markdown 附加标准 YAML Frontmatter（含 title / seoTitle / description / slug）。
+ */
+export function formatMarkdownWithFrontmatter(
+  markdown: string,
+  meta: {
+    title: string;
+    seoTitle?: string | null;
+    metaDescription?: string | null;
+    slug?: string | null;
+    locale?: string | null;
+  },
+): string {
+  const lines = [
+    '---',
+    `title: ${JSON.stringify(meta.title.trim())}`,
+    ...(meta.seoTitle?.trim() ? [`seoTitle: ${JSON.stringify(meta.seoTitle.trim())}`] : []),
+    ...(meta.metaDescription?.trim()
+      ? [`description: ${JSON.stringify(meta.metaDescription.trim())}`]
+      : []),
+    ...(meta.slug?.trim() ? [`slug: ${JSON.stringify(meta.slug.trim())}`] : []),
+    ...(meta.locale?.trim() ? [`locale: ${JSON.stringify(meta.locale.trim())}`] : []),
+    '---',
+    '',
+  ];
+  return `${lines.join('\n')}${markdown.trimStart()}`;
+}
+
 // ==================== Zod Schemas & DTOs ====================
 
 export const geoOutlineHeadingSchema = z.object({
@@ -1457,6 +1953,9 @@ export type GeoArticleStreamInput = z.input<typeof geoArticleStreamSchema>;
 export const geoArticleUpdateSchema = z
   .object({
     title: z.string().trim().min(1).max(120).optional(),
+    seoTitle: z.string().trim().max(120).nullable().optional(),
+    metaDescription: z.string().trim().max(320).nullable().optional(),
+    slug: z.string().trim().max(100).nullable().optional(),
     contentMarkdown: z.string().max(100_000).optional(),
     contentHtml: z.string().max(150_000).optional(),
     outlineJson: z.array(geoOutlineHeadingSchema).max(15).optional(),
@@ -1550,6 +2049,9 @@ export type GeoArticleRecord = {
   targetFormat: GeoTargetFormat;
   targetLocale?: SupportedLocale | null;
   title: string;
+  seoTitle?: string | null;
+  metaDescription?: string | null;
+  slug?: string | null;
   targetPrompt: string;
   outlineJson: GeoOutlineHeading[];
   contentMarkdown: string;

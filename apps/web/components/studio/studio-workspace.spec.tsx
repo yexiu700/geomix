@@ -3487,7 +3487,9 @@ describe('StudioWorkspace 3-Pane UI (M4-A #331)', () => {
     render(<StudioWorkspace />);
 
     await waitFor(() => {
-      expect(screen.getByDisplayValue('Line A Portable Power Guide')).toBeTruthy();
+      expect(
+        screen.getAllByDisplayValue('Line A Portable Power Guide').length,
+      ).toBeGreaterThanOrEqual(1);
     });
     expect(new URLSearchParams(window.location.search).get('articleId')).toBe('art_line_a');
 
