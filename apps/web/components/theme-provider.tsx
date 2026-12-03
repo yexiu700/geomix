@@ -1,5 +1,6 @@
 'use client';
 
+import { usePathname } from 'next/navigation';
 import {
   createContext,
   useCallback,
@@ -16,6 +17,7 @@ import {
   THEME_STORAGE_KEY,
   applyDocumentTheme,
   getSystemPrefersLight,
+  isShareRoutePath,
   parseThemePreference,
   readStoredThemePreference,
   resolveTheme,
@@ -43,16 +45,24 @@ const DEFAULT_THEME_CONTEXT: ThemeContextValue = {
 const ThemeContext = createContext<ThemeContextValue>(DEFAULT_THEME_CONTEXT);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const activePathname =
+    pathname ?? (typeof window !== 'undefined' ? window.location.pathname : null);
+  const forceLight = isShareRoutePath(activePathname);
   const [preference, setPreferenceState] = useState<ThemePreference>(DEFAULT_THEME_PREFERENCE);
   const [systemPrefersLight, setSystemPrefersLight] = useState<boolean>(false);
 
   useIsomorphicLayoutEffect(() => {
+    if (forceLight) {
+      applyDocumentTheme('light');
+      return;
+    }
     const stored = readStoredThemePreference();
     const sysLight = getSystemPrefersLight();
     setPreferenceState(stored);
     setSystemPrefersLight(sysLight);
     applyDocumentTheme(resolveTheme(stored, sysLight));
-  }, []);
+  }, [forceLight]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -63,7 +73,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       const sysLight = getSystemPrefersLight();
       setPreferenceState(next);
       setSystemPrefersLight(sysLight);
-      applyDocumentTheme(resolveTheme(next, sysLight));
+      applyDocumentTheme(forceLight ? 'light' : resolveTheme(next, sysLight));
     };
     window.addEventListener('storage', onStorage);
 
@@ -75,7 +85,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     const onMediaChange = (event: MediaQueryListEvent) => {
       setSystemPrefersLight(event.matches);
       if (preference === 'system') {
-        applyDocumentTheme(resolveTheme('system', event.matches));
+        applyDocumentTheme(forceLight ? 'light' : resolveTheme('system', event.matches));
       }
     };
 
@@ -96,18 +106,23 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     }
 
     return () => window.removeEventListener('storage', onStorage);
-  }, [preference]);
+  }, [preference, forceLight]);
 
-  const resolvedTheme = resolveTheme(preference, systemPrefersLight);
+  const resolvedTheme: ResolvedTheme = forceLight
+    ? 'light'
+    : resolveTheme(preference, systemPrefersLight);
 
-  const setPreference = useCallback((next: ThemePreference) => {
-    const normalized = parseThemePreference(next);
-    const sysLight = getSystemPrefersLight();
-    writeStoredThemePreference(normalized);
-    setPreferenceState(normalized);
-    setSystemPrefersLight(sysLight);
-    applyDocumentTheme(resolveTheme(normalized, sysLight));
-  }, []);
+  const setPreference = useCallback(
+    (next: ThemePreference) => {
+      const normalized = parseThemePreference(next);
+      const sysLight = getSystemPrefersLight();
+      writeStoredThemePreference(normalized);
+      setPreferenceState(normalized);
+      setSystemPrefersLight(sysLight);
+      applyDocumentTheme(forceLight ? 'light' : resolveTheme(normalized, sysLight));
+    },
+    [forceLight],
+  );
 
   const toggleTheme = useCallback(() => {
     const next: ResolvedTheme = resolvedTheme === 'dark' ? 'light' : 'dark';

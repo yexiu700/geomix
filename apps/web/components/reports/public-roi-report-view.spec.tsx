@@ -402,25 +402,25 @@ describe('PublicRoiReportView (#372 standalone unauthenticated share page)', () 
     expect(headers.Authorization).toBeUndefined();
   });
 
-  it('enforces dark-ink contrast on all descendants, light Tag/Pill surfaces, and table pagination in @media print', async () => {
+  it('uses Sonar Paper light theme tokens with zero hardcoded hex and preserves table pagination in @media print', async () => {
     const css = readFileSync(resolve(__dirname, '../../app/globals.css'), 'utf8');
     const printIdx = css.indexOf('@media print');
     expect(printIdx).toBeGreaterThan(-1);
-    const printBlock = css.slice(printIdx);
+    const nextSectionIdx = css.indexOf('/* === Sonar Ink 2.0 UI Primitives', printIdx);
+    expect(nextSectionIdx).toBeGreaterThan(printIdx);
+    const printBlock = css.slice(printIdx, nextSectionIdx);
 
-    // 1. Dark ink (#0f172a !important) applied across all descendants including div
-    expect(printBlock).toMatch(
-      /\.gm-public-roi-report\s+\*[\s\S]*?\.gm-public-roi-report\s+div[\s\S]*?color:\s*#0f172a\s*!important;/,
-    );
+    // 1. Unified Sonar Paper light tokens and zero hardcoded Slate/hex literals in @media print
+    expect(printBlock).toContain('color-scheme: light;');
+    expect(printBlock).toContain('var(--gm-surface-1)');
+    expect(printBlock).toContain('var(--gm-fg-1)');
+    expect(printBlock).toContain('var(--gm-line-2)');
+    expect(printBlock).toContain('print-color-adjust: exact;');
+    expect(printBlock.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).toEqual([]);
 
-    // 2. Light print-safe surfaces on .ant-tag, .gm-pill, .ant-alert, and low-sample hint
-    expect(printBlock).toMatch(
-      /\.gm-public-roi-report\s+\.ant-tag,[\s\S]*?\.gm-public-roi-report\s+\.gm-pill,[\s\S]*?\.gm-public-roi-report\s+\.ant-alert,[\s\S]*?\[data-testid='public-roi-low-sample-hint'\]\s*\{[\s\S]*?background:\s*#f1f5f9\s*!important;[\s\S]*?border-color:\s*#cbd5e1\s*!important;[\s\S]*?color:\s*#0f172a\s*!important;/,
-    );
-
-    // 3. Multi-row table sections allow page breaks while thead repeats and tr/cards stay intact
+    // 2. Multi-row table sections allow page breaks while thead repeats and tr/cards stay intact
     const sectionRuleMatch = printBlock.match(
-      /\.gm-public-roi-report\s+\.gm-panel,\s*\.gm-public-roi-report\s+\.gm-roi-print-section,\s*\.gm-public-roi-report\s+\.gm-roi-print-card\s*\{[^}]*\}/,
+      /\.gm-public-roi-report\s+\.gm-panel,\s*\.gm-public-roi-report\s+\.gm-roi-print-section,\s*\.gm-public-roi-report\s+\.gm-roi-print-card,\s*\.gm-pr-share-page\s+\.gm-panel\s*\{[^}]*\}/,
     );
     expect(sectionRuleMatch).not.toBeNull();
     expect(sectionRuleMatch?.[0]).not.toContain('break-inside: avoid');
@@ -428,15 +428,19 @@ describe('PublicRoiReportView (#372 standalone unauthenticated share page)', () 
       /\.gm-public-roi-report\s+\.gm-roi-print-table-section\s*\{[\s\S]*?break-inside:\s*auto;/,
     );
     expect(printBlock).toMatch(
-      /\.gm-public-roi-report\s+thead\s*\{[\s\S]*?display:\s*table-header-group;/,
+      /\.gm-public-roi-report\s+thead,\s*\.gm-pr-share-page\s+thead\s*\{[\s\S]*?display:\s*table-header-group;/,
     );
-    expect(printBlock).toMatch(/\.gm-public-roi-report\s+tr\s*\{[\s\S]*?break-inside:\s*avoid;/);
+    expect(printBlock).toMatch(
+      /\.gm-public-roi-report\s+tr,\s*\.gm-pr-share-page\s+tr\s*\{[\s\S]*?break-inside:\s*avoid;/,
+    );
 
-    // 4. Rendered DOM attaches table-section class (not print-keep) to all 3 table sections
+    // 3. Rendered DOM locks to Sonar Paper light (no in-page theme switcher) and preserves print layout classes
     vi.spyOn(reportsApi, 'fetchPublicRoiReport').mockResolvedValueOnce(makePublicReport());
     render(<PublicRoiReportView token="tok_print_check_123456" />);
     await screen.findByTestId('public-roi-header');
 
+    expect(screen.getByTestId('public-roi-report-page').getAttribute('data-theme')).toBe('light');
+    expect(screen.queryByTestId('theme-mode-segmented')).toBeNull();
     expect(screen.getByTestId('public-roi-header').className).toContain('gm-roi-print-keep');
     expect(screen.getByTestId('public-roi-overview').className).toContain('gm-roi-print-keep');
     for (const tableTestId of [

@@ -20,7 +20,7 @@ import enUS from 'antd/locale/en_US';
 import zhCN from 'antd/locale/zh_CN';
 import type { JSX } from 'react';
 import { useEffect, useState } from 'react';
-import { GM_ANTD_THEME } from '../../lib/design-tokens';
+import { getGmAntdTheme } from '../../lib/design-tokens';
 import { GatewayApiError } from '../../lib/envelope';
 import { fetchPublicRoiReport, formatUtcCalendarDate, formatUtcDateTime } from '../../lib/reports';
 import { SignalPill, type SignalTone } from '../geo/primitives';
@@ -430,13 +430,14 @@ export function PublicRoiReportView({ token }: PublicRoiReportViewProps): JSX.El
   return (
     <ConfigProvider
       locale={isZh ? zhCN : enUS}
-      theme={GM_ANTD_THEME}
+      theme={getGmAntdTheme('light')}
       button={{ autoInsertSpace: false }}
     >
       <App>
         <main
           className="gm-public-roi-report gm-roi-public-page"
           data-testid="public-roi-report-page"
+          data-theme="light"
         >
           <div className="gm-roi-public-inner">
             {loading ? (

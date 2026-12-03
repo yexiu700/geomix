@@ -17,7 +17,7 @@ import enUS from 'antd/locale/en_US';
 import zhCN from 'antd/locale/zh_CN';
 import type { FormEvent, JSX } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { GM_ANTD_THEME } from '../../lib/design-tokens';
+import { getGmAntdTheme } from '../../lib/design-tokens';
 import { fetchPublicPrPacket, submitPublicPrPacket } from '../../lib/distribution';
 import { GatewayApiError } from '../../lib/envelope';
 import { copyTextToClipboard } from '../../lib/studio';
@@ -405,11 +405,11 @@ export function PrSharePacketView({ token }: PrSharePacketViewProps): JSX.Elemen
   return (
     <ConfigProvider
       locale={isGlobal ? enUS : zhCN}
-      theme={GM_ANTD_THEME}
+      theme={getGmAntdTheme('light')}
       button={{ autoInsertSpace: false }}
     >
       <App>
-        <main data-testid="pr-share-page" className="gm-pr-share-page">
+        <main data-testid="pr-share-page" data-theme="light" className="gm-pr-share-page">
           <div className="gm-pr-share-inner">
             {loading ? (
               <section

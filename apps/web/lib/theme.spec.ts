@@ -8,6 +8,7 @@ import {
   THEME_INIT_SCRIPT,
   THEME_STORAGE_KEY,
   applyDocumentTheme,
+  isShareRoutePath,
   parseThemePreference,
   readStoredThemePreference,
   resolveTheme,
@@ -16,10 +17,22 @@ import {
 
 describe('theme helper & anti-FOUC init script (#464)', () => {
   afterEach(() => {
+    window.history.replaceState(null, '', '/');
     window.localStorage.removeItem(THEME_STORAGE_KEY);
     delete document.documentElement.dataset.theme;
     document.documentElement.style.colorScheme = '';
     vi.restoreAllMocks();
+  });
+
+  it('detects public share paths safely', () => {
+    expect(isShareRoutePath('/share')).toBe(true);
+    expect(isShareRoutePath('/share/pr/tok_123')).toBe(true);
+    expect(isShareRoutePath('/share/report/tok_456')).toBe(true);
+    expect(isShareRoutePath('/')).toBe(false);
+    expect(isShareRoutePath('/home')).toBe(false);
+    expect(isShareRoutePath('/shares')).toBe(false);
+    expect(isShareRoutePath(null)).toBe(false);
+    expect(isShareRoutePath(undefined)).toBe(false);
   });
 
   it('parses theme preferences safely and defaults unknown values to dark', () => {
@@ -78,6 +91,17 @@ describe('theme helper & anti-FOUC init script (#464)', () => {
     runInit();
     expect(document.documentElement.dataset.theme).toBe('light');
     expect(document.documentElement.style.colorScheme).toBe('light');
+  });
+
+  it('forces light theme in THEME_INIT_SCRIPT on /share/* without mutating localStorage', () => {
+    window.localStorage.setItem(THEME_STORAGE_KEY, 'dark');
+    for (const sharePath of ['/share/report/tok_abc', '/share/pr/tok_xyz']) {
+      window.history.replaceState(null, '', sharePath);
+      new Function(THEME_INIT_SCRIPT)();
+      expect(document.documentElement.dataset.theme).toBe('light');
+      expect(document.documentElement.style.colorScheme).toBe('light');
+      expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
+    }
   });
 
   it('locks marketing layout root to data-theme="dark"', () => {

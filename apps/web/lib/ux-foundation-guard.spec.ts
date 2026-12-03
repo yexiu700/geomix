@@ -200,7 +200,7 @@ const VISUAL_DEBT_BASELINE = {
   inlineStyleBlocks: 44,
   inlineFontSize: 1,
   globalsCssSolidBorders: 54,
-  globalsCssInsetBorderRings: 45,
+  globalsCssInsetBorderRings: 44,
 } as const;
 
 const SUB_12PX_FONT_SIZE_ALLOWLIST: Readonly<Record<string, number>> = {};
@@ -560,7 +560,7 @@ describe('Sonar Ink 2.0 visual-debt ratchet (#390)', () => {
 const THEME_HARDCODE_BASELINE = {
   globalsCssRawRgbaOutsideTokens: 0,
   globalsCssRawHexOutsideTokens: 0,
-  globalsCssPrintHardcodedHex: 18,
+  globalsCssPrintHardcodedHex: 0,
   componentsRawDarkColorLiterals: 0,
 } as const;
 

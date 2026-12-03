@@ -98,6 +98,10 @@ describe('PrSharePacketView (M6B #355)', () => {
       expect(copySpy).toHaveBeenCalledTimes(2);
     });
 
+    // Locked to Sonar Paper light theme with no theme switcher UI
+    expect(screen.getByTestId('pr-share-page').getAttribute('data-theme')).toBe('light');
+    expect(screen.queryByTestId('theme-mode-segmented')).toBeNull();
+
     // Zero login links or ConsoleShell sidebar
     expect(document.querySelector('a[href="/login"]')).toBeNull();
     expect(document.querySelector('a[href="/home"]')).toBeNull();

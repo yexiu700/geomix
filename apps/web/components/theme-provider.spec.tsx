@@ -30,6 +30,7 @@ function Probe() {
 describe('ThemeProvider (#464)', () => {
   afterEach(() => {
     cleanup();
+    window.history.replaceState(null, '', '/');
     window.localStorage.removeItem(THEME_STORAGE_KEY);
     delete document.documentElement.dataset.theme;
     document.documentElement.style.colorScheme = '';
@@ -112,5 +113,31 @@ describe('ThemeProvider (#464)', () => {
 
     expect(screen.getByTestId('resolved').textContent).toBe('light');
     expect(document.documentElement.dataset.theme).toBe('light');
+  });
+
+  it('locks resolvedTheme and DOM to light on /share/* routes even when stored preference is dark', () => {
+    window.history.replaceState(null, '', '/share/report/tok_abc');
+    window.localStorage.setItem(THEME_STORAGE_KEY, 'dark');
+
+    render(
+      <ThemeProvider>
+        <Probe />
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByTestId('resolved').textContent).toBe('light');
+    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(document.documentElement.style.colorScheme).toBe('light');
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
+
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', { key: THEME_STORAGE_KEY, newValue: 'dark' }),
+      );
+    });
+
+    expect(screen.getByTestId('resolved').textContent).toBe('light');
+    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
   });
 });
