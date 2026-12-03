@@ -4,6 +4,7 @@ import {
   QUEUE_TENANT_LIMIT,
   classifyCitationSource,
   cleanCitationTitle,
+  cleanCollectedAnswerText,
   detectNoAiOverview,
   isNoiseCitationUrl,
   normalizeCitationUrl,
@@ -431,11 +432,13 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
           });
         }
 
+        const cleanedAnswerText = cleanCollectedAnswerText(collected.answerText);
+
         const judged = await this.judge.evaluate({
           tenantId,
           promptText: obs.promptText,
           engine: obs.engine,
-          answerText: collected.answerText,
+          answerText: cleanedAnswerText,
           citations: classifiedCitations.map((cite) => ({
             url: cite.url,
             title: cite.title,
@@ -484,7 +487,7 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
           observationId: obs.id,
           engine: obs.engine,
           collectorKind: collected.collectorKind,
-          answerText: collected.answerText,
+          answerText: cleanedAnswerText,
           brandMentioned: judged.brandMentioned,
           brandPosition: judged.brandPosition,
           brandSentiment: judged.brandSentiment,

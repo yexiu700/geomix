@@ -4,6 +4,7 @@ import {
   API_ERROR,
   AUTH_ERROR,
   BILLING_ERROR,
+  GEO_BRIEF_SOURCES,
   buildArticleSeoMetadata,
   decodeBasicHtmlEntities,
   defaultTargetFormatForMarket,
@@ -31,6 +32,7 @@ import {
   type GeoBatchJobListResponse,
   type GeoBatchJobRecord,
   type GeoBatchListQuery,
+  type GeoBriefSource,
   type GeoComplianceFlag,
   type GeoHumanizeArticleResponse,
   type GeoMarket,
@@ -139,6 +141,10 @@ export type PreparedStudioStream =
       recipeOverride: string | null;
       sourceCitationUrl?: string;
       pastedReferenceText?: string;
+      briefSourceType?: GeoBriefSource;
+      briefDiagnosisSummary?: string | null;
+      briefCompetitorFocus?: string[];
+      briefMissingFactHints?: string[];
       wordCountTarget?: number;
       unitPrice: number;
       reservation: ReservationView;
@@ -541,6 +547,10 @@ export class StudioService {
       id: string;
       status: string;
       productLineId?: string | null;
+      sourceType?: string;
+      diagnosisSummary?: string;
+      competitorFocus?: string[];
+      missingFactHints?: string[];
       suggestedTitle: string;
       outlineH2: Prisma.JsonValue;
       targetFanOuts: string[];
@@ -557,6 +567,10 @@ export class StudioService {
           id: true,
           status: true,
           productLineId: true,
+          sourceType: true,
+          diagnosisSummary: true,
+          competitorFocus: true,
+          missingFactHints: true,
           suggestedTitle: true,
           outlineH2: true,
           targetFanOuts: true,
@@ -781,6 +795,11 @@ export class StudioService {
           ? lineCompetitors.map((c) => c.name)
           : resolved.market.competitors.map((c) => c.name);
 
+      const briefSourceType =
+        brief?.sourceType && (GEO_BRIEF_SOURCES as readonly string[]).includes(brief.sourceType)
+          ? (brief.sourceType as GeoBriefSource)
+          : undefined;
+
       return {
         kind: 'generate',
         tenantId: auth.tenantId,
@@ -823,6 +842,16 @@ export class StudioService {
         recipeOverride: typeof overrideRaw === 'string' ? overrideRaw : null,
         sourceCitationUrl: input.sourceCitationUrl ?? brief?.sourceCitationUrl ?? undefined,
         pastedReferenceText: input.pastedReferenceText,
+        ...(briefSourceType ? { briefSourceType } : {}),
+        ...(brief?.diagnosisSummary !== undefined
+          ? { briefDiagnosisSummary: brief.diagnosisSummary }
+          : {}),
+        ...(Array.isArray(brief?.competitorFocus) && brief.competitorFocus.length > 0
+          ? { briefCompetitorFocus: brief.competitorFocus }
+          : {}),
+        ...(Array.isArray(brief?.missingFactHints) && brief.missingFactHints.length > 0
+          ? { briefMissingFactHints: brief.missingFactHints }
+          : {}),
         wordCountTarget: input.wordCountTarget,
         unitPrice,
         reservation,
@@ -965,6 +994,10 @@ export class StudioService {
         recipeOverride: prepared.recipeOverride,
         sourceCitationUrl: prepared.sourceCitationUrl,
         pastedReferenceText: prepared.pastedReferenceText,
+        briefSourceType: prepared.briefSourceType,
+        briefDiagnosisSummary: prepared.briefDiagnosisSummary,
+        briefCompetitorFocus: prepared.briefCompetitorFocus,
+        briefMissingFactHints: prepared.briefMissingFactHints,
         wordCountTarget: prepared.wordCountTarget,
         reservationShadow: prepared.reservation.shadow,
         signal: abortController.signal,

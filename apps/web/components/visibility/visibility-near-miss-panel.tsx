@@ -98,6 +98,7 @@ export function buildNearMissBoostInput(
   return {
     market,
     tier: item.tier,
+    ...(item.actionKind ? { actionKind: item.actionKind } : {}),
     targetPrompt: safePrompt,
     ...(safeUrl ? { sourceUrl: safeUrl } : {}),
     ...(safeTitle ? { sourceTitle: safeTitle } : {}),

@@ -460,4 +460,44 @@ describe('GeoBriefDrawer', () => {
 
     fetchSpy.mockRestore();
   });
+
+  it('fills English default outline intent when adding a new H2 section to a GLOBAL brief (#479)', async () => {
+    const onSave = vi.fn().mockImplementation(async (_id, patch) => ({
+      ...SAMPLE_BRIEF,
+      market: 'GLOBAL' as const,
+      ...patch,
+    }));
+
+    render(
+      <GeoBriefDrawer
+        open
+        brief={{ ...SAMPLE_BRIEF, market: 'GLOBAL' }}
+        brandFacts={SAMPLE_FACTS}
+        readOnly={false}
+        onClose={vi.fn()}
+        onSave={onSave}
+        onDismiss={vi.fn()}
+        onWrite={vi.fn()}
+      />,
+    );
+
+    const drawer = screen.getByTestId('geo-brief-drawer');
+    fireEvent.click(within(drawer).getByRole('button', { name: '添加小节' }));
+    const newHeadingInput = within(drawer).getByTestId('brief-outline-heading-3');
+    fireEvent.change(newHeadingInput, { target: { value: 'Troubleshooting Cable Bandwidth' } });
+    fireEvent.click(within(drawer).getByTestId('brief-drawer-save-btn'));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenCalledWith(
+      SAMPLE_BRIEF.id,
+      expect.objectContaining({
+        outlineH2: expect.arrayContaining([
+          expect.objectContaining({
+            heading: 'Troubleshooting Cable Bandwidth',
+            intent: 'Expand structured explanation grounded in verified brand facts.',
+          }),
+        ]),
+      }),
+    );
+  });
 });

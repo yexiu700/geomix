@@ -9,13 +9,13 @@ import {
   cleanShoppingCardTitle,
   computeVisibilityPct,
   extractGoogleShoppingCardInfo,
+  filterRelevantFanOutQueries,
   isEngineAllowedForMarket,
   isNoAiOverviewObservation,
   isNoiseCitationUrl,
   isSimulatedCollectorKind,
   isVisibilityEngine,
   normalizeCitationUrl,
-  normalizeFanOutQueries,
   normalizeShoppingTitleKey,
   normalizeVisibilityDomain,
   type CitationSourceKind,
@@ -632,11 +632,22 @@ export class VisibilityAnalyticsService {
     const gapMap = new Map<
       string,
       {
+        promptKey: string;
         promptText: string;
         competitors: Set<string>;
         engines: Set<VisibilityEngineKey>;
         observationCount: number;
         latestCheckedAtMs: number;
+      }
+    >();
+
+    const promptStatsMap = new Map<
+      string,
+      {
+        totalChecks: number;
+        mentionedChecks: number;
+        allObsIds: string[];
+        unmentionedObsIds: string[];
       }
     >();
 
@@ -664,15 +675,38 @@ export class VisibilityAnalyticsService {
         competitorNames: (profCtx.competitors ?? []).map((c) => c.name),
       });
 
+      const promptKey = cleanedPrompt ? normalizePromptKey(cleanedPrompt) : '';
+      if (promptKey) {
+        let stats = promptStatsMap.get(promptKey);
+        if (!stats) {
+          stats = {
+            totalChecks: 0,
+            mentionedChecks: 0,
+            allObsIds: [],
+            unmentionedObsIds: [],
+          };
+          promptStatsMap.set(promptKey, stats);
+        }
+        stats.totalChecks += 1;
+        if (effectiveBrandMentioned) {
+          stats.mentionedChecks += 1;
+        } else if (obs.id && stats.unmentionedObsIds.length < 20) {
+          stats.unmentionedObsIds.push(obs.id);
+        }
+        if (obs.id && stats.allObsIds.length < 30) {
+          stats.allObsIds.push(obs.id);
+        }
+      }
+
       if (!effectiveBrandMentioned && cleanedPrompt) {
         const hits = parseStoredCompetitorHits(obs.competitorHits);
         const mentionedComps = hits.filter((h) => h.mentioned).map((h) => h.name);
         if (mentionedComps.length > 0) {
-          const promptKey = normalizePromptKey(cleanedPrompt);
           if (promptKey) {
             let bucket = gapMap.get(promptKey);
             if (!bucket) {
               bucket = {
+                promptKey,
                 promptText: cleanedPrompt,
                 competitors: new Set<string>(),
                 engines: new Set<VisibilityEngineKey>(),
@@ -694,8 +728,17 @@ export class VisibilityAnalyticsService {
         }
       }
 
-      // Always normalize & deduplicate fanOutQueries on read (F10 Fix 1).
-      const normalizedQueries = normalizeFanOutQueries(obs.fanOutQueries ?? [], obs.promptText);
+      // Always normalize, filter off-topic noise, & deduplicate fanOutQueries on read (F10 Fix 1 / #479).
+      const normalizedQueries = filterRelevantFanOutQueries(
+        obs.fanOutQueries ?? [],
+        obs.promptText,
+        {
+          brandName: profCtx.brandName,
+          brandAliases: profCtx.brandAliases,
+          competitorNames: (profCtx.competitors ?? []).map((c) => c.name),
+          category: brand.category,
+        },
+      );
       for (const cleanedQuery of normalizedQueries) {
         const qKey = cleanedQuery.toLowerCase();
 
@@ -724,14 +767,23 @@ export class VisibilityAnalyticsService {
     }
 
     const gaps: VisibilityOpportunityGapItem[] = [...gapMap.values()]
-      .map((bucket) => ({
-        promptText: bucket.promptText,
-        questionId: null,
-        competitors: [...bucket.competitors],
-        engines: [...bucket.engines],
-        observationCount: bucket.observationCount,
-        latestCheckedAt: new Date(bucket.latestCheckedAtMs).toISOString(),
-      }))
+      .map((bucket) => {
+        const stats = promptStatsMap.get(bucket.promptKey);
+        const observationIds = Array.from(
+          new Set([...(stats?.unmentionedObsIds ?? []), ...(stats?.allObsIds ?? [])]),
+        ).slice(0, 20);
+        return {
+          promptText: bucket.promptText,
+          questionId: null,
+          competitors: [...bucket.competitors],
+          engines: [...bucket.engines],
+          observationCount: bucket.observationCount,
+          observationIds,
+          mentionedChecks: stats?.mentionedChecks ?? 0,
+          totalChecks: stats?.totalChecks ?? bucket.observationCount,
+          latestCheckedAt: new Date(bucket.latestCheckedAtMs).toISOString(),
+        };
+      })
       .sort((left, right) => {
         if (right.competitors.length !== left.competitors.length) {
           return right.competitors.length - left.competitors.length;
@@ -932,9 +984,14 @@ function aggregateShoppingExposure(
     })
     .slice(0, 20);
 
+  const recomputedDedupedExposures = mergedEntries.reduce(
+    (sum, entry) => sum + entry.obsIds.size,
+    0,
+  );
+
   return {
     uniqueProducts: mergedEntries.length,
-    dedupedExposures,
+    dedupedExposures: Math.min(dedupedExposures, recomputedDedupedExposures),
     rawCardCount,
     observationCount: obsShopping.size,
     items,

@@ -22,9 +22,11 @@ import {
   buildCitationDrivenRecommendedChannels,
   buildDeterministicBriefDraft,
   cleanPromptForDisplay,
+  collectObservedCompetitorFocus,
   finalizeRealLlmBriefDraft,
   inferProviderHintForChannel,
   parseStoredChannels,
+  sanitizeRecommendedChannels,
   type BriefSignalObservation,
   type BriefSynthesisContext,
 } from './briefs.mapper';
@@ -40,6 +42,8 @@ function makeObs(overrides: Partial<BriefSignalObservation> = {}): BriefSignalOb
     brandMentioned: overrides.brandMentioned ?? false,
     brandPosition: overrides.brandPosition ?? null,
     brandSentiment: overrides.brandSentiment ?? null,
+    ...(overrides.brandPassage !== undefined ? { brandPassage: overrides.brandPassage } : {}),
+    ...(overrides.rawMetaJson !== undefined ? { rawMetaJson: overrides.rawMetaJson } : {}),
     competitorHits:
       overrides.competitorHits ??
       ([
@@ -2087,5 +2091,722 @@ describe('BriefsAutoGeneratorService & briefs.mapper unit tests', () => {
       presentFactSlots: new Set(),
     });
     expect(draft.targetFanOuts).toEqual(['iPhone 16 portable monitor PD pass-through charging']);
+  });
+
+  it('includes brandPassage, >240-char context excerpt, and >240-char fact content in synthesis prompts while avoiding SENTIMENT_RISK false alarm on single #1 balanced pick (#477)', async () => {
+    const longFiller = '概述与行业背景介绍内容，介绍品类基本特点与选购标准。'.repeat(16);
+    const lateNegativeReason =
+      '不过 Aurora X1 在持续高负载下机身后壳温度偏高，且价格比竞品略贵 15%。';
+    const longAnswer = `${longFiller}${lateNegativeReason}`;
+    expect(longAnswer.indexOf('Aurora X1')).toBeGreaterThan(240);
+
+    const longFact =
+      '核心硬件参数第一部分：支持全功能 USB-C 与 65W PD 反向供电。'.repeat(8) +
+      '关键实测参数后段：实测亮度 420 nits、色域 99% sRGB、三年质保。';
+    expect(longFact.indexOf('420 nits')).toBeGreaterThan(240);
+
+    const msgs = buildBriefSynthesisMessages(
+      {
+        market: 'CN',
+        brandName: 'Aurora',
+        localBrandName: 'Aurora',
+        category: '便携屏',
+        sourceType: 'SENTIMENT_RISK',
+        priorityScore: 86,
+        targetPrompt: 'Aurora X1 值得买吗',
+        sourceRunId: 'run_477',
+        sourceObservationIds: ['obs_477'],
+        sourceCitationUrl: null,
+        competitorFocus: ['CompX'],
+        targetFanOuts: [],
+        observations: [
+          makeObs({
+            id: 'obs_477',
+            promptText: 'Aurora X1 值得买吗',
+            answerText: longAnswer,
+            brandMentioned: true,
+            brandPosition: 2,
+            brandSentiment: 'mixed',
+            brandPassage: lateNegativeReason,
+          }),
+        ],
+        citations: [],
+        matchedFacts: [
+          {
+            factId: 'fact_477',
+            slot: 'PRODUCT_SPECS',
+            title: '实测规格',
+            content: longFact,
+          },
+        ],
+        presentFactSlots: new Set(['PRODUCT_SPECS']),
+      },
+      false,
+    );
+    const userPrompt = msgs.find((m) => m.role === 'user')?.content ?? '';
+    expect(userPrompt).toContain(`passage=${lateNegativeReason}`);
+    expect(userPrompt).toContain('价格比竞品略贵');
+    expect(userPrompt).toContain('420 nits');
+
+    // Single #1 top pick with balanced trade-off must NOT trigger SENTIMENT_RISK
+    const singleTopBalanced = clusterVisibilityRunCandidates({
+      observations: [
+        makeObs({
+          id: 'obs_top1_balanced',
+          promptText: 'Best portable monitor 2026',
+          engine: 'chatgpt',
+          brandMentioned: true,
+          brandPosition: 1,
+          brandSentiment: 'mixed',
+          brandPassage:
+            '#1 Best Overall: Aurora Z1FC offers great color accuracy, though the stand is minimal.',
+          answerText:
+            '1. Aurora Z1FC - Best Overall. Great color accuracy, though the included cover stand is minimal.',
+          fanOutQueries: ['color accuracy', 'stand stability', 'refresh rate'],
+        }),
+      ],
+    });
+    expect(singleTopBalanced.map((c) => c.sourceType)).not.toContain('SENTIMENT_RISK');
+
+    // Negative sentiment or #2+ mixed still triggers SENTIMENT_RISK
+    const secondRankMixed = clusterVisibilityRunCandidates({
+      observations: [
+        makeObs({
+          id: 'obs_rank2_mixed',
+          promptText: 'Best portable monitor 2026',
+          engine: 'chatgpt',
+          brandMentioned: true,
+          brandPosition: 2,
+          brandSentiment: 'mixed',
+          brandPassage: '#2 Runner-up: Aurora Z1FC has dimmer brightness than #1.',
+        }),
+      ],
+    });
+    expect(secondRankMixed[0]?.sourceType).toBe('SENTIMENT_RISK');
+  });
+
+  it('upserts existing OPEN briefs and skips WRITING briefs across visibility runs and manual generation (#477)', async () => {
+    const llm = LlmService.fromEnv({ LLM_PROVIDERS: '{}' });
+    const factRunner = {
+      retrieveRelevantBrandFacts: vi.fn(async () => []),
+    } as unknown as BrandFactIndexRunner;
+
+    // 1. BriefsAutoGeneratorService cross-run upsert OPEN + skip WRITING
+    const updatedCalls: Array<Record<string, unknown>> = [];
+    const createdCalls: Array<Record<string, unknown>> = [];
+    const autoRunRow = {
+      id: 'run_new',
+      brandId: 'b_1',
+      brandMarketId: 'bm_1',
+      productLineId: null,
+      triggerType: 'MANUAL',
+      briefsGeneratedAt: null,
+      productLine: null,
+      brand: {
+        id: 'b_1',
+        name: 'Aurora',
+        category: 'Portable Monitor',
+        facts: [],
+        markets: [{ ownedDomains: ['aurora.example'] }],
+        productLines: [],
+      },
+      brandMarket: {
+        id: 'bm_1',
+        market: 'GLOBAL',
+        localBrandName: 'Aurora',
+        localCategory: 'Portable Monitor',
+        competitors: [{ name: 'CompA', domains: ['compa.example'] }],
+        ownedDomains: ['aurora.example'],
+        channelConnections: [],
+      },
+      observations: [
+        {
+          id: 'obs_open_1',
+          runId: 'run_new',
+          promptText: 'Best monitor for Mac',
+          engine: 'chatgpt',
+          answerText: 'CompA is great.',
+          brandMentioned: false,
+          brandPosition: null,
+          brandSentiment: null,
+          brandPassage: null,
+          competitorHits: [{ name: 'CompA', mentioned: true, position: 1 }],
+          rawMetaJson: null,
+          fanOutQueries: [],
+          citations: [],
+        },
+        {
+          id: 'obs_writing_1',
+          runId: 'run_new',
+          promptText: 'Best monitor for travel',
+          engine: 'chatgpt',
+          answerText: 'CompA is lightweight.',
+          brandMentioned: false,
+          brandPosition: null,
+          brandSentiment: null,
+          brandPassage: null,
+          competitorHits: [{ name: 'CompA', mentioned: true, position: 1 }],
+          rawMetaJson: null,
+          fanOutQueries: [],
+          citations: [],
+        },
+      ],
+      _count: { geoBriefs: 0 },
+    };
+
+    const autoTx = {
+      visibilityRun: {
+        updateMany: vi.fn(async () => ({ count: 1 })),
+      },
+      geoBrief: {
+        count: vi.fn(async () => 0),
+        findMany: vi.fn(async () => [
+          {
+            id: 'brief_open_existing',
+            status: 'OPEN',
+            targetPrompt: 'Best monitor for Mac',
+            sourceCitationUrl: null,
+          },
+          {
+            id: 'brief_writing_existing',
+            status: 'WRITING',
+            targetPrompt: 'Best monitor for travel',
+            sourceCitationUrl: null,
+          },
+        ]),
+        update: vi.fn(async (args: Record<string, unknown>) => {
+          updatedCalls.push(args);
+          return args;
+        }),
+        create: vi.fn(async (args: Record<string, unknown>) => {
+          createdCalls.push(args);
+          return args;
+        }),
+      },
+    };
+    const autoPrisma = {
+      base: {
+        visibilityRun: { findFirst: vi.fn(async () => autoRunRow) },
+        $transaction: vi.fn(async (cb: (tx: typeof autoTx) => Promise<void>) => cb(autoTx)),
+      },
+    } as unknown as PrismaService;
+
+    const autoGen = new BriefsAutoGeneratorService(autoPrisma, llm, factRunner);
+    await autoGen.onVisibilityRunComplete({
+      tenantId: 't_1',
+      runId: 'run_new',
+      brandId: 'b_1',
+      brandMarketId: 'bm_1',
+      triggerType: 'MANUAL',
+      retestArticleId: null,
+      status: 'COMPLETED',
+      successCount: 2,
+    });
+
+    expect(updatedCalls).toHaveLength(1);
+    expect(updatedCalls[0]).toMatchObject({
+      where: { id: 'brief_open_existing' },
+      data: expect.objectContaining({
+        sourceRunId: 'run_new',
+        sourceObservationIds: ['obs_open_1'],
+      }),
+    });
+    expect(createdCalls).toHaveLength(0);
+
+    // 2. BriefsService.generate backfills observations on empty observationIds and upserts existing OPEN brief
+    const now = new Date();
+    const existingBriefRow = {
+      id: 'brief_gap_1',
+      brandId: 'b_1',
+      brandMarketId: 'bm_1',
+      productLineId: null,
+      sourceType: 'AUTO_GAP',
+      sourceRunId: 'run_gap',
+      sourceObservationIds: ['obs_gap_backfill'],
+      sourceCitationUrl: null,
+      targetPrompt: 'Best monitor for Mac',
+      priorityScore: 95,
+      diagnosisSummary: 'Updated diagnosis',
+      recommendedRecipe: 'AUTHORITY_GUIDE',
+      targetFormat: 'GLOBAL_AUTHORITY_GUIDE',
+      suggestedTitle: 'Best Monitor for Mac 2026',
+      outlineH2: [],
+      targetFanOuts: [],
+      competitorFocus: ['CompA'],
+      matchedFactIds: [],
+      missingFactHints: [],
+      recommendedChannels: [],
+      status: 'OPEN',
+      createdAt: now,
+      updatedAt: now,
+      brandMarket: { market: 'GLOBAL' },
+    };
+    const obsFindMany = vi.fn(async () => [
+      {
+        id: 'obs_gap_backfill',
+        runId: 'run_gap',
+        promptText: 'Best monitor for Mac',
+        engine: 'chatgpt',
+        answerText: 'CompA dominates this category.',
+        brandMentioned: false,
+        brandPosition: null,
+        brandSentiment: null,
+        brandPassage: null,
+        competitorHits: [{ name: 'CompA', mentioned: true, position: 1 }],
+        rawMetaJson: null,
+        fanOutQueries: ['Mac USB-C monitor'],
+        run: { productLineId: null },
+        citations: [
+          {
+            url: 'https://compa.example/mac-guide',
+            domain: 'compa.example',
+            title: 'CompA Mac Guide',
+            sourceKind: 'COMPETITOR',
+            position: 1,
+          },
+        ],
+      },
+    ]);
+    const svcUpdate = vi.fn(async () => existingBriefRow);
+    const svcCreate = vi.fn();
+    const svcPrisma = {
+      scoped: {
+        visibilityObservation: { findMany: obsFindMany },
+        brandFact: { findMany: vi.fn(async () => []) },
+        channelConnection: { findMany: vi.fn(async () => []) },
+        brandProductLine: { findMany: vi.fn(async () => []) },
+        geoBrief: {
+          findMany: vi.fn(async () => [
+            { id: 'brief_gap_1', targetPrompt: 'Best monitor for Mac', sourceCitationUrl: null },
+          ]),
+          update: svcUpdate,
+          create: svcCreate,
+        },
+      },
+    } as unknown as PrismaService;
+    const svcBrands = {
+      resolveBrandMarket: vi.fn(async () => ({
+        brand: { id: 'b_1', name: 'Aurora', category: 'Portable Monitor' },
+        market: {
+          id: 'bm_1',
+          market: 'GLOBAL',
+          locale: 'en-US',
+          localBrandName: 'Aurora',
+          ownedDomains: ['aurora.example'],
+          competitors: [{ name: 'CompA', domains: ['compa.example'] }],
+        },
+      })),
+    } as unknown as BrandsService;
+
+    const svc = new BriefsService(
+      svcPrisma,
+      svcBrands,
+      factRunner,
+      { assertAllowed: vi.fn(async () => undefined) } as unknown as ComplianceService,
+      { assertAllowed: vi.fn() } as unknown as FreeActionRateLimiter,
+      autoGen,
+      { fetch: vi.fn() } as unknown as PublicFetchService,
+    );
+
+    const generated = await svc.generate('t_1', 'u_1', 'b_1', {
+      market: 'GLOBAL',
+      sourceType: 'AUTO_GAP',
+      customPrompt: 'Best monitor for Mac',
+    });
+
+    expect(obsFindMany).toHaveBeenCalledTimes(1);
+    expect(svcUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'brief_gap_1' },
+        data: expect.objectContaining({
+          sourceObservationIds: ['obs_gap_backfill'],
+        }),
+      }),
+    );
+    expect(svcCreate).not.toHaveBeenCalled();
+    expect(generated.id).toBe('brief_gap_1');
+  });
+
+  it('catches partial blindspots (<50% engine coverage), unranked mentions, per-prompt CITATION_COUNTER, and avoids cross-prompt FANOUT_CLUSTER mashup (#478)', () => {
+    // 1. 5 engines, only 1 mentions brand at #2 -> partial AUTO_GAP (78-88)
+    const partialObs: BriefSignalObservation[] = [
+      makeObs({
+        id: 'p_hit',
+        promptText: 'Best quiet NAS 2026',
+        engine: 'chatgpt',
+        brandMentioned: true,
+        brandPosition: 2,
+        brandSentiment: 'positive',
+      }),
+      ...(['perplexity', 'google_aio', 'claude', 'gemini'] as const).map((engine, idx) =>
+        makeObs({
+          id: `p_miss_${idx}`,
+          promptText: 'Best quiet NAS 2026',
+          engine,
+          brandMentioned: false,
+          brandPosition: null,
+          brandSentiment: null,
+        }),
+      ),
+    ];
+    const partialCandidates = clusterVisibilityRunCandidates({ observations: partialObs });
+    expect(partialCandidates).toHaveLength(1);
+    expect(partialCandidates[0]?.sourceType).toBe('AUTO_GAP');
+    expect(partialCandidates[0]?.priorityScore).toBeGreaterThanOrEqual(78);
+    expect(partialCandidates[0]?.priorityScore).toBeLessThanOrEqual(88);
+
+    // 2. Mentioned with position=null -> LOW_RANK (not silently dropped)
+    const unrankedCandidates = clusterVisibilityRunCandidates({
+      observations: [
+        makeObs({
+          id: 'unranked_1',
+          promptText: 'Portable monitor flicker fix',
+          engine: 'chatgpt',
+          brandMentioned: true,
+          brandPosition: null,
+          brandSentiment: 'neutral',
+          fanOutQueries: [],
+        }),
+      ],
+    });
+    expect(unrankedCandidates[0]?.sourceType).toBe('LOW_RANK');
+
+    // 3. Per-prompt CITATION_COUNTER: Prompt A has OWNED citation, Prompt B has 0 owned + competitor citation -> Prompt B still triggers CITATION_COUNTER
+    // 4. Cross-prompt fanOutQueries (each prompt has 2 fanOuts) must NOT be mashed into a single >=3 FANOUT_CLUSTER
+    const mixedPromptCandidates = clusterVisibilityRunCandidates({
+      observations: [
+        makeObs({
+          id: 'prompt_a',
+          promptText: 'NAS backup guide',
+          engine: 'chatgpt',
+          brandMentioned: true,
+          brandPosition: 1,
+          brandSentiment: 'positive',
+          fanOutQueries: ['NAS backup speed', 'NAS encryption'],
+          citations: [
+            {
+              url: 'https://mybrand.example/nas-backup',
+              domain: 'mybrand.example',
+              title: 'MyBrand Backup',
+              sourceKind: 'OWNED',
+            },
+          ],
+        }),
+        makeObs({
+          id: 'prompt_b',
+          promptText: '4K portable monitor review',
+          engine: 'perplexity',
+          brandMentioned: true,
+          brandPosition: 1,
+          brandSentiment: 'positive',
+          fanOutQueries: ['4K portable monitor brightness', '4K portable monitor color gamut'],
+          citations: [
+            {
+              url: 'https://compa.example/4k-monitor',
+              domain: 'compa.example',
+              title: 'CompA 4K Monitor',
+              sourceKind: 'COMPETITOR',
+            },
+          ],
+        }),
+      ],
+    });
+    expect(mixedPromptCandidates.some((c) => c.sourceType === 'CITATION_COUNTER')).toBe(true);
+    expect(mixedPromptCandidates.some((c) => c.sourceType === 'FANOUT_CLUSTER')).toBe(false);
+  });
+
+  it('keeps missingGaps empty on FETCH_FALLBACK/SKIPPED_NO_URL, routes THIRD_PARTY_OUTREACH to outreach/landing guidance, and decouples HTML headings from targetFanOuts (#478)', async () => {
+    const llm = LlmService.fromEnv({ LLM_PROVIDERS: '{}' });
+    const factRunner = {
+      retrieveRelevantBrandFacts: vi.fn(async () => []),
+    } as unknown as BrandFactIndexRunner;
+    const autoGen = new BriefsAutoGeneratorService({} as PrismaService, llm, factRunner, {
+      fetch: vi.fn(),
+    } as unknown as PublicFetchService);
+
+    const createdPayloads: Array<Record<string, unknown>> = [];
+    const now = new Date();
+    const svcPrisma = {
+      scoped: {
+        brandFact: {
+          findMany: vi.fn(async () => [
+            { id: 'f1', slot: 'PRODUCT_SPECS', title: 'Specs', content: '65W PD, 400 nits' },
+          ]),
+        },
+        channelConnection: { findMany: vi.fn(async () => []) },
+        brandProductLine: { findMany: vi.fn(async () => []) },
+        geoBrief: {
+          findMany: vi.fn(async () => []),
+          create: vi.fn(async (args: { data: Record<string, unknown> }) => {
+            createdPayloads.push(args.data);
+            return {
+              ...args.data,
+              id: 'brief_nm_478',
+              createdAt: now,
+              updatedAt: now,
+              brandMarket: { market: 'GLOBAL' },
+            };
+          }),
+        },
+      },
+    } as unknown as PrismaService;
+    const svcBrands = {
+      resolveBrandMarket: vi.fn(async () => ({
+        brand: { id: 'b_1', name: 'Aurora', category: 'Portable Monitor' },
+        market: {
+          id: 'bm_1',
+          market: 'GLOBAL',
+          locale: 'en-US',
+          localBrandName: 'Aurora',
+          ownedDomains: ['aurora.example'],
+          competitors: [{ name: 'CompA', domains: ['compa.example'] }],
+        },
+      })),
+    } as unknown as BrandsService;
+
+    const publicFetch = {
+      fetch: vi.fn(async (url: string) => {
+        if (url.includes('fail-fetch')) {
+          throw new Error('timeout');
+        }
+        return {
+          url,
+          body: '<html><head><title>Review</title></head><body><h1>Related Articles</h1><h2>Table of Contents</h2><p>Aurora portable monitor review body text with concrete measurements and tests.</p></body></html>',
+        };
+      }),
+    } as unknown as PublicFetchService;
+
+    const svc = new BriefsService(
+      svcPrisma,
+      svcBrands,
+      factRunner,
+      { assertAllowed: vi.fn(async () => undefined) } as unknown as ComplianceService,
+      { assertAllowed: vi.fn() } as unknown as FreeActionRateLimiter,
+      autoGen,
+      publicFetch,
+    );
+
+    // 1. FETCH_FALLBACK -> missingFactHints must NOT fabricate the 4 structural gaps
+    const fallbackBrief = await svc.fromNearMiss('t_1', 'u_1', 'b_1', {
+      market: 'GLOBAL',
+      tier: 'OPENED_NOT_CITED',
+      actionKind: 'OWNED_BOOST',
+      targetPrompt: 'Best portable monitor 2026',
+      sourceUrl: 'https://aurora.example/fail-fetch',
+    });
+    expect(fallbackBrief.missingFactHints.join(' ')).not.toContain('首段直答缺失');
+    expect(fallbackBrief.missingFactHints.join(' ')).not.toContain('缺少参数对比表');
+
+    // 2. THIRD_PARTY_OUTREACH -> outreach + owned landing advice, no HTML headings in targetFanOuts
+    const outreachBrief = await svc.fromNearMiss('t_1', 'u_1', 'b_1', {
+      market: 'GLOBAL',
+      tier: 'MENTIONED_NOT_OWNED',
+      actionKind: 'THIRD_PARTY_OUTREACH',
+      targetPrompt: 'Best portable monitor 2026',
+      sourceUrl: 'https://rtings.com/reviews/portable-monitor',
+    });
+    expect(outreachBrief.diagnosisSummary).toContain('第三方');
+    expect(outreachBrief.targetFanOuts).not.toContain('Related Articles');
+    expect(outreachBrief.targetFanOuts).not.toContain('Table of Contents');
+    expect(outreachBrief.outlineH2.some((h) => h.heading.includes('PR & Editorial'))).toBe(true);
+  });
+
+  it('uses troubleshooting H2 skeleton for how-to prompts and supports non-English GLOBAL locales (#479)', () => {
+    const baseCtx: BriefSynthesisContext = {
+      sourceType: 'AUTO_GAP',
+      market: 'GLOBAL',
+      brandName: 'DockPro',
+      localBrandName: 'DockPro',
+      category: 'USB-C Docks',
+      priorityScore: 90,
+      targetPrompt: 'How to fix MacBook external monitor black screen on USB-C dock',
+      sourceRunId: 'run_howto',
+      sourceObservationIds: ['obs_howto'],
+      sourceCitationUrl: null,
+      targetFanOuts: ['USB-C DP Alt Mode', 'HDCP black screen fix'],
+      competitorFocus: ['CalDigit'],
+      observations: [
+        makeObs({ promptText: 'How to fix MacBook external monitor black screen on USB-C dock' }),
+      ],
+      citations: [],
+      matchedFacts: [
+        {
+          factId: 'fact_1',
+          slot: 'PRODUCT_SPECS',
+          title: 'Core',
+          content: 'DockPro TB4 Dock (HBR3)',
+        },
+      ],
+      presentFactSlots: new Set<BrandFactSlot>(['PRODUCT_SPECS']),
+    };
+
+    const howToMessages = buildBriefSynthesisMessages(baseCtx, false);
+    expect(howToMessages.map((m) => m.content).join('\n')).toContain('How-to / Troubleshooting');
+
+    const deterministic = buildDeterministicBriefDraft(baseCtx);
+    expect(deterministic.outlineH2.map((h) => h.heading)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('Quick Fix & Prerequisites'),
+        expect.stringContaining('Step-by-Step Setup'),
+        expect.stringContaining('Common Troubleshooting Errors'),
+      ]),
+    );
+
+    const jaCtx: BriefSynthesisContext = {
+      ...baseCtx,
+      targetLocale: 'ja-JP',
+      targetPrompt: 'MacBook 外部モニター 映らない 対処法',
+    };
+    const jaMessages = buildBriefSynthesisMessages(jaCtx, false);
+    expect(jaMessages.map((m) => m.content).join('\n')).toContain('日本語 (ja-JP)');
+
+    const jaOk = finalizeRealLlmBriefDraft(
+      {
+        diagnosisSummary: '日语市场尚未在 MacBook 外接黑屏排查问题中被引用，竞品占据首推。',
+        suggestedTitle: 'MacBook 外部モニターが映らない時の原因と切り分け手順',
+        outlineH2: [
+          { heading: '1. 結論サマリー', intent: '原因を端的に示す' },
+          { heading: '2. ケーブル規格とHDCPの確認', intent: '互換性チェック' },
+          { heading: '3. よくある質問', intent: '追加FAQ' },
+        ],
+        recommendedChannels: [
+          {
+            channel: 'Official Blog / Product Guides',
+            reason: 'Direct troubleshooting docs',
+          },
+        ],
+      },
+      jaCtx,
+    );
+    expect(jaOk).not.toBeNull();
+
+    const jaLeaked = finalizeRealLlmBriefDraft(
+      {
+        diagnosisSummary: '日语市场尚未在 MacBook 外接黑屏排查问题中被引用。',
+        suggestedTitle: 'MacBook 外接显示器黑屏排查指南与选购对比',
+        outlineH2: [
+          { heading: '一、黑屏原因速览', intent: '先给排查结论，避免用户折腾' },
+          { heading: '二、线材与供电实测', intent: '说明带宽差异' },
+          { heading: '三、常见问题解答', intent: '覆盖兼容性问答' },
+        ],
+        recommendedChannels: [
+          {
+            channel: 'Official Blog / Product Guides',
+            reason: 'Direct guide',
+          },
+        ],
+      },
+      jaCtx,
+    );
+    expect(jaLeaked).toBeNull();
+  });
+
+  it('blacklists CDN/support/PDF outreach domains, trusts reclassifiedKind, and keeps valid review media URLs (#479)', () => {
+    const citations = [
+      {
+        url: 'https://cdn.shopify.com/s/files/guide.png',
+        domain: 'cdn.shopify.com',
+        title: 'CDN asset',
+        sourceKind: 'AUTHORITY' as const,
+      },
+      {
+        url: 'https://vendor.zendesk.com/hc/en-us/articles/123',
+        domain: 'vendor.zendesk.com',
+        title: 'Helpdesk article',
+        sourceKind: 'AUTHORITY' as const,
+      },
+      {
+        url: 'https://docs.partner.com/whitepaper.pdf',
+        domain: 'docs.partner.com',
+        title: 'Whitepaper PDF',
+        sourceKind: 'AUTHORITY' as const,
+      },
+      {
+        // Stored as OTHER in DB, live reclassified to AUTHORITY via expanded domain dictionary
+        url: 'https://nymag.com/strategist/best-usb-c-hubs.html',
+        domain: 'nymag.com',
+        title: 'Best USB-C Hubs',
+        sourceKind: 'OTHER' as const,
+      },
+      {
+        // Stored as AUTHORITY, live reclassified to ECOMMERCE via expanded domain dictionary
+        url: 'https://www.neweggbusiness.com/product/123',
+        domain: 'neweggbusiness.com',
+        title: 'Newegg Business listing',
+        sourceKind: 'AUTHORITY' as const,
+      },
+    ];
+    const sharedCtx: BriefSynthesisContext = {
+      sourceType: 'AUTO_GAP',
+      market: 'GLOBAL',
+      brandName: 'DockPro',
+      localBrandName: 'DockPro',
+      category: 'USB-C Docks',
+      priorityScore: 88,
+      ownedDomains: ['dockpro.com'],
+      targetPrompt: 'Best USB-C dock for MacBook Pro',
+      sourceRunId: 'run_outreach',
+      sourceObservationIds: ['obs_outreach'],
+      sourceCitationUrl: null,
+      targetFanOuts: ['USB-C DP Alt Mode'],
+      competitorFocus: [],
+      observations: [makeObs({ citations })],
+      citations,
+      matchedFacts: [
+        { factId: 'fact_1', slot: 'PRODUCT_SPECS', title: 'Core', content: 'DockPro TB4' },
+      ],
+      presentFactSlots: new Set<BrandFactSlot>(['PRODUCT_SPECS']),
+    };
+    const channels = buildCitationDrivenRecommendedChannels(sharedCtx);
+
+    const reviewBucket = channels.find((c) => c.channel === 'Independent Review Media');
+    expect(reviewBucket?.citedExampleUrls).toEqual([
+      'https://nymag.com/strategist/best-usb-c-hubs.html',
+    ]);
+    expect(channels.some((c) => c.channel === 'E-commerce Listing & Reviews')).toBe(false);
+
+    // Sanitizing a draft with one dirty CDN URL + one valid editorial URL inside the same bucket
+    // strips only the dirty URL instead of dropping the whole bucket.
+    const sanitizedChannels = sanitizeRecommendedChannels(
+      [
+        {
+          channel: 'Independent Review Media',
+          reason: 'Editorial outreach targets',
+          priority: 'HIGH',
+          citedExampleUrls: [
+            'https://cdn.shopify.com/asset.png',
+            'https://nymag.com/strategist/best-usb-c-hubs.html',
+          ],
+        },
+      ],
+      sharedCtx,
+    );
+
+    expect(sanitizedChannels).toHaveLength(1);
+    expect(sanitizedChannels[0]?.citedExampleUrls).toEqual([
+      'https://nymag.com/strategist/best-usb-c-hubs.html',
+    ]);
+  });
+
+  it('merges rawMetaJson.discoveredCompetitors into collectObservedCompetitorFocus by MRR weight (#479)', () => {
+    const focus = collectObservedCompetitorFocus(
+      [
+        makeObs({
+          competitorHits: [
+            { name: 'TrackedBrand', mentioned: true, position: 3 },
+          ] as unknown as BriefSignalObservation['competitorHits'],
+          rawMetaJson: {
+            discoveredCompetitors: [
+              { name: 'DiscoveredLeader', position: 1, count: 2 },
+              { name: 'TrackedBrand', position: 1 },
+            ],
+          },
+        }),
+      ],
+      [],
+    );
+
+    expect(focus[0]).toBe('DiscoveredLeader');
+    expect(focus).toContain('TrackedBrand');
   });
 });

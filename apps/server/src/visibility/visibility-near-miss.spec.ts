@@ -480,6 +480,7 @@ describe('VisibilityNearMissService (#368)', () => {
       retrievedCount: 0,
       retrievedRows: [],
       publishRecords: [],
+      competitors: [{ name: 'CompA', aliases: [], domains: ['compa.example'] }],
       observations: [],
     });
 
@@ -796,5 +797,91 @@ describe('VisibilityNearMissService (#368)', () => {
     expect(ownedOnly.total).toBe(1);
     expect(ownedOnly.tierCounts.OPENED_NOT_CITED).toBe(1);
     expect(ownedOnly.items[0]?.actionKind).toBe('OWNED_BOOST');
+  });
+
+  it('filters .pdf / CDN URLs and routes competitor-hosted ecommerce/video citations to COMPETITOR_COUNTER instead of THIRD_PARTY_OUTREACH (#478)', async () => {
+    const now = new Date();
+    const { service } = buildService({
+      retrievedCount: 0,
+      retrievedRows: [],
+      publishRecords: [],
+      competitors: [{ name: 'CompA', aliases: [], domains: ['compa.example'] }],
+      observations: [
+        {
+          id: 'obs_pdf_cdn_comp',
+          promptText: 'Best portable monitor 2026',
+          engine: 'chatgpt',
+          brandMentioned: true,
+          brandPosition: 1,
+          brandPassage: '星云存储 offers great reliability.',
+          checkedAt: now,
+          createdAt: now,
+          citations: [
+            {
+              url: 'https://m.media-amazon.com/images/I/manual.pdf',
+              domain: 'm.media-amazon.com',
+              title: 'Manual PDF',
+              sourceKind: 'OTHER',
+              position: 1,
+            },
+            {
+              url: 'https://assets.ctfassets.net/spec-sheet.png',
+              domain: 'assets.ctfassets.net',
+              title: 'CDN Asset',
+              sourceKind: 'OTHER',
+              position: 2,
+            },
+            {
+              url: 'https://www.amazon.com/dp/B0COMP123',
+              domain: 'amazon.com',
+              title: 'CompA Portable Monitor Official Store',
+              sourceKind: 'ECOMMERCE',
+              position: 3,
+            },
+          ],
+        },
+        {
+          id: 'obs_auth_outreach',
+          promptText: 'Best NAS media guide',
+          engine: 'perplexity',
+          brandMentioned: true,
+          brandPosition: 2,
+          brandPassage: '星云存储 is quiet.',
+          checkedAt: now,
+          createdAt: now,
+          citations: [
+            {
+              url: 'https://www.amazon.com/dp/B0COMP999',
+              domain: 'amazon.com',
+              title: 'CompA NAS Listing',
+              sourceKind: 'ECOMMERCE',
+              position: 1,
+            },
+            {
+              url: 'https://www.rtings.com/nas/reviews/best/home',
+              domain: 'rtings.com',
+              title: 'Best Home NAS',
+              sourceKind: 'AUTHORITY',
+              position: 2,
+            },
+          ],
+        },
+      ],
+    });
+
+    const res = await runInTenant('t_a', () =>
+      service.listNearMiss('brand_1', { days: 30, limit: 50 }),
+    );
+    const compItem = res.items.find((i) => i.prompts[0] === 'Best portable monitor 2026');
+    expect(compItem).toBeDefined();
+    expect(compItem?.url).toBe('https://www.amazon.com/dp/B0COMP123');
+    expect(compItem?.sourceKind).toBe('COMPETITOR');
+    expect(compItem?.actionKind).toBe('COMPETITOR_COUNTER');
+
+    const authItem = res.items.find((i) => i.prompts[0] === 'Best NAS media guide');
+    expect(authItem).toBeDefined();
+    expect(authItem?.url).toBe('https://www.rtings.com/nas/reviews/best/home');
+    expect(authItem?.sourceKind).toBe('AUTHORITY');
+    expect(authItem?.actionKind).toBe('THIRD_PARTY_OUTREACH');
   });
 });

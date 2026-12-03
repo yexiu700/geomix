@@ -798,4 +798,138 @@ describe('VisibilityAnalyticsService multi-product-line "All" aggregation (#435)
       cites.shoppingExposure?.items.some((i) => i.title.includes('Go to product viewer')),
     ).toBe(false);
   });
+
+  it('returns observationIds, mentionedChecks, and totalChecks in opportunities().gaps (#477)', async () => {
+    const now = new Date();
+    const { service } = buildAnalyticsService({
+      market: 'GLOBAL',
+      productLines: [],
+      observations: [
+        {
+          id: 'obs_gap_miss',
+          brandMarketId: 'bm_cn',
+          engine: 'chatgpt',
+          promptText: 'Best portable monitor for Mac',
+          answerText: 'CompA is top pick.',
+          brandMentioned: false,
+          competitorHits: [{ name: 'CompA', mentioned: true }],
+          fanOutQueries: [],
+          checkedAt: now,
+          createdAt: now,
+        },
+        {
+          id: 'obs_gap_hit',
+          brandMarketId: 'bm_cn',
+          engine: 'perplexity',
+          promptText: 'Best portable monitor for Mac',
+          answerText: 'SoundEdge is also mentioned.',
+          brandMentioned: true,
+          competitorHits: [],
+          fanOutQueries: [],
+          checkedAt: now,
+          createdAt: now,
+        },
+      ],
+    });
+
+    const opps = await runInTenant('tenant_a', () =>
+      service.opportunities('brand_1', {
+        market: 'GLOBAL',
+        days: 30,
+        limit: 20,
+      }),
+    );
+
+    expect(opps.gaps).toHaveLength(1);
+    expect(opps.gaps[0]).toMatchObject({
+      promptText: 'Best portable monitor for Mac',
+      observationCount: 1,
+      mentionedChecks: 1,
+      totalChecks: 2,
+      observationIds: ['obs_gap_miss', 'obs_gap_hit'],
+    });
+  });
+
+  it('merges cross-productid Google Shopping cards across merchant suffixes and filters off-topic fanOutQueries (#479)', async () => {
+    const now = new Date();
+    const { service } = buildAnalyticsService({
+      market: 'GLOBAL',
+      marketCompetitors: [],
+      productLines: [],
+      citationRows: [],
+      observations: [
+        {
+          id: 'obs_shop_1',
+          brandMarketId: 'bm_cn',
+          engine: 'chatgpt',
+          promptText: 'best portable monitor for laptop travel',
+          answerText: 'MobilePixels portable monitor overview.',
+          brandMentioned: true,
+          competitorHits: [],
+          fanOutQueries: [
+            'monitor',
+            'best portable monitor for laptop travel review',
+            'best portable monitor for laptop travel reviews',
+            '240hz gaming esports monitor 1ms',
+          ],
+          checkedAt: now,
+          createdAt: now,
+          rawMetaJson: {
+            provider: 'dataforseo',
+            shoppingCards: [
+              {
+                productKey: 'productid:101',
+                productId: '101',
+                title: 'MobilePixels 15.6" Portable Monitor - Amazon',
+                query: 'MobilePixels',
+                url: 'https://www.google.com/search?q=MP&prds=productid:101&ibp=oshop',
+                rawAppearances: 2,
+              },
+              {
+                productKey: 'productid:102',
+                productId: '102',
+                title: 'MobilePixels 15.6 Portable Monitor | Best Buy',
+                query: 'MobilePixels',
+                url: 'https://www.google.com/search?q=MP&prds=productid:102&ibp=oshop',
+                rawAppearances: 1,
+              },
+            ],
+          },
+        },
+        {
+          id: 'obs_shop_2',
+          brandMarketId: 'bm_cn',
+          engine: 'perplexity',
+          promptText: 'best portable monitor for laptop travel',
+          answerText: 'Alternative travel monitors like CompA exist.',
+          brandMentioned: false,
+          competitorHits: [{ name: 'CompA', mentioned: true }],
+          fanOutQueries: ['unrelated coffee grinder review'],
+          checkedAt: now,
+          createdAt: now,
+          rawMetaJson: {
+            provider: 'dataforseo',
+          },
+        },
+      ],
+    });
+
+    const citationsRes = await runInTenant('tenant_a', () =>
+      service.listCitations('brand_1', { market: 'GLOBAL', days: 30, page: 1, pageSize: 25 }),
+    );
+    expect(citationsRes.shoppingExposure).toMatchObject({
+      uniqueProducts: 1,
+      dedupedExposures: 1,
+      rawCardCount: 3,
+      observationCount: 1,
+    });
+
+    const opps = await runInTenant('tenant_a', () =>
+      service.opportunities('brand_1', { market: 'GLOBAL', days: 30, limit: 20 }),
+    );
+    expect(opps.fanOutQueries.map((item) => item.query)).toHaveLength(1);
+    expect(opps.fanOutQueries[0]?.query).toContain(
+      'best portable monitor for laptop travel review',
+    );
+  });
 });

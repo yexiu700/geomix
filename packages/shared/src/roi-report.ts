@@ -116,6 +116,7 @@ export const createNearMissBoostBriefSchema = z.object({
   market: z.enum(GEO_MARKETS).optional(),
   productLineId: optionalNearMissProductLineIdBodySchema,
   tier: z.enum(NEAR_MISS_TIERS),
+  actionKind: z.enum(NEAR_MISS_ACTION_KINDS).optional(),
   targetPrompt: z.string().trim().min(2, '目标问题至少 2 字').max(300),
   sourceUrl: z
     .string()

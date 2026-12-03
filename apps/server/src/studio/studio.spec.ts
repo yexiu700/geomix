@@ -1499,6 +1499,136 @@ describe('StudioGenerationService & GeoBatchRunner unit tests', () => {
       );
     });
 
+    it('injects brief diagnosis context and prioritizes briefCompetitorFocus over full market competitors in buildGeoWriteMessages & prepareStreamArticle (#477)', async () => {
+      const messages = buildGeoWriteMessages({
+        tenantId: 't1',
+        articleId: 'ga_diag_477',
+        brand: { id: 'b1', name: 'Aurora', category: 'Portable Monitor' },
+        market: {
+          id: 'mkt_global',
+          market: 'GLOBAL',
+          locale: 'en-US',
+          region: 'US',
+          localBrandName: 'Aurora',
+          aliases: [],
+          ownedDomains: ['aurora.example'],
+          competitors: ['CompFallback1', 'CompFallback2', 'CompFallback3'],
+        },
+        recipe: 'OBJECTION_FAQ',
+        targetFormat: 'GLOBAL_AUTHORITY_GUIDE',
+        targetLocale: 'en-US',
+        targetPrompt: 'Best portable monitor for MacBook Pro',
+        outlineH2: [],
+        targetFanOuts: [],
+        factSnippets: [],
+        matchedFactIds: [],
+        sourceCitationUrl: 'https://rivals.example/review',
+        briefSourceType: 'SENTIMENT_RISK',
+        briefDiagnosisSummary: 'AI 提及机身偏重与接口数量争议，需用实测数据澄清。',
+        briefCompetitorFocus: ['ASUS ZenScreen', 'LG Gram +view'],
+        briefMissingFactHints: ['补充 65W PD 反向供电实测数据'],
+        reservationShadow: true,
+        onDelta: () => undefined,
+      });
+
+      const userContent = messages.find((m) => m.role === 'user')?.content ?? '';
+      expect(userContent).toContain('Competitors: ASUS ZenScreen, LG Gram +view');
+      expect(userContent).not.toContain('CompFallback1');
+      expect(userContent).toContain('Diagnosis Context:');
+      expect(userContent).toContain('Sentiment Risk Clarification');
+      expect(userContent).toContain('AI 提及机身偏重与接口数量争议');
+      expect(userContent).toContain('补充 65W PD 反向供电实测数据');
+      expect(userContent).toContain('https://rivals.example/review');
+
+      const geoBriefFindFirst = vi.fn(async () => ({
+        id: 'brief_477',
+        status: 'OPEN',
+        productLineId: null,
+        sourceType: 'AUTO_GAP',
+        diagnosisSummary: '竞品霸榜缺口需要补充直答与参数表',
+        competitorFocus: ['ASUS ZenScreen'],
+        missingFactHints: ['补充 400 nits 实测亮度'],
+        suggestedTitle: 'Aurora MacBook Pro Portable Monitor Guide',
+        outlineH2: [],
+        targetFanOuts: ['MacBook Pro USB-C monitor'],
+        sourceCitationUrl: 'https://competitor.example/mac',
+      }));
+      const prisma = {
+        scoped: {
+          geoBrief: {
+            findFirst: geoBriefFindFirst,
+            updateMany: vi.fn(async () => ({ count: 1 })),
+          },
+          brandProductLine: { findMany: vi.fn(async () => []) },
+          promptPreference: { findFirst: vi.fn(async () => null) },
+          geoArticle: { findFirst: vi.fn(async () => null) },
+        },
+      } as unknown as PrismaService;
+      const brands = {
+        resolveBrandMarket: vi.fn(async () => ({
+          brand: { id: 'b1', name: 'Aurora', category: 'Portable Monitor' },
+          market: {
+            id: 'mkt_global',
+            market: 'GLOBAL',
+            locale: 'en-US',
+            region: 'US',
+            localBrandName: 'Aurora',
+            localCategory: 'Portable Monitor',
+            aliases: [],
+            ownedDomains: ['aurora.example'],
+            competitors: [{ name: 'FallbackComp' }],
+          },
+        })),
+      } as unknown as BrandsService;
+      const billing = {
+        unitPrice: vi.fn(async () => 10),
+        reserve: vi.fn(async () => ({
+          id: 'res_477',
+          status: 'OPEN',
+          frozen: 10,
+          shadow: true,
+        })),
+      } as unknown as BillingService;
+
+      const svc = new StudioService(
+        prisma,
+        brands,
+        billing,
+        {} as unknown as QuotaService,
+        new ComplianceService(),
+        {} as unknown as FreeActionRateLimiter,
+        new StudioGenerationService(
+          LlmService.fromEnv({ LLM_PROVIDERS: '{}' }),
+          new ComplianceService(),
+          makeFactRunner([]),
+        ),
+      );
+
+      const prepared = await svc.prepareStreamArticle(
+        'b1',
+        {
+          market: 'GLOBAL',
+          briefId: 'brief_477',
+          recipe: 'AUTHORITY_GUIDE',
+          targetFormat: 'GLOBAL_AUTHORITY_GUIDE',
+          targetPrompt: 'Best portable monitor for MacBook Pro',
+          outlineH2: [{ heading: 'Overview', intent: 'Answer' }],
+          targetFanOuts: [],
+        },
+        'idem_diag_477',
+        { tenantId: 't1', userId: 'u1' },
+      );
+
+      expect(prepared.kind).toBe('generate');
+      if (prepared.kind === 'generate') {
+        expect(prepared.briefSourceType).toBe('AUTO_GAP');
+        expect(prepared.briefDiagnosisSummary).toBe('竞品霸榜缺口需要补充直答与参数表');
+        expect(prepared.briefCompetitorFocus).toEqual(['ASUS ZenScreen']);
+        expect(prepared.briefMissingFactHints).toEqual(['补充 400 nits 实测亮度']);
+        expect(prepared.sourceCitationUrl).toBe('https://competitor.example/mac');
+      }
+    });
+
     it('injects #481 editorial redlines, verified owned URLs whitelist, brand media slots, strips CJK outline intent in GLOBAL, and returns native SEO metadata', async () => {
       const { buildGeoWriteMessages } = await import('./studio-generation.service');
       const messages = buildGeoWriteMessages({

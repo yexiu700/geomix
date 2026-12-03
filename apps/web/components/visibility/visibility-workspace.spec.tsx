@@ -405,6 +405,9 @@ const SAMPLE_OPPS_RES: VisibilityOpportunitiesResponse = {
       competitors: ['群晖'],
       engines: ['deepseek'],
       observationCount: 1,
+      observationIds: ['obs_gap_1'],
+      mentionedChecks: 0,
+      totalChecks: 1,
       latestCheckedAt: '2026-11-20T06:00:00.000Z',
     },
   ],
@@ -2252,6 +2255,228 @@ describe('VisibilityWorkspace 3-Tab dual-market UI', () => {
     // Zero counter-write buttons inside the Google Shopping exposure section
     expect(within(shopSection).queryByTestId('citation-counter-btn')).toBeNull();
     expect(within(shopSection).queryByText('反制重写')).toBeNull();
+  });
+
+  it('passes gap.observationIds when generating brief from an opportunity gap (#477)', async () => {
+    useWorkspaceStore.setState({
+      brands: [DUAL_BRAND],
+      brandsLoading: false,
+      brandsLoaded: true,
+      brandsError: null,
+      activeBrandId: DUAL_BRAND.id,
+      activeMarket: 'CN',
+      contextEpoch: 1,
+    });
+
+    vi.spyOn(visibilityApi, 'fetchVisibilityOverview').mockResolvedValue(CN_OVERVIEW_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityEngines').mockResolvedValue(CN_ENGINES_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityRuns').mockResolvedValue(SAMPLE_RUNS_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityRunDetail').mockResolvedValue(SAMPLE_RUN_DETAIL);
+    vi.spyOn(visibilityApi, 'fetchVisibilityCitations').mockResolvedValue(SAMPLE_CITATIONS_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityOpportunities').mockResolvedValue(SAMPLE_OPPS_RES);
+    vi.spyOn(briefsApi, 'fetchBriefs').mockResolvedValue({ total: 0, items: [] });
+
+    const createdBrief: GeoBriefRecord = {
+      id: 'brief_from_gap_477',
+      brandId: DUAL_BRAND.id,
+      brandMarketId: 'bm_cn_1',
+      market: 'CN',
+      sourceType: 'AUTO_GAP',
+      sourceRunId: 'vrun_sample_1',
+      sourceObservationIds: ['obs_gap_1'],
+      sourceCitationUrl: null,
+      targetPrompt: '入门四盘位NAS推荐',
+      priorityScore: 94,
+      diagnosisSummary: '已注入观测上下文。',
+      recommendedRecipe: 'AUTHORITY_GUIDE',
+      targetFormat: 'CN_DEEP_REVIEW',
+      suggestedTitle: '2026 入门四盘位 NAS 指南',
+      outlineH2: [{ heading: '核心结论', intent: '直答' }],
+      targetFanOuts: [],
+      competitorFocus: ['群晖'],
+      matchedFactIds: [],
+      missingFactHints: [],
+      recommendedChannels: [],
+      status: 'OPEN',
+      createdAt: '2026-11-20T06:00:00.000Z',
+      updatedAt: '2026-11-20T06:00:00.000Z',
+    };
+    const generateBriefSpy = vi.spyOn(briefsApi, 'generateBrief').mockResolvedValue(createdBrief);
+
+    render(
+      <ConsoleProvider value={makeConsoleContext()}>
+        <VisibilityWorkspace />
+      </ConsoleProvider>,
+    );
+
+    const gapBtn = await screen.findByRole('button', { name: '生成意见' });
+    fireEvent.click(gapBtn);
+
+    await waitFor(() => {
+      expect(generateBriefSpy).toHaveBeenCalledWith(
+        DUAL_BRAND.id,
+        expect.objectContaining({
+          market: 'CN',
+          sourceType: 'AUTO_GAP',
+          customPrompt: '入门四盘位NAS推荐',
+          observationIds: ['obs_gap_1'],
+        }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
+    });
+  });
+
+  it('routes Near-Miss COMPETITOR_COUNTER to fromCitationUrl and THIRD_PARTY_OUTREACH to drawer without skipping to /studio (#478)', async () => {
+    useWorkspaceStore.setState({
+      brands: [DUAL_BRAND],
+      brandsLoading: false,
+      brandsLoaded: true,
+      brandsError: null,
+      activeBrandId: DUAL_BRAND.id,
+      activeMarket: 'CN',
+      contextEpoch: 1,
+    });
+
+    vi.spyOn(visibilityApi, 'fetchVisibilityOverview').mockResolvedValue(CN_OVERVIEW_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityEngines').mockResolvedValue(CN_ENGINES_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityRuns').mockResolvedValue(SAMPLE_RUNS_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityRunDetail').mockResolvedValue(SAMPLE_RUN_DETAIL);
+    vi.spyOn(visibilityApi, 'fetchVisibilityCitations').mockResolvedValue(SAMPLE_CITATIONS_RES);
+    vi.spyOn(visibilityApi, 'fetchVisibilityOpportunities').mockResolvedValue(SAMPLE_OPPS_RES);
+    vi.spyOn(briefsApi, 'fetchBriefs').mockResolvedValue({ total: 0, items: [] });
+
+    vi.spyOn(visibilityApi, 'fetchVisibilityNearMiss').mockResolvedValue({
+      brandId: DUAL_BRAND.id,
+      market: 'CN',
+      days: 30,
+      ownership: 'ALL',
+      total: 2,
+      tierCounts: {
+        OPENED_NOT_CITED: 0,
+        RETRIEVED_NOT_CITED: 0,
+        CRAWLED_NOT_CITED: 0,
+        MENTIONED_NOT_OWNED: 2,
+      },
+      hasRawRetrievalSignals: false,
+      items: [
+        {
+          id: 'nm_comp_478',
+          tier: 'MENTIONED_NOT_OWNED',
+          opportunityScore: 52,
+          url: 'https://synology.com/compare-nas',
+          domain: 'synology.com',
+          title: 'Synology NAS Compare',
+          snippet: null,
+          sourceKind: 'COMPETITOR',
+          isOwned: false,
+          actionKind: 'COMPETITOR_COUNTER',
+          engines: ['deepseek'],
+          prompts: ['家用四盘位 NAS 对比'],
+          observationIds: ['obs_1'],
+          openedCount: 0,
+          retrievedCount: 0,
+          lastSeenAt: '2026-11-23T08:00:00.000Z',
+        },
+        {
+          id: 'nm_outreach_478',
+          tier: 'MENTIONED_NOT_OWNED',
+          opportunityScore: 60,
+          url: 'https://sspai.com/post/nas-review',
+          domain: 'sspai.com',
+          title: '少数派 NAS 横评',
+          snippet: null,
+          sourceKind: 'AUTHORITY',
+          isOwned: false,
+          actionKind: 'THIRD_PARTY_OUTREACH',
+          engines: ['deepseek'],
+          prompts: ['静音 NAS 媒体评测'],
+          observationIds: ['obs_2'],
+          openedCount: 0,
+          retrievedCount: 0,
+          lastSeenAt: '2026-11-23T08:00:00.000Z',
+        },
+      ],
+    });
+
+    const counterBrief: GeoBriefRecord = {
+      id: 'brief_counter_nm_478',
+      brandId: DUAL_BRAND.id,
+      brandMarketId: 'bm_cn_1',
+      market: 'CN',
+      sourceType: 'CITATION_COUNTER',
+      sourceRunId: null,
+      sourceObservationIds: ['obs_1'],
+      sourceCitationUrl: 'https://synology.com/compare-nas',
+      targetPrompt: '家用四盘位 NAS 对比',
+      priorityScore: 74,
+      diagnosisSummary: '反制意见卡',
+      recommendedRecipe: 'CITATION_COUNTER',
+      targetFormat: 'CN_DEEP_REVIEW',
+      suggestedTitle: '家用四盘位 NAS 实测反制',
+      outlineH2: [{ heading: '核心对比', intent: '反制' }],
+      targetFanOuts: [],
+      competitorFocus: ['群晖'],
+      matchedFactIds: [],
+      missingFactHints: [],
+      recommendedChannels: [],
+      status: 'OPEN',
+      createdAt: '2026-11-23T09:00:00.000Z',
+      updatedAt: '2026-11-23T09:00:00.000Z',
+    };
+    const outreachBrief: GeoBriefRecord = {
+      ...counterBrief,
+      id: 'brief_outreach_nm_478',
+      sourceType: 'NEAR_MISS_BOOST',
+      recommendedRecipe: 'AUTHORITY_GUIDE',
+      sourceCitationUrl: 'https://sspai.com/post/nas-review',
+      targetPrompt: '静音 NAS 媒体评测',
+      suggestedTitle: '静音 NAS 媒体外联与承接方案',
+    };
+
+    const counterSpy = vi
+      .spyOn(briefsApi, 'createBriefFromCitationUrl')
+      .mockResolvedValueOnce(counterBrief);
+    const boostSpy = vi
+      .spyOn(briefsApi, 'createBriefFromNearMiss')
+      .mockResolvedValueOnce(outreachBrief);
+    const navigateWorkspace = vi.fn();
+
+    render(
+      <ConsoleProvider value={makeConsoleContext({ navigateWorkspace })}>
+        <VisibilityWorkspace />
+      </ConsoleProvider>,
+    );
+
+    fireEvent.click(await screen.findByTestId('near-miss-collapse-toggle'));
+    fireEvent.click(await screen.findByTestId('near-miss-boost-btn-nm_comp_478'));
+    await waitFor(() => {
+      expect(counterSpy).toHaveBeenCalledWith(
+        DUAL_BRAND.id,
+        expect.objectContaining({
+          market: 'CN',
+          citationUrl: 'https://synology.com/compare-nas',
+        }),
+        expect.any(Object),
+      );
+      expect(screen.getByTestId('geo-brief-drawer')).toBeTruthy();
+    });
+    expect(navigateWorkspace).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByLabelText('关闭写作意见抽屉'));
+    fireEvent.click(screen.getByTestId('near-miss-boost-btn-nm_outreach_478'));
+    await waitFor(() => {
+      expect(boostSpy).toHaveBeenCalledWith(
+        DUAL_BRAND.id,
+        expect.objectContaining({
+          market: 'CN',
+          actionKind: 'THIRD_PARTY_OUTREACH',
+          sourceUrl: 'https://sspai.com/post/nas-review',
+        }),
+        expect.any(Object),
+      );
+      expect(screen.getByTestId('geo-brief-drawer')).toBeTruthy();
+    });
+    expect(navigateWorkspace).not.toHaveBeenCalled();
   });
 
   it('excludes google_aio no_ai_overview from 未提及本品牌 filter and disables 生成意见 button (#359)', async () => {
