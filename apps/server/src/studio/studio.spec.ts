@@ -1732,5 +1732,179 @@ describe('StudioGenerationService & GeoBatchRunner unit tests', () => {
       expect(res.slug).toMatch(/^[a-z0-9-]+$/);
       expect(res.slug.length).toBeLessThanOrEqual(56);
     });
+
+    it('instructs line-1 editorial # H1 only when title is blank and propagates extracted H1 across title, seoTitle, JSON-LD headline, and llms.txt (#488)', async () => {
+      const baseParams = {
+        tenantId: 't1',
+        articleId: 'ga_blank_title_488',
+        brand: { id: 'b1', name: 'VoltCamp', category: 'Portable Power Station' },
+        market: {
+          id: 'm_global',
+          market: 'GLOBAL' as const,
+          locale: 'en-US',
+          region: 'US',
+          localBrandName: 'VoltCamp',
+          localCategory: 'Portable Power Station',
+          aliases: [],
+          ownedDomains: ['voltcamp.example.com'],
+          competitors: ['EcoFlow'],
+        },
+        recipe: 'AUTHORITY_GUIDE' as const,
+        targetFormat: 'GLOBAL_AUTHORITY_GUIDE' as const,
+        targetLocale: 'en-US' as const,
+        targetPrompt: 'best portable power station for camping',
+        outlineH2: [],
+        targetFanOuts: ['1024Wh LiFePO4'],
+        factSnippets: [
+          {
+            factId: 'f1',
+            slot: 'PRODUCT_SPECS' as const,
+            title: 'VoltCamp P1000 Specs',
+            content: '1024Wh LiFePO4, 1800W AC output, 30dB noise, 12.2kg weight.',
+            source: 'direct' as const,
+          },
+        ],
+        matchedFactIds: ['f1'],
+        reservationShadow: true,
+        onDelta: () => undefined,
+      };
+
+      // 1. Blank / whitespace title -> injects line-1 # H1 instruction, zero CJK in en-US, omits Preferred Title
+      const blankEnMsgs = buildGeoWriteMessages({ ...baseParams, title: '   ' });
+      expect(blankEnMsgs[0]!.content).toContain('Editorial H1 Title on Line 1');
+      expect(blankEnMsgs[0]!.content).toContain('# <Editorial Title>');
+      expect(blankEnMsgs[0]!.content).not.toMatch(/[\u4e00-\u9fff]/);
+      expect(blankEnMsgs[1]!.content).not.toContain('Preferred Title:');
+
+      // 2. Explicit title -> omits blank-title H1 instruction and passes Preferred Title
+      const withTitleMsgs = buildGeoWriteMessages({
+        ...baseParams,
+        title: 'Best Portable Power Stations for Camping 2026',
+      });
+      expect(withTitleMsgs[0]!.content).not.toContain('Editorial H1 Title on Line 1');
+      expect(withTitleMsgs[1]!.content).toContain(
+        'Preferred Title: Best Portable Power Stations for Camping 2026',
+      );
+
+      // 3. CN blank title -> injects Chinese H1 instruction; explicit CN title omits it
+      const blankCnMsgs = buildGeoWriteMessages({
+        ...baseParams,
+        market: {
+          ...baseParams.market,
+          market: 'CN',
+          locale: 'zh-CN',
+          region: 'CN',
+          localBrandName: '极电营',
+          localCategory: '户外便携电源',
+        },
+        targetFormat: 'CN_DEEP_REVIEW',
+        targetLocale: 'zh-CN',
+        targetPrompt: '露营便携电源怎么选',
+      });
+      expect(blankCnMsgs[0]!.content).toContain('编辑级标题首行输出');
+      expect(blankCnMsgs[0]!.content).toContain('# <编辑级标题>');
+
+      const explicitCnMsgs = buildGeoWriteMessages({
+        ...baseParams,
+        market: {
+          ...baseParams.market,
+          market: 'CN',
+          locale: 'zh-CN',
+          region: 'CN',
+          localBrandName: '极电营',
+          localCategory: '户外便携电源',
+        },
+        targetFormat: 'CN_DEEP_REVIEW',
+        targetLocale: 'zh-CN',
+        targetPrompt: '露营便携电源怎么选',
+        title: '2026 露营便携电源选购对比指南',
+      });
+      expect(explicitCnMsgs[0]!.content).not.toContain('编辑级标题首行输出');
+
+      // 4. End-to-end real LLM response with leading # H1: strips duplicate H1 from body and fills all 4 SEO fields
+      const rawWithH1 = [
+        '# Best Portable Power Stations for Camping (2026 Guide)',
+        '',
+        'For weekend campers, VoltCamp P1000 pairs a 1024Wh LiFePO4 battery with 1800W AC output and 30dB fan noise.',
+        '',
+        '## Key Specifications',
+        '- 1024Wh LiFePO4 battery, 1800W output, 12.2kg weight, 30dB noise.',
+        '',
+        '## Comparison Table',
+        '| Model | Capacity | Output |',
+        '| --- | --- | --- |',
+        '| VoltCamp P1000 | 1024Wh | 1800W |',
+        '| EcoFlow Delta 2 | 1024Wh | 1800W |',
+        '',
+        '## Frequently Asked Questions (FAQ)',
+        '**Q: How long does 1024Wh power a camp fridge?**',
+        'A: Over 20 hours on a 45W 12V cooler.',
+      ].join('\n');
+
+      const llm = {
+        usesFakePrimary: vi.fn(() => false),
+        isFakeAllowed: vi.fn(() => false),
+        streamComplete: vi.fn(async (opts: { onDelta: (c: string) => void }) => {
+          opts.onDelta(rawWithH1);
+          return {
+            provider: 'stub-real',
+            model: 'stub-real-1',
+            fake: false,
+            text: rawWithH1,
+            tokensIn: 120,
+            tokensOut: 220,
+          };
+        }),
+      } as unknown as LlmService;
+
+      const gen = new StudioGenerationService(llm, new ComplianceService(), makeFactRunner([]));
+      const res = await gen.generateArticle(baseParams);
+      const expectedTitle = 'Best Portable Power Stations for Camping (2026 Guide)';
+
+      expect(res.title).toBe(expectedTitle);
+      expect(res.seoTitle).toBe(expectedTitle);
+      expect(res.title).not.toBe('best portable power station for camping');
+      expect(res.contentMarkdown).not.toMatch(/^#\s+/m);
+
+      const graph = (res.evaluation.schemaJsonLd as { '@graph'?: Array<{ headline?: string }> })[
+        '@graph'
+      ];
+      expect(graph?.[0]?.headline).toBe(expectedTitle);
+      expect(res.evaluation.llmsTxtSnippet).toContain(`[${expectedTitle}](`);
+
+      // 5. Does not mistake a `# comment` inside a fenced code block for an H1 title
+      const rawWithCodeComment = [
+        'VoltCamp P1000 runs quietly at 30dB with 1024Wh capacity.',
+        '',
+        '## Setup Command',
+        '```bash',
+        '# check solar wattage',
+        'voltcamp status',
+        '```',
+        '',
+        '## Frequently Asked Questions (FAQ)',
+        '**Q: Quiet enough for tents?**',
+        'A: Yes, 30dB under moderate load.',
+      ].join('\n');
+      const codeCommentLlm = {
+        usesFakePrimary: vi.fn(() => false),
+        isFakeAllowed: vi.fn(() => false),
+        streamComplete: vi.fn(async () => ({
+          provider: 'stub-real',
+          model: 'stub-real-1',
+          fake: false,
+          text: rawWithCodeComment,
+          tokensIn: 80,
+          tokensOut: 120,
+        })),
+      } as unknown as LlmService;
+      const genNoH1 = new StudioGenerationService(
+        codeCommentLlm,
+        new ComplianceService(),
+        makeFactRunner([]),
+      );
+      const resNoH1 = await genNoH1.generateArticle(baseParams);
+      expect(resNoH1.title).not.toContain('check solar wattage');
+    });
   });
 });

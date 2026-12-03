@@ -6,6 +6,7 @@ import {
   extractEmptyDisclaimerTableCells,
   extractEmptyMarkdownLinks,
   extractMissingFactSlots,
+  extractUnreplacedVisualSlots,
 } from './geo-studio';
 import {
   SUPPORTED_LOCALE_CODES,
@@ -601,6 +602,7 @@ export type RetestScheduleConfigInput = z.infer<typeof retestScheduleConfigSchem
 /** 11. 发布前硬校验（Preflight）结果 */
 export const PREFLIGHT_ITEM_CODES = [
   'MISSING_FACT_SLOTS',
+  'UNREPLACED_VISUAL_SLOTS',
   'EMPTY_MARKDOWN_LINK',
   'GLOBAL_CJK_LEAK',
   'COMPLIANCE_BLOCKED',
@@ -1383,9 +1385,10 @@ function extractEmptyHtmlLinks(html: string | null | undefined): string[] {
  * 发布前硬校验（Preflight）纯函数：
  * - 硬拦截（blockers）：
  *   1. 未补全事实胶囊（[待补充：…] / [TBD: …] / [To be verified: …]）
- *   2. 空链接或无效占位链接（如 `[Apple guide]()`、`[Brand](#)`、`<a href="">`）
- *   3. GLOBAL 市场正文中混入非品牌专有名词的中文字符或拉丁语系全角中文标点
- *   4. 严重合规拦截项（severity === 'blocked' / code === 'PROHIBITED_INDUSTRY' 及 GLOBAL 医疗/金融夸大硬阻断词）
+ *   2. 未替换的配图提示占位块（[Visual Slot · …] / [配图位 · …]）
+ *   3. 空链接或无效占位链接（如 `[Apple guide]()`、`[Brand](#)`、`<a href="">`）
+ *   4. GLOBAL 市场正文中混入非品牌专有名词的中文字符或拉丁语系全角中文标点
+ *   5. 严重合规拦截项（severity === 'blocked' / code === 'PROHIBITED_INDUSTRY' 及 GLOBAL 医疗/金融夸大硬阻断词）
  * - 软告警（warnings）：
  *   1. GLOBAL 绝对化/无佐证最佳宣称（guaranteed / risk-free / #1 等）
  *   2. GEO 体检得分 < 70
@@ -1414,6 +1417,41 @@ export function evaluateDistributionPreflight(
       severity: 'blocker',
       message: `检测到 ${missingSlots.length} 处未补全的待补充事实占位符，请核验并替换后再发布`,
       details: missingSlots.slice(0, 10).map((slot) => slot.raw),
+    });
+  }
+
+  // 1.5 Hard Blocker: Unreplaced visual asset placeholder blocks ([Visual Slot ...] / [配图位 ...]) (#488)
+  const mdVisualSlots = extractUnreplacedVisualSlots(input.contentMarkdown ?? '');
+  const metaVisualSlots = extractUnreplacedVisualSlots(
+    [input.title ?? '', input.variantMetaDesc ?? ''].join('\n'),
+  );
+  const seenVisualSlotCounts = new Map<string, number>();
+  for (const slot of [...mdVisualSlots, ...metaVisualSlots]) {
+    const key = slot.raw.toLowerCase();
+    seenVisualSlotCounts.set(key, (seenVisualSlotCounts.get(key) ?? 0) + 1);
+  }
+  const htmlOnlyVisualSlots = variantHtmlText
+    ? extractUnreplacedVisualSlots(variantHtmlText).filter((slot) => {
+        const key = slot.raw.toLowerCase();
+        const remaining = seenVisualSlotCounts.get(key) ?? 0;
+        if (remaining > 0) {
+          seenVisualSlotCounts.set(key, remaining - 1);
+          return false;
+        }
+        return true;
+      })
+    : [];
+  const visualSlotDetails = [
+    ...metaVisualSlots.map((slot) => `标题/摘要：${slot.raw}`),
+    ...mdVisualSlots.map((slot) => `第 ${slot.line} 行：${slot.raw}`),
+    ...htmlOnlyVisualSlots.map((slot) => `HTML 正文：${slot.raw}`),
+  ];
+  if (visualSlotDetails.length > 0) {
+    blockers.push({
+      code: 'UNREPLACED_VISUAL_SLOTS',
+      severity: 'blocker',
+      message: `检测到 ${visualSlotDetails.length} 处未替换的配图提示占位块（[Visual Slot] / [配图位]），请替换为真实图片或删除占位块后再发布`,
+      details: visualSlotDetails.slice(0, 10),
     });
   }
 

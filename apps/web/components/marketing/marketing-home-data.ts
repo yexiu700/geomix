@@ -312,6 +312,11 @@ export const PREFLIGHT_CODE_LABELS: Record<
       summary:
         'Publishing is blocked until every [TBD] or unverified slot is backed by a verified fact card.',
     },
+    UNREPLACED_VISUAL_SLOTS: {
+      title: 'Unreplaced Visual Slot Placeholder',
+      summary:
+        'Detected editorial [Visual Slot] / [配图位] callout placeholders; replace with real images or remove before publishing.',
+    },
     EMPTY_MARKDOWN_LINK: {
       title: 'Broken or Empty Link Blocker',
       summary:
@@ -367,6 +372,11 @@ export const PREFLIGHT_CODE_LABELS: Record<
     MISSING_FACT_SLOTS: {
       title: '未补全事实占位槽位',
       summary: '检测到未核验的 [TBD] / [待补充] 占位符，必须补齐品牌事实卡后才允许发布。',
+    },
+    UNREPLACED_VISUAL_SLOTS: {
+      title: '未替换配图提示占位块',
+      summary:
+        '检测到未替换的 [Visual Slot] / [配图位] 配图提示块，发布前请替换为真实图片或删除占位块。',
     },
     EMPTY_MARKDOWN_LINK: {
       title: '空链接或占位死链拦截',

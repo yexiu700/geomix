@@ -1212,6 +1212,138 @@ export function extractEmptyMarkdownLinks(markdown: string): EmptyMarkdownLink[]
   return results;
 }
 
+export type UnreplacedVisualSlot = {
+  raw: string;
+  label: string;
+  line: number;
+};
+
+const VISUAL_SLOT_OPEN_TO_CLOSE: Readonly<Record<string, string>> = {
+  '[': ']',
+  '【': '】',
+  '［': '］',
+};
+
+const VISUAL_SLOT_PREFIX_RE = /^(?:visual\s+slot|配图位)(?:$|[\s·•\-–—:：/|｜#0-9])/i;
+const VISUAL_SLOT_LABEL_STRIP_RE = /^(?:visual\s+slot|配图位)[\s·•\-–—:：/|｜]*/i;
+const MAX_VISUAL_SLOT_BRACKET_LEN = 200;
+
+function scanNonCodeSegmentVisualSlots(
+  segment: string,
+  line: number,
+  results: UnreplacedVisualSlot[],
+): void {
+  if (!segment.includes('[') && !segment.includes('【') && !segment.includes('［')) {
+    return;
+  }
+  const nextCloseByChar: Record<string, number> = { ']': -2, '】': -2, '］': -2 };
+  let nextCloseParen = -2;
+  const len = segment.length;
+  let i = 0;
+
+  while (i < len) {
+    const ch = segment[i]!;
+    const closeChar = VISUAL_SLOT_OPEN_TO_CLOSE[ch];
+    if (!closeChar) {
+      i += 1;
+      continue;
+    }
+
+    let closeIdx = nextCloseByChar[closeChar]!;
+    if (closeIdx === -1) {
+      i += 1;
+      continue;
+    }
+    if (closeIdx <= i) {
+      closeIdx = segment.indexOf(closeChar, i + 1);
+      nextCloseByChar[closeChar] = closeIdx;
+      if (closeIdx === -1) {
+        i += 1;
+        continue;
+      }
+    }
+
+    if (closeIdx - i > MAX_VISUAL_SLOT_BRACKET_LEN) {
+      i += 1;
+      continue;
+    }
+
+    const inner = segment.slice(i + 1, closeIdx);
+    const trimmedInner = inner.replace(/\\+$/, '').trim();
+    if (!VISUAL_SLOT_PREFIX_RE.test(trimmedInner)) {
+      i += 1;
+      continue;
+    }
+
+    // Do not flag an already-replaced Markdown image whose alt text happens to start with Visual Slot / 配图位
+    if (
+      ch === '[' &&
+      i > 0 &&
+      segment[i - 1] === '!' &&
+      closeIdx + 1 < len &&
+      segment[closeIdx + 1] === '('
+    ) {
+      if (nextCloseParen !== -1) {
+        if (nextCloseParen <= closeIdx + 1) {
+          nextCloseParen = segment.indexOf(')', closeIdx + 2);
+        }
+        if (nextCloseParen > closeIdx + 2 && nextCloseParen - closeIdx <= 2048) {
+          const rawDest = segment.slice(closeIdx + 2, nextCloseParen);
+          if (isPreservableMarkdownImageDest(rawDest)) {
+            i = nextCloseParen + 1;
+            continue;
+          }
+        }
+      }
+    }
+
+    const raw = segment.slice(i, closeIdx + 1);
+    const label = trimmedInner.replace(VISUAL_SLOT_LABEL_STRIP_RE, '').trim();
+    results.push({ raw, label, line });
+    i = closeIdx + 1;
+  }
+}
+
+/**
+ * 线性 O(N) 扫描 Markdown 正文中未替换的配图提示占位块（如 `> **[Visual Slot · Hero]**: ...`、
+ * `> **[配图位 · 对比图]**: ...`），自动跳过围栏代码块与行内代码片段，避免 ReDoS 与误报（Issue #488）。
+ */
+export function extractUnreplacedVisualSlots(markdown: string): UnreplacedVisualSlot[] {
+  if (
+    !markdown ||
+    (!markdown.includes('[') && !markdown.includes('【') && !markdown.includes('［'))
+  ) {
+    return [];
+  }
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const results: UnreplacedVisualSlot[] = [];
+  let inFence = false;
+  let fenceChar = '';
+
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+    const line = lines[lineIdx] ?? '';
+    const trimmed = line.trim();
+    if (!inFence && (trimmed.startsWith('```') || trimmed.startsWith('~~~'))) {
+      inFence = true;
+      fenceChar = trimmed.slice(0, 3);
+      continue;
+    }
+    if (inFence) {
+      if (trimmed.startsWith(fenceChar)) {
+        inFence = false;
+        fenceChar = '';
+      }
+      continue;
+    }
+
+    for (const seg of splitInlineCodeSegments(line)) {
+      if (seg.isCode) continue;
+      scanNonCodeSegmentVisualSlots(seg.text, lineIdx + 1, results);
+    }
+  }
+  return results;
+}
+
 function maskAndSanitizeArticleMarkdownLinks(markdown: string): {
   masked: string;
   sentinels: Array<{ key: string; value: string }>;
