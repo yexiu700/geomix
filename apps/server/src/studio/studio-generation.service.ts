@@ -869,8 +869,38 @@ function ensureLocalizedStructuralMarkers(
 }
 
 function extractFirstH1(raw: string): string {
-  const match = /^#\s+(.+)$/m.exec(raw);
-  return match?.[1]?.trim() ?? '';
+  let text = raw.replace(/\r\n?/g, '\n').trim();
+  const outerFence = /^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i.exec(text);
+  if (outerFence) {
+    text = outerFence[1]!.trim();
+  }
+  const lines = text.split('\n');
+  let inFence = false;
+  let fenceChar = '';
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!inFence && (trimmed.startsWith('```') || trimmed.startsWith('~~~'))) {
+      inFence = true;
+      fenceChar = trimmed.slice(0, 3);
+      continue;
+    }
+    if (inFence) {
+      if (trimmed.startsWith(fenceChar)) {
+        inFence = false;
+        fenceChar = '';
+      }
+      continue;
+    }
+    const match = /^#\s+(.+)$/.exec(trimmed);
+    if (match) {
+      return match[1]!
+        .trim()
+        .replace(/\s+#+\s*$/, '')
+        .replace(/^\*\*(.+)\*\*$/, '$1')
+        .trim();
+    }
+  }
+  return '';
 }
 
 function mergeComplianceFlags(
@@ -1023,12 +1053,18 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
     ...params.factSnippets.map((f) => f.sourceUrl ?? ''),
     params.sourceCitationUrl,
   ]);
+  const trimmedTitle = params.title?.trim() ?? '';
   const needsVisualSlots =
     params.recipe === 'COMPARISON_MATRIX' || params.recipe === 'AUTHORITY_GUIDE' || isHowToIntent;
 
   const structureRules = isZh
     ? [
         '结构与质量硬约束：',
+        ...(!trimmedTitle
+          ? [
+              '0. 编辑级标题首行输出：未指定预设标题，请在正文第一行输出一条符合中文编辑习惯的一级标题（格式：`# <编辑级标题>`，简洁自然、体现核心主题，严禁直接照抄原始搜索词），随后空一行正常输出首段直答与 H2 正文。',
+            ]
+          : []),
         '1. 首段直答（BLUF）：在第一个 H2 之前用 60–120 字直给核心结论，自然包含主搜索意图品类词与适用设备范围，避免无上下文的突兀指令。',
         `2. 结构完整与表格对齐：至少包含 3 个清晰 H2（##）小节、1 张标准化 GFM 对比表（| 列 | ... |）、要点/步骤列表，以及以 "## ${directive.faqHeading}" 为标题的 FAQ 章节。对比表中每款代表机型（含自家与竞品）必须独占一行且列维度完全一致，严禁把多个竞品品牌或型号硬塞进同一单元格。`,
         `3. 品牌事实锚定与行业常识区分：品牌/型号私有参数、价格、认证与实测数据必须严格依据下方「品牌事实卡」，严禁编造；与搜索意图直接相关的行业通用技术原理与平台限制（如协议标准、接口供电上限、音频切换路径、DRM/HDCP 机制）应清晰准确地讲透。若关键品牌数据缺失，插入独立自包含的精简纯文本占位符（≤ 30 字，如 ${placeholderExample}），全篇非必要不超过 2 处，严禁套 Markdown 链接（如 ${placeholderShort}(#faq)），且严禁在括号外残留元提示尾巴。`,
@@ -1052,6 +1088,11 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
       ]
     : [
         'Structure & Quality Requirements:',
+        ...(!trimmedTitle
+          ? [
+              `0. Editorial H1 Title on Line 1: No title was pre-supplied. Output one publication-ready Markdown H1 headline on the very first line in ${directive.nativeLabel} (${directive.locale}) with natural capitalization for that language (format: \`# <Editorial Title>\`; never copy a raw lowercase search query verbatim), followed by a blank line, the direct-answer opening paragraph, and H2 sections.`,
+            ]
+          : []),
         '1. Direct-Answer Opening (BLUF): Start with a concise direct-answer paragraph (60–120 words) before the first H2 that directly answers the prompt, naturally includes the core product category and applicable device family/models, and sets clear context.',
         `2. Headings, Aligned Tables & FAQ: Include at least 3 clear Markdown H2 (##) sections, a clean GFM comparison table (| col | ... |), bullet/numbered lists, and a closing FAQ section titled "## ${directive.faqHeading}". Table integrity rule: every compared model (both brand SKUs and named competitor models) MUST occupy its own dedicated row across identical, aligned columns — NEVER cram multiple competitor brands or models into one merged row or comma-stuffed cell.`,
         `3. Brand Fact Grounding, Concise Placeholders & Editorial Discipline: Ground all brand-specific or model-specific specs, certifications, pricing, and hands-on figures strictly in Verified Brand Facts — never fabricate brand numbers. You SHOULD explain established platform/industry technical facts relevant to the user's task (such as cable protocol requirements, host power output limits, audio routing, or HDCP/DRM playback rules) accurately and specifically. When a critical brand spec is missing, keep each placeholder ultra-concise (<= 60 characters inside brackets, e.g., [TBD: offline reboot test]), use at most 2 in the entire article only when essential, NEVER wrap it in a Markdown link like ${placeholderShort}(#faq), and NEVER leave trailing prompt-like clauses outside the brackets.`,
@@ -1129,7 +1170,7 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
   if (diagnosisBlock) {
     userParts.push(diagnosisBlock);
   }
-  if (params.title) userParts.push(`Preferred Title: ${params.title}`);
+  if (trimmedTitle) userParts.push(`Preferred Title: ${trimmedTitle}`);
   if (params.outlineH2.length > 0) {
     const outlineLines = params.outlineH2.map((h) => {
       const safeIntent = !isZh && h.intent && containsCjk(h.intent) ? '' : h.intent;

@@ -1154,4 +1154,82 @@ describe('evaluateDistributionPreflight()', () => {
     expect(cnBlocked.ok).toBe(false);
     expect(cnBlocked.blockers.map((b) => b.code)).toContain('MISSING_FACT_SLOTS');
   });
+
+  it('blocks unreplaced [Visual Slot ...] and [配图位 ...] placeholders (UNREPLACED_VISUAL_SLOTS) and passes once replaced or removed (#488)', () => {
+    const enBlocked = evaluateDistributionPreflight({
+      market: 'GLOBAL',
+      targetLocale: 'en-US',
+      title: 'Best Portable Power Stations for Camping (2026 Guide)',
+      contentMarkdown: [
+        'For weekend campers, a 1024Wh LiFePO4 station runs a 12V fridge for 24 hours.',
+        '',
+        '> **[Visual Slot · Hero]**: Power station beside camp stove | Alt: Portable power station on camp table',
+        '',
+        '## Comparison',
+        '> **[Visual Slot · Comparison Shot]**: Side-by-side ports | Alt: Port layout comparison',
+      ].join('\n'),
+      variantHtml:
+        '<blockquote><p><strong>[Visual Slot · Hero]</strong>: Power station beside camp stove</p></blockquote>',
+      geoScore: 86,
+      matchedFactCount: 2,
+    });
+    expect(enBlocked.ok).toBe(false);
+    const enBlocker = enBlocked.blockers.find((b) => b.code === 'UNREPLACED_VISUAL_SLOTS');
+    expect(enBlocker?.severity).toBe('blocker');
+    // Does not double-count [Visual Slot · Hero] already detected in Markdown
+    expect(enBlocker?.details).toEqual([
+      '第 3 行：[Visual Slot · Hero]',
+      '第 6 行：[Visual Slot · Comparison Shot]',
+    ]);
+
+    const cnBlocked = evaluateDistributionPreflight({
+      market: 'CN',
+      targetLocale: 'zh-CN',
+      title: '2026 户外露营便携电源选购指南',
+      contentMarkdown: [
+        '露营场景优先选择 1024Wh 磷酸铁锂便携电源。',
+        '',
+        '> **[配图位 · 对比图]**: 两款机身端口并排实拍 | Alt: 户外电源接口对比图',
+      ].join('\n'),
+      geoScore: 88,
+      matchedFactCount: 2,
+    });
+    expect(cnBlocked.ok).toBe(false);
+    const cnBlocker = cnBlocked.blockers.find((b) => b.code === 'UNREPLACED_VISUAL_SLOTS');
+    expect(cnBlocker?.severity).toBe('blocker');
+    expect(cnBlocker?.details).toEqual(['第 3 行：[配图位 · 对比图]']);
+
+    // HTML-only entity-encoded visual slot is also blocked
+    const htmlOnlyBlocked = evaluateDistributionPreflight({
+      market: 'GLOBAL',
+      targetLocale: 'en-US',
+      title: 'Clean Guide',
+      contentMarkdown: 'Verified 1024Wh LiFePO4 benchmark.',
+      variantHtml: '<p>&#91;Visual Slot · Wiring Diagram&#93;: Solar wiring layout</p>',
+      geoScore: 88,
+      matchedFactCount: 2,
+    });
+    expect(htmlOnlyBlocked.ok).toBe(false);
+    expect(
+      htmlOnlyBlocked.blockers.find((b) => b.code === 'UNREPLACED_VISUAL_SLOTS')?.details,
+    ).toEqual(['HTML 正文：[Visual Slot · Wiring Diagram]']);
+
+    // Replaced with a real image or removed passes preflight cleanly (fenced/inline examples ignored)
+    const replaced = evaluateDistributionPreflight({
+      market: 'GLOBAL',
+      targetLocale: 'en-US',
+      title: 'Best Portable Power Stations for Camping (2026 Guide)',
+      contentMarkdown: [
+        'For weekend campers, a 1024Wh LiFePO4 station runs a 12V fridge for 24 hours.',
+        '',
+        '![Portable power station on camp table](https://cdn.example.com/camping-hero.jpg)',
+        '',
+        'Template syntax example: `> **[Visual Slot · Hero]**: brief`',
+      ].join('\n'),
+      geoScore: 90,
+      matchedFactCount: 2,
+    });
+    expect(replaced.ok).toBe(true);
+    expect(replaced.blockers).toEqual([]);
+  });
 });

@@ -541,4 +541,46 @@ describe('geo-studio v2 contracts and extracted markdown helpers', () => {
       ).length,
     ).toBeGreaterThanOrEqual(2);
   });
+
+  it('extracts unreplaced [Visual Slot ...] / [配图位 ...] placeholders linearly while skipping code blocks, inline code, and real images (#488)', async () => {
+    const { extractUnreplacedVisualSlots } = await import('./geo-studio');
+
+    const md = [
+      '## Camping Power Setup',
+      '> **[Visual Slot · Hero]**: Portable power station on folding camp table | Alt: Camping power station setup',
+      'Use `> **[Visual Slot · InlineCodeExample]**: ignored` to document templates.',
+      '```markdown',
+      '> **[Visual Slot · FencedExample]**: ignored inside fenced block',
+      '> **[配图位 · 围栏示例]**: 围栏代码块内不触发',
+      '```',
+      '~~~',
+      '> **[Visual Slot · TildeExample]**: ignored inside tilde fence',
+      '~~~',
+      '> **[配图位 · 对比图]**: 双机身并排尺寸对比 | Alt: 并排实拍对比图',
+      '【配图位：接线拓扑图】',
+      'Replaced real image: ![Visual Slot Hero](https://cdn.example.com/hero.jpg) and ![Camping table](/assets/camp.webp).',
+      'Prose mentions Visual Slot planning, 配图位规划, [Visual Studio Code], and [配图位置说明].',
+    ].join('\n');
+
+    expect(extractUnreplacedVisualSlots(md)).toEqual([
+      { raw: '[Visual Slot · Hero]', label: 'Hero', line: 2 },
+      { raw: '[配图位 · 对比图]', label: '对比图', line: 11 },
+      { raw: '【配图位：接线拓扑图】', label: '接线拓扑图', line: 12 },
+    ]);
+
+    // Bare tokens and broken image links using visual slot label are still caught
+    expect(
+      extractUnreplacedVisualSlots('Placeholder [Visual Slot] and ![Visual Slot · Hero]()'),
+    ).toEqual([
+      { raw: '[Visual Slot]', label: '', line: 1 },
+      { raw: '[Visual Slot · Hero]', label: 'Hero', line: 1 },
+    ]);
+
+    // Linear O(N) guard on adversarial repeated bracket inputs
+    const start = Date.now();
+    expect(extractUnreplacedVisualSlots('['.repeat(60_000))).toEqual([]);
+    expect(extractUnreplacedVisualSlots('![Visual Slot]('.repeat(30_000))).toHaveLength(30_000);
+    expect(extractUnreplacedVisualSlots(`${'[Visual Slot '.repeat(30_000)}]`)).toHaveLength(1);
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
 });

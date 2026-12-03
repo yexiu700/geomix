@@ -13,6 +13,7 @@ import {
   extractEmptyDisclaimerTableCells,
   extractEmptyMarkdownLinks,
   extractMissingFactSlots,
+  extractUnreplacedVisualSlots,
   markdownToSanitizedHtml,
   slugifyAtWordBoundary,
   stripHtmlTagsLinear,
@@ -4697,6 +4698,14 @@ export function evaluateGeoArticle(input: EvaluateGeoArticleInput): GeoEvaluatio
     deAiScore -= Math.min(8, missingSlots.length * 5);
     const token = input.market === 'GLOBAL' ? '[TBD]' : '[待补充]';
     deAiHints.push(`正文包含 ${missingSlots.length} 处 ${token} 缺失事实槽位，补填后可立即提分`);
+  }
+  const unreplacedVisualSlots = extractUnreplacedVisualSlots(md);
+  if (unreplacedVisualSlots.length > 0) {
+    deAiScore -= Math.min(8, unreplacedVisualSlots.length * 5);
+    const token = input.market === 'GLOBAL' ? '[Visual Slot]' : '[配图位]';
+    deAiHints.push(
+      `正文包含 ${unreplacedVisualSlots.length} 处未替换的 ${token} 配图提示块（如 ${unreplacedVisualSlots[0]!.raw}），发布前请替换为真实图片或删除占位块`,
+    );
   }
   if (LEGACY_PLACEHOLDER_RE.test(md)) {
     deAiScore -= 6;

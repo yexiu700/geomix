@@ -2917,4 +2917,70 @@ describe('geo-delivery pure evaluator, JSON-LD, and llms.txt builders', () => {
     expect(clean.geoScoreDetail.dimensions.deAiCompliance.score).toBe(15);
     expect(clean.geoScoreDetail.dimensions.deAiCompliance.hints).toEqual([]);
   });
+
+  it('flags unreplaced Visual Slot / 配图位 callout blocks in evaluateGeoArticle deAiCompliance and clears after replacement (#488)', () => {
+    const baseMd = [
+      'VoltCamp P1000 pairs a 1024Wh LiFePO4 battery with 1800W AC output, 12.2kg weight, 30dB fan noise, and 1000W solar input for weekend camping.',
+      '',
+      '## Key Specifications',
+      '- 1024Wh capacity, 1800W output, 30dB load noise, 12.2kg chassis, 1000W MPPT solar.',
+      '',
+      '## Comparison Table',
+      '| Model | Capacity | Output |',
+      '| --- | --- | --- |',
+      '| VoltCamp P1000 | 1024Wh | 1800W |',
+      '',
+      '## Frequently Asked Questions (FAQ)',
+      '**Q: Can it power a camp fridge overnight?**',
+      'A: Yes, 1024Wh runs a 45W 12V fridge for over 20 hours.',
+    ].join('\n');
+
+    const withSlot = evaluateGeoArticle({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      localBrandName: 'VoltCamp',
+      category: 'Portable Power Station',
+      title: 'Best Portable Power Stations for Camping (2026)',
+      targetPrompt: 'best portable power station for camping',
+      contentMarkdown: `${baseMd}\n\n> **[Visual Slot · Hero]**: Camping table setup | Alt: VoltCamp P1000 at campsite`,
+      matchedFactIds: ['f1', 'f2'],
+    });
+    expect(withSlot.geoScoreDetail.dimensions.deAiCompliance.score).toBe(10);
+    expect(withSlot.geoScoreDetail.dimensions.deAiCompliance.passed).toBe(false);
+    expect(withSlot.geoScoreDetail.dimensions.deAiCompliance.hints.join(' ')).toContain(
+      '[Visual Slot]',
+    );
+    expect(withSlot.geoScoreDetail.dimensions.deAiCompliance.hints.join(' ')).toContain(
+      '替换为真实图片或删除占位块',
+    );
+
+    const cnWithSlot = evaluateGeoArticle({
+      market: 'CN',
+      locale: 'zh-CN',
+      localBrandName: '极电营',
+      category: '便携户外电源',
+      title: '2026 露营便携电源实测指南',
+      targetPrompt: '露营便携电源推荐',
+      contentMarkdown: `极电营 P1000 采用 1024Wh 磷酸铁锂电芯、1800W 交流输出、30dB 静音风道。\n\n> **[配图位 · 对比图]**: 双机接口实拍 | Alt: 户外电源对比图\n\n## 常见问题（FAQ）\n**问：能带车载冰箱吗？**\n答：1024Wh 可连续供电超过 20 小时。`,
+      matchedFactIds: ['f1'],
+    });
+    expect(cnWithSlot.geoScoreDetail.dimensions.deAiCompliance.passed).toBe(false);
+    expect(cnWithSlot.geoScoreDetail.dimensions.deAiCompliance.hints.join(' ')).toContain(
+      '[配图位]',
+    );
+
+    const replaced = evaluateGeoArticle({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      localBrandName: 'VoltCamp',
+      category: 'Portable Power Station',
+      title: 'Best Portable Power Stations for Camping (2026)',
+      targetPrompt: 'best portable power station for camping',
+      contentMarkdown: `${baseMd}\n\n![VoltCamp P1000 at campsite](https://cdn.example.com/voltcamp-hero.jpg)`,
+      matchedFactIds: ['f1', 'f2'],
+    });
+    expect(replaced.geoScoreDetail.dimensions.deAiCompliance.score).toBe(15);
+    expect(replaced.geoScoreDetail.dimensions.deAiCompliance.passed).toBe(true);
+    expect(replaced.geoScoreDetail.dimensions.deAiCompliance.hints).toEqual([]);
+  });
 });
