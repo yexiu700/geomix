@@ -46,19 +46,21 @@ import {
 } from '../visibility/visibility.mapper';
 import {
   buildDeterministicBriefDraft,
-  cleanPromptForDisplay,
-  collectObservedCompetitorFocus,
-  dedupeTrimmed,
   extractJsonCandidate,
   finalizeRealLlmBriefDraft,
   llmBriefOutputSchema,
+} from './briefs-synthesis';
+import {
+  cleanPromptForDisplay,
+  collectObservedCompetitorFocus,
+  dedupeTrimmed,
   parseObservationCompetitorHits,
   type BriefDraft,
   type BriefMatchedFact,
   type BriefSignalCitation,
   type BriefSignalObservation,
   type BriefSynthesisContext,
-} from './briefs.mapper';
+} from './briefs-types';
 import { NEAR_MISS_GAP_LABELS } from './near-miss-diagnosis';
 
 const MAX_AUTO_BRIEFS_PER_RUN = 5;
