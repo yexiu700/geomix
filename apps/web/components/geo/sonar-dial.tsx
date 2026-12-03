@@ -21,6 +21,8 @@ export type SonarDialProps = {
   market?: GeoMarket;
   /** Optional explicit engine key list (takes precedence over `market`). */
   engines?: readonly VisibilityEngineKey[];
+  /** Optional engines excluded from radar polygon spokes and displayed in a muted legend (#460). */
+  offlineEngines?: readonly VisibilityEngineKey[];
   loading?: boolean;
   error?: string | null;
   onRetry?: () => void;
@@ -50,6 +52,14 @@ const sectorPath = (r: number, a0: number, a1: number) => {
   return `M ${CX} ${CY} L ${s.x.toFixed(2)} ${s.y.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${e.x.toFixed(2)} ${e.y.toFixed(2)} Z`;
 };
 const fmtPos = (v: number | null) => (v === null || !Number.isFinite(v) ? '—' : `#${v.toFixed(1)}`);
+function offlineEntriesFromUnlisted(
+  offlineSet: ReadonlySet<string>,
+  alreadyIncluded: ReadonlyArray<(typeof VISIBILITY_ENGINES)[number]>,
+) {
+  if (offlineSet.size === 0) return [];
+  const seen = new Set(alreadyIncluded.map((e) => e.key));
+  return VISIBILITY_ENGINES.filter((e) => offlineSet.has(e.key) && !seen.has(e.key));
+}
 
 export function SonarDial(p: SonarDialProps): JSX.Element {
   const gradId = useId();
@@ -61,13 +71,21 @@ export function SonarDial(p: SonarDialProps): JSX.Element {
     return () => cancelAnimationFrame(id);
   }, []);
 
-  const dialEngines = useMemo(() => {
+  const { dialEngines, offlineEntries } = useMemo(() => {
     const allowedKeys = p.engines ?? (p.market ? enginesForMarket(p.market) : null);
-    if (!allowedKeys) return ACTIVE_VISIBILITY_ENGINES;
-    const keySet = new Set<string>(allowedKeys);
-    const filtered = VISIBILITY_ENGINES.filter((eng) => keySet.has(eng.key));
-    return filtered.length > 0 ? filtered : ACTIVE_VISIBILITY_ENGINES;
-  }, [p.engines, p.market]);
+    const offlineSet = new Set<string>(p.offlineEngines ?? []);
+    const baseList = allowedKeys
+      ? VISIBILITY_ENGINES.filter((eng) => new Set<string>(allowedKeys).has(eng.key))
+      : [...ACTIVE_VISIBILITY_ENGINES];
+    const normalizedBase = baseList.length > 0 ? baseList : [...ACTIVE_VISIBILITY_ENGINES];
+    const online = normalizedBase.filter((eng) => !offlineSet.has(eng.key));
+    const offlineFromAllowed = normalizedBase.filter((eng) => offlineSet.has(eng.key));
+    const offlineExtra = offlineEntriesFromUnlisted(offlineSet, normalizedBase);
+    return {
+      dialEngines: online.length > 0 ? online : normalizedBase,
+      offlineEntries: [...offlineFromAllowed, ...offlineExtra],
+    };
+  }, [p.engines, p.market, p.offlineEngines]);
 
   useEffect(() => {
     setHoveredIdx(null);
@@ -397,6 +415,15 @@ export function SonarDial(p: SonarDialProps): JSX.Element {
           )}
         </tbody>
       </table>
+      {offlineEntries.length > 0 ? (
+        <div className="gm-sonar-offline-legend" data-testid="sonar-offline-engines">
+          {offlineEntries.map((eng) => (
+            <span key={eng.key} className="gm-sonar-offline-pill">
+              {SHORT_LABELS[eng.key] ?? eng.label} · 暂未上线
+            </span>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

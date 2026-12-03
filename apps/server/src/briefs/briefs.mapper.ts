@@ -10,13 +10,17 @@ import {
   GEO_RECIPES,
   GEO_TARGET_FORMATS,
   NEAR_MISS_TIER_LABELS,
+  NON_EDITORIAL_PR_OUTREACH_DOMAINS,
+  classifyCitationSource,
   containsCjk,
   defaultRecipeForBriefSource,
   defaultTargetFormatForMarket,
   geoOutlineHeadingSchema,
   isNoiseCitationUrl,
+  isNonEditorialOutreachDomain,
   isPrivateOrReservedHostLiteral,
   isSafeDistributionHttpUrl,
+  matchesBrandOrCompetitorDomain,
   matchesDomain,
   normalizeCitationUrl,
   normalizeFanOutQueries,
@@ -143,6 +147,8 @@ export type BriefSynthesisContext = {
   observations: readonly BriefSignalObservation[];
   citations: readonly BriefSignalCitation[];
   ownedDomains?: readonly string[];
+  competitorDomains?: readonly string[];
+  competitorNames?: readonly string[];
   boundChannelProviders?: readonly ChannelProvider[];
   matchedFacts: readonly BriefMatchedFact[];
   presentFactSlots: ReadonlySet<BrandFactSlot>;
@@ -552,6 +558,10 @@ function classifyCitationDomainToChannel(
   sourceKind: CitationSourceKind,
   market: GeoMarket,
 ): { channel: string; providerHint: ChannelProvider; kind: CitationChannelBucket['kind'] } | null {
+  if (isNonEditorialOutreachDomain(domain)) {
+    return null;
+  }
+
   if (market === 'GLOBAL') {
     if (isCnOnlyDomain(domain)) return null;
     if (matchesDomain(domain, 'reddit.com')) {
@@ -573,7 +583,10 @@ function classifyCitationDomainToChannel(
         kind: 'competitor',
       };
     }
-    return { channel: 'Independent Review Media', providerHint: 'PR_PACKET', kind: 'media' };
+    if (sourceKind === 'AUTHORITY') {
+      return { channel: 'Independent Review Media', providerHint: 'PR_PACKET', kind: 'media' };
+    }
+    return null;
   }
 
   // CN market
@@ -607,7 +620,10 @@ function classifyCitationDomainToChannel(
   if (sourceKind === 'COMPETITOR') {
     return { channel: '官网', providerHint: 'WORDPRESS', kind: 'competitor' };
   }
-  return { channel: '第三方评测媒体', providerHint: 'PR_PACKET', kind: 'media' };
+  if (sourceKind === 'AUTHORITY') {
+    return { channel: '第三方评测媒体', providerHint: 'PR_PACKET', kind: 'media' };
+  }
+  return null;
 }
 
 function buildEvidenceBackedChannelReason(
@@ -666,12 +682,69 @@ function cleanCitationExampleUrl(rawUrl: string): string {
   return `${base}${hash}`;
 }
 
+function collectNormalizedCompetitorDomains(
+  ctx: Pick<BriefSynthesisContext, 'competitorDomains'>,
+): string[] {
+  return Array.from(
+    new Set(
+      (ctx.competitorDomains ?? [])
+        .map((d) => safeNormalizeCitationDomain(d))
+        .filter((d): d is string => Boolean(d)),
+    ),
+  );
+}
+
+function collectCompetitorNameTokens(
+  ctx: Pick<BriefSynthesisContext, 'competitorNames' | 'competitorFocus'>,
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of [...(ctx.competitorNames ?? []), ...(ctx.competitorFocus ?? [])]) {
+    const cleaned = entry.replace(/\s+/g, ' ').trim();
+    if (!cleaned || cleaned.length < 3) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+  }
+  return out;
+}
+
+function domainMatchesCompetitorIdentity(
+  domain: string,
+  competitorDomains: readonly string[],
+  competitorNames: readonly string[],
+): boolean {
+  if (competitorDomains.some((comp) => matchesBrandOrCompetitorDomain(domain, comp))) {
+    return true;
+  }
+  const labels = domain.toLowerCase().split('.').filter(Boolean);
+  const compactHost = domain.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]/g, '');
+  for (const name of competitorNames) {
+    const compactName = name.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]/g, '');
+    if (compactName.length < 3) continue;
+    if (
+      labels.some(
+        (lbl) => lbl === compactName || (lbl.startsWith(compactName) && compactName.length >= 4),
+      )
+    ) {
+      return true;
+    }
+    if (compactName.length >= 5 && compactHost.includes(compactName)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function aggregateCitationDrivenChannels(
   ctx: BriefSynthesisContext,
 ): GeoBriefChannelRecommendation[] {
   const normalizedOwnedDomains = (ctx.ownedDomains ?? [])
     .map((d) => safeNormalizeCitationDomain(d))
     .filter((d): d is string => Boolean(d));
+  const normalizedCompetitorDomains = collectNormalizedCompetitorDomains(ctx);
+  const competitorNames = collectCompetitorNameTokens(ctx);
   const sourceCitationKey =
     ctx.sourceCitationUrl && isSafePublicCitationUrl(ctx.sourceCitationUrl)
       ? canonicalizeCitationUrlKey(cleanCitationExampleUrl(ctx.sourceCitationUrl))
@@ -718,7 +791,22 @@ function aggregateCitationDrivenChannels(
       continue;
     }
 
-    const mapped = classifyCitationDomainToChannel(domain, cite.sourceKind, ctx.market);
+    const reclassifiedKind = classifyCitationSource(rawUrl || domain, {
+      ownedDomains: normalizedOwnedDomains,
+      competitorDomains: normalizedCompetitorDomains,
+    });
+    if (reclassifiedKind === 'OWNED' || reclassifiedKind === 'ECOMMERCE') {
+      continue;
+    }
+    const effectiveSourceKind: CitationSourceKind =
+      domainMatchesCompetitorIdentity(domain, normalizedCompetitorDomains, competitorNames) ||
+      reclassifiedKind === 'COMPETITOR'
+        ? 'COMPETITOR'
+        : reclassifiedKind !== 'OTHER'
+          ? reclassifiedKind
+          : cite.sourceKind;
+
+    const mapped = classifyCitationDomainToChannel(domain, effectiveSourceKind, ctx.market);
     if (!mapped) continue;
 
     const bucketKey = mapped.channel.toLowerCase();
@@ -1587,6 +1675,83 @@ function buildChineseOutline(
   }));
 }
 
+function textMentionsBlockedOutreachTarget(
+  rec: GeoBriefChannelRecommendation,
+  competitorDomains: readonly string[],
+  competitorNames: readonly string[],
+): boolean {
+  if (rec.providerHint === 'WORDPRESS') {
+    return false;
+  }
+  const combined = [rec.channel, rec.reason, ...(rec.citedExampleUrls ?? [])].join(' ');
+  const combinedLower = combined.toLowerCase();
+
+  for (const blocked of NON_EDITORIAL_PR_OUTREACH_DOMAINS) {
+    if (combinedLower.includes(blocked)) {
+      return true;
+    }
+  }
+  for (const dom of competitorDomains) {
+    if (combinedLower.includes(dom)) {
+      return true;
+    }
+  }
+  for (const url of rec.citedExampleUrls ?? []) {
+    const dom = safeNormalizeCitationDomain(url);
+    if (
+      dom &&
+      (isNonEditorialOutreachDomain(dom) ||
+        domainMatchesCompetitorIdentity(dom, competitorDomains, competitorNames))
+    ) {
+      return true;
+    }
+  }
+
+  const isEditorialOutreach =
+    rec.providerHint === 'PR_PACKET' ||
+    rec.channel.includes('Independent Review Media') ||
+    rec.channel.includes('第三方评测媒体');
+  if (isEditorialOutreach) {
+    for (const name of competitorNames) {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = containsCjk(name)
+        ? new RegExp(escaped, 'i')
+        : new RegExp(`(?:^|[^a-z0-9])${escaped}(?:[^a-z0-9]|$)`, 'i');
+      if (re.test(combined)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function sanitizeRecommendedChannels(
+  channels: readonly GeoBriefChannelRecommendation[],
+  ctx: BriefSynthesisContext,
+): GeoBriefChannelRecommendation[] {
+  const competitorDomains = collectNormalizedCompetitorDomains(ctx);
+  const competitorNames = collectCompetitorNameTokens(ctx);
+  const filtered = channels.filter(
+    (rec) => !textMentionsBlockedOutreachTarget(rec, competitorDomains, competitorNames),
+  );
+  if (filtered.length > 0) {
+    return filtered;
+  }
+  const ownedChannelName =
+    ctx.market === 'GLOBAL' ? 'Independent Blog/Docs (llms.txt + JSON-LD)' : '官网';
+  return [
+    {
+      channel: ownedChannelName,
+      reason:
+        ctx.market === 'GLOBAL'
+          ? 'Publish a canonical structured guide with JSON-LD and llms.txt on your owned site to anchor brand truth for AI crawlers.'
+          : '在自有官网同步发布含结构化参数表与 FAQ 的权威长文，沉淀长期可控的 AI 抓取主阵地。',
+      providerHint: 'WORDPRESS',
+      priority: 'HIGH',
+    },
+  ];
+}
+
 export function buildDeterministicBriefDraft(ctx: BriefSynthesisContext): BriefDraft {
   const citationCounts = summarizeCitationKinds(ctx.citations);
   const socialHeavy =
@@ -1614,7 +1779,10 @@ export function buildDeterministicBriefDraft(ctx: BriefSynthesisContext): BriefD
     ctx.market === 'GLOBAL'
       ? buildEnglishOutline(ctx, recommendedRecipe, targetFanOuts)
       : buildChineseOutline(ctx, recommendedRecipe, targetFanOuts);
-  const recommendedChannels = buildCitationDrivenRecommendedChannels(ctx);
+  const recommendedChannels = sanitizeRecommendedChannels(
+    buildCitationDrivenRecommendedChannels(ctx),
+    ctx,
+  );
 
   return {
     diagnosisSummary,
@@ -1771,6 +1939,8 @@ export function finalizeRealLlmBriefDraft(
           ctx.nearMiss?.diagnosis,
         );
 
+  const safeChannels = sanitizeRecommendedChannels(channels, ctx).slice(0, 5);
+
   return {
     diagnosisSummary,
     recommendedRecipe,
@@ -1781,7 +1951,7 @@ export function finalizeRealLlmBriefDraft(
     competitorFocus,
     matchedFactIds,
     missingFactHints,
-    recommendedChannels: channels.slice(0, 5),
+    recommendedChannels: safeChannels,
   };
 }
 

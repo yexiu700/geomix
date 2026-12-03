@@ -111,7 +111,7 @@ describe('visibility.mapper', () => {
         { name: '   ' },
         { name: '  Comp   Zero ', aliases: manyAliases, domains: manyDomains },
         { name: 'comp zero', aliases: ['ShouldSkipDuplicate'] },
-        ...Array.from({ length: 15 }, (_, idx) => ({
+        ...Array.from({ length: VISIBILITY_MAX_COMPETITORS + 3 }, (_, idx) => ({
           name: `Competitor ${idx + 1}`,
           aliases: [`Competitor ${idx + 1}`, `Alt ${idx + 1}`],
           domains: [`https://www.comp-${idx + 1}.cn/products`],

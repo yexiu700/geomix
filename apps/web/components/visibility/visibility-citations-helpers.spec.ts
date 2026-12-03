@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   computeFilteredCitationsView,
   filterObservationsByExcludedDomains,
+  formatTraceRunOptionLabel,
   mergeCitationDomainMeta,
   normalizeExcludedDomainsList,
   parseExcludedDomainsParam,
@@ -171,5 +172,21 @@ describe('visibility-citations-helpers (#442)', () => {
     const filtered = filterObservationsByExcludedDomains(obs, ['noise.example.com']);
     expect(filtered[0]?.citations.map((c) => c.domain)).toEqual(['rtings.com']);
     expect(obs[0]?.citations).toHaveLength(2);
+  });
+
+  it('formats trace run dropdown labels with product line name and MM-DD HH:mm (#462)', () => {
+    const labelMap = new Map([['pl_1', '便携显示器']]);
+    expect(
+      formatTraceRunOptionLabel(
+        {
+          id: 'r1',
+          name: '便携屏例行监测',
+          createdAt: '2026-12-03T01:30:00.000Z',
+          productLineId: 'pl_1',
+          productLineName: null,
+        } as unknown as Parameters<typeof formatTraceRunOptionLabel>[0],
+        labelMap,
+      ),
+    ).toBe('便携显示器 · 12-03 09:30');
   });
 });

@@ -7,6 +7,7 @@ import { readVisibilityConfig } from './visibility.config';
 
 describe('VisibilityAnalyticsService multi-product-line "All" aggregation (#435)', () => {
   function buildAnalyticsService(options: {
+    market?: 'CN' | 'GLOBAL';
     marketCompetitors?: Array<{ name: string; aliases?: string[]; domains?: string[] }>;
     productLines: Array<{
       id: string;
@@ -20,16 +21,17 @@ describe('VisibilityAnalyticsService multi-product-line "All" aggregation (#435)
     observations?: unknown[];
     citationRows?: unknown[];
   }) {
+    const activeMarket = options.market ?? 'CN';
     const brands = {
       resolveBrandMarket: vi.fn(async () => ({
         brand: { id: 'brand_1', name: '声界', category: '音频设备' },
         market: {
           id: 'bm_cn',
           brandId: 'brand_1',
-          market: 'CN' as const,
-          locale: 'zh-CN',
-          region: 'CN',
-          localBrandName: '声界',
+          market: activeMarket,
+          locale: activeMarket === 'GLOBAL' ? 'en-US' : 'zh-CN',
+          region: activeMarket === 'GLOBAL' ? 'US' : 'CN',
+          localBrandName: activeMarket === 'GLOBAL' ? 'SoundEdge' : '声界',
           aliases: ['SoundEdge'],
           ownedDomains: ['soundedge.cn'],
           competitors: options.marketCompetitors ?? [
@@ -647,5 +649,153 @@ describe('VisibilityAnalyticsService multi-product-line "All" aggregation (#435)
         }),
       ],
     });
+  });
+
+  it('classifies sibling product-line competitor subdomains, e-commerce CDNs, and tollbit authority hosts (#458), uses UTC for GLOBAL (#460), and deduplicates cleaned shopping titles while keeping distinct ID prefixes (#453/#461)', async () => {
+    const utcEvening = new Date('2026-11-30T23:30:00.000Z'); // UTC 2026-11-30, Shanghai 2026-12-01
+    const observations = [
+      {
+        id: 'obs_g1',
+        brandMarketId: 'bm_cn',
+        engine: 'chatgpt',
+        status: 'SUCCESS',
+        collectorKind: 'remote_scraper',
+        promptText: 'Best smart calendar 2026',
+        answerText: 'SoundEdge Frame is solid.',
+        brandMentioned: true,
+        brandPosition: 1,
+        brandSentiment: 'positive',
+        competitorHits: [],
+        checkedAt: utcEvening,
+        createdAt: utcEvening,
+        citations: [],
+        run: { productLineId: 'pl_a' },
+        rawMetaJson: {
+          shoppingCards: [
+            {
+              productKey: 'productid:111',
+              productId: '111',
+              title: 'Go to product viewer dialog for this item. Aura Carver 10.1" Digital Frame',
+              query: 'Aura Frame',
+              url: 'https://www.google.com/search?q=Aura+Frame&prds=productid:111&ibp=oshop',
+              rawAppearances: 2,
+            },
+            {
+              productKey: 'cid:222',
+              productId: '222',
+              title: 'Aura Carver 10.1" Digital Frame',
+              query: 'Aura Frame',
+              url: 'https://www.google.com/search?q=Aura+Frame&prds=cid:222&ibp=oshop',
+              rawAppearances: 1,
+            },
+            {
+              productKey: 'cid:777',
+              productId: '777',
+              title: 'Distinct Cid Frame',
+              query: 'Distinct Cid',
+              url: 'https://www.google.com/search?q=Distinct&prds=cid:777&ibp=oshop',
+              rawAppearances: 1,
+            },
+            {
+              productKey: 'productid:777',
+              productId: '777',
+              title: 'Distinct ProductId Frame',
+              query: 'Distinct ProductId',
+              url: 'https://www.google.com/search?q=Distinct&prds=productid:777&ibp=oshop',
+              rawAppearances: 1,
+            },
+          ],
+        },
+      },
+    ];
+
+    const citationRows = [
+      {
+        id: 'c_sib',
+        url: 'https://us.manage.myskylight.com/calendar',
+        domain: 'us.manage.myskylight.com',
+        title: 'Skylight Manage',
+        sourceKind: 'OTHER',
+        position: 1,
+        createdAt: utcEvening,
+        observation: { id: 'obs_g1', promptText: 'Best smart calendar 2026' },
+      },
+      {
+        id: 'c_cdn',
+        url: 'https://m.media-amazon.com/images/I/91abc.jpg',
+        domain: 'm.media-amazon.com',
+        title: 'Amazon Product',
+        sourceKind: 'OTHER',
+        position: 2,
+        createdAt: utcEvening,
+        observation: { id: 'obs_g1', promptText: 'Best smart calendar 2026' },
+      },
+      {
+        id: 'c_tollbit',
+        url: 'https://tollbit.forbes.com/sites/tech/2026/calendar',
+        domain: 'tollbit.forbes.com',
+        title: 'Forbes Tech',
+        sourceKind: 'OTHER',
+        position: 3,
+        createdAt: utcEvening,
+        observation: { id: 'obs_g1', promptText: 'Best smart calendar 2026' },
+      },
+    ];
+
+    const { service } = buildAnalyticsService({
+      market: 'GLOBAL',
+      productLines: [
+        { id: 'pl_a', name: 'Smart Calendar' },
+        {
+          id: 'pl_b',
+          name: 'Digital Frame',
+          competitorsJson: {
+            GLOBAL: [{ name: 'Skylight', aliases: [], domains: ['myskylight.com'] }],
+          },
+        },
+      ],
+      observations,
+      citationRows,
+    });
+
+    const overview = await runInTenant('tenant_a', () =>
+      service.overview('brand_1', {
+        market: 'GLOBAL',
+        days: 7,
+        from: '2026-11-29T00:00:00.000Z',
+        to: '2026-12-01T23:59:59.000Z',
+        productLineId: 'pl_a',
+      }),
+    );
+    expect(overview.trendTimezone).toBe('UTC');
+    const utcDay = overview.trend.find((p) => p.engine === 'all' && p.date === '2026-11-30');
+    expect(utcDay?.completedChecks).toBe(1);
+
+    const cites = await runInTenant('tenant_a', () =>
+      service.listCitations('brand_1', {
+        market: 'GLOBAL',
+        days: 7,
+        from: '2026-11-29T00:00:00.000Z',
+        to: '2026-12-01T23:59:59.000Z',
+        productLineId: 'pl_a',
+        page: 1,
+        pageSize: 25,
+      }),
+    );
+
+    expect(cites.sourceBreakdown?.COMPETITOR).toBe(1);
+    expect(cites.sourceBreakdown?.ECOMMERCE).toBe(1);
+    expect(cites.sourceBreakdown?.AUTHORITY).toBe(1);
+    expect(cites.items.some((i) => i.domain === 'forbes.com')).toBe(true);
+
+    // 4 raw shopping cards merge Aura Carver (111 + 222) into 1 while keeping distinct cid:777 vs productid:777 -> 3 unique products
+    expect(cites.shoppingExposure?.uniqueProducts).toBe(3);
+    const aura = cites.shoppingExposure?.items.find(
+      (i) => i.title === 'Aura Carver 10.1" Digital Frame',
+    );
+    expect(aura?.rawAppearances).toBe(3);
+    expect(
+      cites.shoppingExposure?.items.some((i) => i.title.includes('Go to product viewer')),
+    ).toBe(false);
   });
 });

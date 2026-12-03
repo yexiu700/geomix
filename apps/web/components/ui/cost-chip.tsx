@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 export type CostChipProps = {
   points: number;
   freeLabel?: string;
+  zeroTone?: 'free' | 'neutral';
   tooltip?: ReactNode;
   className?: string;
   'data-testid'?: string;
@@ -17,13 +18,19 @@ export type CostChipProps = {
 export function CostChip({
   points,
   freeLabel = '免费',
+  zeroTone = 'free',
   tooltip,
   className,
   'data-testid': testId,
 }: CostChipProps) {
   const isFree = points <= 0;
   const label = isFree ? freeLabel : `${points}点`;
-  const classes = ['gm-cost-chip', 'gm-num', isFree ? 'gm-cost-chip--free' : '', className ?? '']
+  const classes = [
+    'gm-cost-chip',
+    'gm-num',
+    isFree && zeroTone === 'free' ? 'gm-cost-chip--free' : '',
+    className ?? '',
+  ]
     .filter(Boolean)
     .join(' ');
 

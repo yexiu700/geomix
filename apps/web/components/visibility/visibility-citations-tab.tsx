@@ -1,7 +1,9 @@
 'use client';
 
 import type {
+  BrandProductLineDto,
   CitationSourceKind,
+  GeoMarket,
   VisibilityCitationListResponse,
   VisibilityCitationSummaryItem,
   VisibilityFanOutItem,
@@ -11,8 +13,9 @@ import type {
 } from '@geomix/shared';
 import {
   CITATION_SOURCE_KINDS,
+  cleanShoppingCardTitle,
   isNonCounterableCitationUrl,
-  sanitizeEntityTitleSegment,
+  resolveProductLineDisplayLabel,
 } from '@geomix/shared';
 import { Button, Checkbox, Select, Table, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -32,6 +35,7 @@ import { EmptyState, Explain, Section } from '../ui';
 import {
   computeFilteredCitationsView,
   filterObservationsByExcludedDomains,
+  formatTraceRunOptionLabel,
   normalizeExcludedDomainsList,
   type CitationDomainMeta,
   type RankedCitationRow,
@@ -52,6 +56,8 @@ export type VisibilityCitationsTabProps = {
   domainMetaLookup?: ReadonlyMap<string, CitationDomainMeta>;
   // Trace topology
   runs: readonly VisibilityRunRecord[];
+  productLines?: readonly BrandProductLineDto[];
+  activeMarket?: GeoMarket;
   traceRunId: string | null;
   onTraceRunChange: (runId: string) => void;
   traceObservations: readonly VisibilityObservationRecord[];
@@ -83,6 +89,8 @@ export function VisibilityCitationsTab({
   onExcludedDomainsChange,
   domainMetaLookup,
   runs,
+  productLines,
+  activeMarket = 'CN',
   traceRunId,
   onTraceRunChange,
   traceObservations,
@@ -104,6 +112,17 @@ export function VisibilityCitationsTab({
     () => normalizeExcludedDomainsList(excludedDomains),
     [excludedDomains],
   );
+
+  const productLineLabels = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const line of productLines ?? []) {
+      const label = resolveProductLineDisplayLabel(line, activeMarket);
+      if (label) {
+        map.set(line.id, label);
+      }
+    }
+    return map;
+  }, [activeMarket, productLines]);
 
   const filteredView = useMemo(
     () =>
@@ -460,7 +479,7 @@ export function VisibilityCitationsTab({
               >
                 {runs.map((r) => (
                   <option key={r.id} value={r.id}>
-                    {sanitizeEntityTitleSegment(r.name, '监测任务')}
+                    {formatTraceRunOptionLabel(r, productLineLabels)}
                   </option>
                 ))}
               </select>
@@ -637,43 +656,46 @@ export function VisibilityCitationsTab({
               <span>问题数</span>
               <span>操作</span>
             </div>
-            {citations.shoppingExposure.items.map((item) => (
-              <div
-                key={item.productKey}
-                className="gm-vis-shopping-row"
-                data-testid={`shopping-exposure-item-${item.productId ?? item.productKey}`}
-              >
-                <div className="gm-vis-shopping-main">
-                  <span className="gm-clamp-1 gm-vis-shopping-title" title={item.title}>
-                    {item.title}
+            {citations.shoppingExposure.items.map((item) => {
+              const displayTitle = cleanShoppingCardTitle(item.title) ?? item.title;
+              return (
+                <div
+                  key={item.productKey}
+                  className="gm-vis-shopping-row"
+                  data-testid={`shopping-exposure-item-${item.productId ?? item.productKey}`}
+                >
+                  <div className="gm-vis-shopping-main">
+                    <span className="gm-clamp-1 gm-vis-shopping-title" title={displayTitle}>
+                      {displayTitle}
+                    </span>
+                    {item.productId ? (
+                      <span className="gm-mono gm-vis-shopping-pid">ID {item.productId}</span>
+                    ) : null}
+                  </div>
+                  <span className="gm-num gm-vis-shopping-metric">
+                    {item.observationCount}
+                    {item.rawAppearances > item.observationCount ? (
+                      <span className="gm-vis-shopping-raw">（原 {item.rawAppearances}）</span>
+                    ) : null}
                   </span>
-                  {item.productId ? (
-                    <span className="gm-mono gm-vis-shopping-pid">ID {item.productId}</span>
-                  ) : null}
+                  <span className="gm-num gm-vis-shopping-metric">{item.questionCount}</span>
+                  <div className="gm-vis-shopping-actions">
+                    {isSafeHttpUrl(item.url) ? (
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="gm-vis-ext-link"
+                      >
+                        查看商品
+                      </a>
+                    ) : (
+                      <span className="gm-vis-cite-link-muted">—</span>
+                    )}
+                  </div>
                 </div>
-                <span className="gm-num gm-vis-shopping-metric">
-                  {item.observationCount}
-                  {item.rawAppearances > item.observationCount ? (
-                    <span className="gm-vis-shopping-raw">（原 {item.rawAppearances}）</span>
-                  ) : null}
-                </span>
-                <span className="gm-num gm-vis-shopping-metric">{item.questionCount}</span>
-                <div className="gm-vis-shopping-actions">
-                  {isSafeHttpUrl(item.url) ? (
-                    <a
-                      href={item.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="gm-vis-ext-link"
-                    >
-                      查看商品
-                    </a>
-                  ) : (
-                    <span className="gm-vis-cite-link-muted">—</span>
-                  )}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </Section>
       ) : null}

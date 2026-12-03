@@ -1,15 +1,19 @@
 import {
+  cleanShoppingCardTitle,
   classifyCitationSource,
   extractGoogleShoppingCardInfo,
   isNoiseCitationUrl,
   isPrivateOrReservedHostLiteral,
+  isVisibilitySentiment,
   normalizeVisibilityDomain,
   type CitationSourceKind,
+  type DiscoveredCompetitorHit,
 } from '@geomix/shared';
 
 export const MAX_RETRIEVED_SOURCES_PER_OBSERVATION = 100;
 export const MAX_RAW_SOURCE_SCAN = 500;
 export const MAX_SHOPPING_CARDS_PER_OBSERVATION = 20;
+export const MAX_DISCOVERED_COMPETITORS_PER_OBSERVATION = 20;
 
 export type RawMetaShoppingCard = {
   productKey: string;
@@ -87,7 +91,7 @@ export function extractShoppingCardsFromCitations(
   for (const item of rawItems) {
     const info = extractGoogleShoppingCardInfo(item.url);
     if (!info) continue;
-    const cleanedTitle = cleanOptionalText(item.title, 200);
+    const cleanedTitle = cleanOptionalText(cleanShoppingCardTitle(item.title), 200);
     const existing = byKey.get(info.productKey);
     if (existing) {
       existing.rawAppearances += 1;
@@ -122,9 +126,21 @@ function sanitizeShoppingCardsArray(raw: unknown): RawMetaShoppingCard[] {
     const rawUrl = typeof item.url === 'string' ? item.url.trim() : '';
     const parsed = extractGoogleShoppingCardInfo(rawUrl);
     if (!parsed) continue;
-    const productKey = cleanOptionalText(item.productKey, 160)?.toLowerCase() || parsed.productKey;
+    const storedKey = cleanOptionalText(item.productKey, 160)?.toLowerCase();
+    const productKey =
+      storedKey &&
+      !(
+        storedKey.startsWith('productid:') &&
+        !parsed.productKey.startsWith('productid:') &&
+        !parsed.productKey.startsWith('url:')
+      )
+        ? storedKey
+        : parsed.productKey;
     const productId = cleanOptionalText(item.productId, 80) ?? parsed.productId;
-    const title = cleanOptionalText(item.title, 200);
+    const title = cleanOptionalText(
+      cleanShoppingCardTitle(typeof item.title === 'string' ? item.title : null),
+      200,
+    );
     const query = cleanOptionalText(item.query, 160) ?? parsed.query;
     const appearances = Math.min(100, parsePositiveInt(item.rawAppearances) ?? 1);
 
@@ -151,6 +167,39 @@ function sanitizeShoppingCardsArray(raw: unknown): RawMetaShoppingCard[] {
 export function readShoppingCardsFromRawMeta(rawMeta: unknown): RawMetaShoppingCard[] {
   if (!isPlainRecord(rawMeta)) return [];
   return sanitizeShoppingCardsArray(rawMeta.shoppingCards);
+}
+
+function sanitizeDiscoveredCompetitorsArray(raw: unknown): DiscoveredCompetitorHit[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: DiscoveredCompetitorHit[] = [];
+  const limit = Math.min(raw.length, MAX_DISCOVERED_COMPETITORS_PER_OBSERVATION * 2);
+  for (let i = 0; i < limit; i += 1) {
+    const item: unknown = raw[i];
+    if (!isPlainRecord(item)) continue;
+    const name = cleanOptionalText(item.name, 60);
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const position = parsePositiveInt(item.position);
+    const sentiment =
+      typeof item.sentiment === 'string' && isVisibilitySentiment(item.sentiment)
+        ? item.sentiment
+        : null;
+    out.push({
+      name,
+      position: position !== null ? Math.min(50, position) : null,
+      sentiment,
+    });
+    if (out.length >= MAX_DISCOVERED_COMPETITORS_PER_OBSERVATION) break;
+  }
+  return out;
+}
+
+export function readDiscoveredCompetitorsFromRawMeta(rawMeta: unknown): DiscoveredCompetitorHit[] {
+  if (!isPlainRecord(rawMeta)) return [];
+  return sanitizeDiscoveredCompetitorsArray(rawMeta.discoveredCompetitors);
 }
 
 /**
@@ -201,6 +250,11 @@ export function sanitizeObservationRawMeta(rawMeta: unknown): Record<string, unk
     const shoppingCards = sanitizeShoppingCardsArray(rawMeta.shoppingCards);
     if (shoppingCards.length > 0) {
       out.shoppingCards = shoppingCards;
+    }
+
+    const discoveredCompetitors = sanitizeDiscoveredCompetitorsArray(rawMeta.discoveredCompetitors);
+    if (discoveredCompetitors.length > 0) {
+      out.discoveredCompetitors = discoveredCompetitors;
     }
 
     return Object.keys(out).length > 0 ? out : null;

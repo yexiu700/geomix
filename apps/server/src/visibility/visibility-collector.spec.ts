@@ -1209,7 +1209,7 @@ describe('VisibilityCollectorService - remote_scraper SSRF & contract guards', (
     ]);
     expect(res.rawMeta?.shoppingCards).toEqual([
       expect.objectContaining({
-        productKey: 'productid:10',
+        productKey: 'cid:10',
         productId: '10',
         title: 'Shopping Card',
         rawAppearances: 1,

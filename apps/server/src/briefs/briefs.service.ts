@@ -49,6 +49,7 @@ import { PROVIDER_KIND, ProviderError } from '../infra/provider-error';
 import { UrlPolicyError, assertPublicUrl, parseSsrfAllowlist } from '../infra/ssrf';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  collectAllMarketCompetitorDomains,
   mergeProductLineBrandAliases,
   mergeVisibilityCompetitorsForAllLines,
   presentObservationRecord,
@@ -195,6 +196,29 @@ export class BriefsService {
     );
   }
 
+  private async loadAllMarketCompetitorIdentity(
+    brandId: string,
+    marketCompetitorsRaw: unknown,
+    market: GeoMarket,
+  ): Promise<{ competitorDomains: string[]; competitorNames: string[] }> {
+    const delegate = this.prisma.scoped.brandProductLine;
+    const allLines: ProductLineVisibilityContext[] =
+      typeof delegate?.findMany === 'function'
+        ? await delegate.findMany({
+            where: { brandId },
+            select: { competitorsJson: true },
+          })
+        : [];
+    const merged = mergeVisibilityCompetitorsForAllLines(marketCompetitorsRaw, allLines, market);
+    return {
+      competitorDomains: collectAllMarketCompetitorDomains(marketCompetitorsRaw, allLines, market),
+      competitorNames: dedupeTrimmed(
+        merged.map((c) => c.name),
+        50,
+      ),
+    };
+  }
+
   async list(brandId: string, query: GeoBriefListQuery): Promise<GeoBriefListResponse> {
     const { brand, market } = await this.brands.resolveBrandMarket(brandId, query.market);
     const sourceRunId = query.sourceRunId ?? query.runId;
@@ -310,7 +334,11 @@ export class BriefsService {
         ...siblingMarkets.flatMap((m) => m.ownedDomains ?? []),
       ]),
     );
-    const competitorDomains = competitors.flatMap((comp) => comp.domains);
+    const competitorDomains = collectAllMarketCompetitorDomains(
+      brandMarket?.competitors,
+      allProductLines,
+      market,
+    );
 
     const obsIds = Array.from(
       new Set((row.sourceObservationIds ?? []).map((id) => id.trim()).filter(Boolean)),
@@ -706,7 +734,10 @@ export class BriefsService {
       content: item.content,
     }));
 
-    const boundChannelProviders = await this.loadActiveBoundProviders(brand.id, market.id);
+    const [boundChannelProviders, competitorIdentity] = await Promise.all([
+      this.loadActiveBoundProviders(brand.id, market.id),
+      this.loadAllMarketCompetitorIdentity(brand.id, market.competitors, market.market),
+    ]);
 
     const synthCtx: BriefSynthesisContext = {
       market: market.market,
@@ -725,6 +756,8 @@ export class BriefsService {
       observations,
       citations: allCitations,
       ownedDomains: market.ownedDomains,
+      competitorDomains: competitorIdentity.competitorDomains,
+      competitorNames: competitorIdentity.competitorNames,
       ...(boundChannelProviders.length > 0 ? { boundChannelProviders } : {}),
       matchedFacts,
       presentFactSlots,
@@ -897,6 +930,11 @@ export class BriefsService {
       throw new ApiError(400, API_ERROR.BAD_REQUEST, '请提供目标网页链接或粘贴参考正文');
     }
 
+    const [boundChannelProviders, competitorIdentity] = await Promise.all([
+      this.loadActiveBoundProviders(brand.id, market.id),
+      this.loadAllMarketCompetitorIdentity(brand.id, market.competitors, market.market),
+    ]);
+
     let observations: BriefSignalObservation[] = [];
     let extraCitations: BriefSignalCitation[] = [];
     let inheritedRunProductLineId: string | null = null;
@@ -974,7 +1012,7 @@ export class BriefsService {
         }
         const sourceKind = classifyCitationSource(host, {
           ownedDomains: market.ownedDomains,
-          competitorDomains: market.competitors.flatMap((c) => c.domains),
+          competitorDomains: competitorIdentity.competitorDomains,
         });
         extraCitations = [
           {
@@ -1099,8 +1137,6 @@ export class BriefsService {
       content: item.content,
     }));
 
-    const boundChannelProviders = await this.loadActiveBoundProviders(brand.id, market.id);
-
     const synthCtx: BriefSynthesisContext = {
       market: market.market,
       brandName: brand.name,
@@ -1121,6 +1157,8 @@ export class BriefsService {
       observations,
       citations: allCitations,
       ownedDomains: market.ownedDomains,
+      competitorDomains: competitorIdentity.competitorDomains,
+      competitorNames: competitorIdentity.competitorNames,
       ...(boundChannelProviders.length > 0 ? { boundChannelProviders } : {}),
       matchedFacts,
       presentFactSlots,
@@ -1437,15 +1475,17 @@ export class BriefsService {
       citationCount: Math.max(observations.length, canonicalSourceUrl ? 1 : 0),
     });
 
+    const [boundChannelProviders, competitorIdentity] = await Promise.all([
+      this.loadActiveBoundProviders(brand.id, market.id),
+      this.loadAllMarketCompetitorIdentity(brand.id, market.competitors, market.market),
+    ]);
+
     let allCitations: BriefSignalCitation[] = observations.flatMap((o) => o.citations);
     if (allCitations.length === 0 && canonicalSourceUrl) {
       const host = sourceHost || canonicalSourceUrl;
       const sourceKind = classifyCitationSource(canonicalSourceUrl, {
         ownedDomains,
-        competitorDomains:
-          lineCompetitors.length > 0
-            ? lineCompetitors.flatMap((c) => c.domains)
-            : market.competitors.flatMap((c) => c.domains),
+        competitorDomains: competitorIdentity.competitorDomains,
       });
       allCitations = [
         {
@@ -1464,8 +1504,6 @@ export class BriefsService {
 
     const sourceRunId = observations[0]?.runId ?? null;
     const sourceObservationIds = observations.map((o) => o.id).slice(0, 50);
-
-    const boundChannelProviders = await this.loadActiveBoundProviders(brand.id, market.id);
 
     const synthCtx: BriefSynthesisContext = {
       market: market.market,
@@ -1486,6 +1524,8 @@ export class BriefsService {
       observations,
       citations: allCitations,
       ownedDomains: market.ownedDomains,
+      competitorDomains: competitorIdentity.competitorDomains,
+      competitorNames: competitorIdentity.competitorNames,
       ...(boundChannelProviders.length > 0 ? { boundChannelProviders } : {}),
       matchedFacts,
       presentFactSlots,

@@ -47,7 +47,7 @@ import {
 } from './brands';
 
 describe('brands v2 contracts and extracted utilities', () => {
-  it('validates createBrandSchema for single and dual markets and rejects duplicates, invalid domains, and >10 competitors', () => {
+  it('validates createBrandSchema for single and dual markets and rejects duplicates, invalid domains, and >20 competitors', () => {
     expect(GEO_MARKETS).toEqual(['CN', 'GLOBAL']);
     expect(BRAND_FACT_CORE_SLOTS).toEqual([
       'PRODUCT_SPECS',
@@ -111,7 +111,8 @@ describe('brands v2 contracts and extracted utilities', () => {
       }).success,
     ).toBe(false);
 
-    // Rejects > 10 competitors
+    // Rejects > BRAND_MAX_COMPETITORS (20) competitors
+    expect(BRAND_MAX_COMPETITORS).toBe(20);
     const tooManyCompetitors = Array.from({ length: BRAND_MAX_COMPETITORS + 1 }, (_, i) => ({
       name: `竞品${i + 1}`,
       domains: [],

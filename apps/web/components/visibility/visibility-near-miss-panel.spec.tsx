@@ -345,4 +345,33 @@ describe('VisibilityNearMissPanel (#372)', () => {
     expect(anchors).toHaveLength(0);
     expect(panel.textContent).toContain('user:pass@example.com');
   });
+
+  it('distinguishes 补强 / 拓展 / 反制 action buttons by actionKind (#459)', () => {
+    renderPanel({
+      data: makeResponse({
+        total: 3,
+        items: [
+          { ...ITEMS[0]!, id: 'nm_owned', actionKind: 'OWNED_BOOST' },
+          {
+            ...ITEMS[1]!,
+            id: 'nm_outreach',
+            isOwned: false,
+            sourceKind: 'AUTHORITY',
+            actionKind: 'THIRD_PARTY_OUTREACH',
+          },
+          {
+            ...ITEMS[1]!,
+            id: 'nm_comp',
+            isOwned: false,
+            sourceKind: 'COMPETITOR',
+            actionKind: 'COMPETITOR_COUNTER',
+          },
+        ],
+      }),
+    });
+
+    expect(screen.getByTestId('near-miss-boost-btn-nm_owned').textContent).toContain('补强');
+    expect(screen.getByTestId('near-miss-boost-btn-nm_outreach').textContent).toContain('拓展');
+    expect(screen.getByTestId('near-miss-boost-btn-nm_comp').textContent).toContain('反制');
+  });
 });

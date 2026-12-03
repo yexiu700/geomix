@@ -2220,6 +2220,25 @@ input:not([class*='ant-']):hover {
   fill: var(--gm-fg-3);
 }
 
+.gm-sonar-offline-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.gm-sonar-offline-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--gm-fg-3);
+  font-size: 12px;
+  line-height: 18px;
+}
+
 /* === shared visibility controls & panels === */
 .gm-filterbar {
   display: flex;
@@ -2730,6 +2749,17 @@ input:not([class*='ant-']):hover {
   flex-wrap: wrap;
   gap: 8px 12px;
   align-items: center;
+}
+
+.gm-run-ws-discovered-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: var(--gm-radius-sm);
+  background: rgba(255, 255, 255, 0.03);
 }
 
 .gm-run-ws-comp-hit {
@@ -4880,6 +4910,13 @@ input:not([class*='ant-']):hover {
   position: relative;
   width: 100%;
   min-height: 200px;
+}
+
+.gm-vis-trend-summary {
+  margin-bottom: 6px;
+  color: var(--gm-fg-3);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .gm-vis-trend-svg {

@@ -56,6 +56,10 @@ export interface RunWorkspaceProps {
   requestedObservationId?: string | null;
   /** Notifies parent when the user explicitly selects another observation. */
   onSelectedObservationChange?: (obsId: string) => void;
+  /** Configured competitor names for marking already-tracked discovered competitors (#456). */
+  configuredCompetitorNames?: readonly string[];
+  /** One-click callback to add a discovered competitor into config (#456). */
+  onAddDiscoveredCompetitor?: (name: string) => Promise<void> | void;
 }
 
 function formatCheckedAt(iso: string | null): string {
@@ -84,7 +88,10 @@ export function RunWorkspace({
   onResetFilters,
   requestedObservationId = null,
   onSelectedObservationChange,
+  configuredCompetitorNames,
+  onAddDiscoveredCompetitor,
 }: RunWorkspaceProps): JSX.Element {
+  const [addingCompName, setAddingCompName] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(() => {
     if (
       requestedObservationId &&
@@ -236,6 +243,27 @@ export function RunWorkspace({
   const configuredCompetitors = useMemo(
     () => brandMarket?.competitors ?? profile?.competitors ?? [],
     [brandMarket?.competitors, profile?.competitors],
+  );
+
+  const configuredCompetitorNameSet = useMemo(() => {
+    const names = [
+      ...configuredCompetitors.map((c) => c.name),
+      ...(configuredCompetitorNames ?? []),
+    ];
+    return new Set(names.map((n) => n.trim().toLowerCase()).filter(Boolean));
+  }, [configuredCompetitors, configuredCompetitorNames]);
+
+  const handleAddDiscovered = useCallback(
+    async (name: string) => {
+      if (!onAddDiscoveredCompetitor) return;
+      setAddingCompName(name);
+      try {
+        await onAddDiscoveredCompetitor(name);
+      } finally {
+        setAddingCompName((curr) => (curr === name ? null : curr));
+      }
+    },
+    [onAddDiscoveredCompetitor],
   );
 
   const competitorSubjects = useMemo(() => {
@@ -650,6 +678,41 @@ export function RunWorkspace({
                         })}
                       </div>
                     )}
+                    {(selectedObs.discoveredCompetitors?.length ?? 0) > 0 ? (
+                      <div
+                        className="gm-run-ws-discovered-bar"
+                        data-testid="discovered-competitors-bar"
+                      >
+                        <span className="gm-run-ws-comp-note">新发现竞品</span>
+                        <div className="gm-run-ws-comp-list">
+                          {selectedObs.discoveredCompetitors!.map((disc) => {
+                            const alreadyAdded = configuredCompetitorNameSet.has(
+                              disc.name.trim().toLowerCase(),
+                            );
+                            return (
+                              <span key={disc.name} className="gm-run-ws-comp-hit">
+                                <SignalPill tone="competitor">
+                                  {disc.name}
+                                  {disc.position !== null ? ` · #${disc.position}` : ''}
+                                </SignalPill>
+                                {onAddDiscoveredCompetitor ? (
+                                  <Button
+                                    size="small"
+                                    autoInsertSpace={false}
+                                    data-testid={`add-discovered-competitor-${disc.name}`}
+                                    disabled={alreadyAdded || addingCompName !== null}
+                                    loading={addingCompName === disc.name}
+                                    onClick={() => void handleAddDiscovered(disc.name)}
+                                  >
+                                    {alreadyAdded ? '已加' : '加入'}
+                                  </Button>
+                                ) : null}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
                 );
               })()}

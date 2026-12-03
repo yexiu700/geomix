@@ -165,7 +165,7 @@ export const VISIBILITY_COLLECTOR_KINDS = ['fake', 'llm_api', 'remote_scraper'] 
 export type VisibilityCollectorKind = (typeof VISIBILITY_COLLECTOR_KINDS)[number];
 
 export const VISIBILITY_DEFAULT_UNIT_POINTS = 2;
-export const VISIBILITY_MAX_COMPETITORS = 10;
+export const VISIBILITY_MAX_COMPETITORS = 50;
 export const VISIBILITY_PROFILE_NAME_MAX = 80;
 export const VISIBILITY_BRAND_NAME_MAX = 80;
 export const VISIBILITY_RUN_NAME_MAX = 80;
@@ -492,8 +492,16 @@ export const ECOMMERCE_CITATION_DOMAINS = [
   'amazon.in',
   'amazon.com.mx',
   'amazon.com.br',
+  'media-amazon.com',
+  'images-amazon.com',
+  'ssl-images-amazon.com',
+  'amzn.to',
+  'amzn.eu',
+  'a.co',
   'ebay.com',
+  'ebayimg.com',
   'walmart.com',
+  'walmartimages.com',
   'bestbuy.com',
   'newegg.com',
   'target.com',
@@ -547,6 +555,40 @@ export const AUTHORITY_CITATION_TLD_SUFFIXES = [
   '.mil',
   '.int',
 ] as const;
+
+/**
+ * 说明书聚合站、FCC 备案抓取站、优惠券/比价聚合站等非独立编辑评测站点（禁止推荐为外联合作媒体，#458）。
+ */
+export const NON_EDITORIAL_PR_OUTREACH_DOMAINS = [
+  'manuals.plus',
+  'manualslib.com',
+  'manualzz.com',
+  'manualsonline.com',
+  'usermanual.wiki',
+  'manualsdir.com',
+  'manuals.co',
+  'scribd.com',
+  'issuu.com',
+  'pdfcoffee.com',
+  'docplayer.net',
+  'slideshare.net',
+  'device.report',
+  'fccid.io',
+  'fcc.report',
+  'retailmenot.com',
+  'coupert.com',
+  'camelcamelcamel.com',
+  'keepa.com',
+  'pricegrabber.com',
+] as const;
+
+const NON_EDITORIAL_PR_OUTREACH_DOMAIN_SET = new Set<string>(NON_EDITORIAL_PR_OUTREACH_DOMAINS);
+
+export function isNonEditorialOutreachDomain(urlOrDomain: string): boolean {
+  const domain = normalizeVisibilityDomain(urlOrDomain);
+  if (!domain) return false;
+  return matchesDomainSet(domain, NON_EDITORIAL_PR_OUTREACH_DOMAIN_SET);
+}
 
 const ENGINE_SET = new Set<string>(VISIBILITY_ENGINE_KEYS);
 const SENTIMENT_SET = new Set<string>(VISIBILITY_SENTIMENTS);
@@ -1049,6 +1091,7 @@ export function extractGoogleShoppingCardInfo(
     return null;
   }
 
+  let productIdKey: string | null = null;
   let productId: string | null = null;
   const prdsRaw = params.get('prds') ?? '';
   if (prdsRaw) {
@@ -1065,6 +1108,7 @@ export function extractGoogleShoppingCardInfo(
     for (const key of SHOPPING_PRDS_ID_KEYS) {
       const hit = kv.get(key);
       if (hit) {
+        productIdKey = key;
         productId = hit.slice(0, 80);
         break;
       }
@@ -1074,13 +1118,15 @@ export function extractGoogleShoppingCardInfo(
   if (!productId) {
     const pathMatch = /\/(?:shopping\/)?product\/([a-z0-9_-]{3,80})/i.exec(unwrapped.pathname);
     if (pathMatch?.[1]) {
+      productIdKey = 'productid';
       productId = pathMatch[1];
     }
   }
   if (!productId) {
-    for (const key of ['productid', 'gpcid', 'cid', 'pid']) {
+    for (const key of SHOPPING_PRDS_ID_KEYS) {
       const direct = params.get(key)?.trim();
       if (direct) {
+        productIdKey = key;
         productId = direct.slice(0, 80);
         break;
       }
@@ -1090,11 +1136,12 @@ export function extractGoogleShoppingCardInfo(
   const rawQuery = params.get('q')?.replace(/\s+/g, ' ').trim() ?? '';
   const query = rawQuery ? rawQuery.slice(0, 160) : null;
 
-  const productKey = productId
-    ? `productid:${productId.toLowerCase()}`
-    : query
-      ? `q:${query.toLowerCase().slice(0, 120)}`
-      : `url:${host}${path}`;
+  const productKey =
+    productId && productIdKey
+      ? `${productIdKey}:${productId.toLowerCase()}`
+      : query
+        ? `q:${query.toLowerCase().slice(0, 120)}`
+        : `url:${host}${path}`;
 
   return {
     productKey,
@@ -1314,6 +1361,43 @@ function collapseDuplicatedTitle(title: string): string {
   return current;
 }
 
+const GOOGLE_SHOPPING_ARIA_NOISE_PATTERNS: readonly RegExp[] = [
+  /\s*Go to product viewer dialog for this item\.?/gi,
+  /\s*Open product viewer dialog(?:\s+for this item)?\.?/gi,
+  /\s*View product details(?:\s+for this item)?\.?/gi,
+  /\s*Opens?\s+in\s+(?:a\s+)?new\s+(?:tab|window)\.?/gi,
+  /\s*(?:Save|Bookmark|Share)\s+this\s+item\.?/gi,
+];
+
+const GENERIC_SHOPPING_TITLE_RE = /^(?:google(?:\s+shopping)?|shopping|product|search)$/i;
+
+/**
+ * 清洗 Google Shopping 商品卡标题，剥离抓取混入的 DOM 无障碍提示尾缀（#461）。
+ */
+export function cleanShoppingCardTitle(rawTitle: string | null | undefined): string | null {
+  if (typeof rawTitle !== 'string') return null;
+  let stripped = rawTitle;
+  for (const pattern of GOOGLE_SHOPPING_ARIA_NOISE_PATTERNS) {
+    stripped = stripped.replace(pattern, ' ');
+  }
+  stripped = stripped.replace(/\s+Sponsored\s*$/i, '').trim();
+  return cleanCitationTitle(stripped);
+}
+
+/**
+ * 生成用于同款 SKU 聚合的标准化商品标题键（#461）。
+ */
+export function normalizeShoppingTitleKey(rawTitle: string | null | undefined): string | null {
+  const cleaned = cleanShoppingCardTitle(rawTitle);
+  if (!cleaned || GENERIC_SHOPPING_TITLE_RE.test(cleaned)) return null;
+  const normalized = cleaned
+    .toLowerCase()
+    .replace(/[“”"'′″]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+  return normalized.length >= 3 ? normalized : null;
+}
+
 /**
  * 清洗引文标题：折叠空白与控制符、解码常见实体并剔除脚本/注释残渣、去除前置引用编号、
  * 去重前后重复拼接/截断复述片段、剥离末尾截断残片（如 `...- 问`）与未闭合括号，并限制最大长度为 300 字符。
@@ -1323,6 +1407,7 @@ export function cleanCitationTitle(rawTitle: string | null | undefined): string 
   let cleaned = decodeBasicTitleEntities(rawTitle)
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/(?:["']\s*\)\s*;?\s*)?(?:\/\/\s*)?-->\s*$/u, '')
+    .replace(/\s*Go to product viewer dialog for this item\.?/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return null;
@@ -1406,12 +1491,19 @@ export function normalizeVisibilityDomain(urlOrDomain: string): string {
     }
   }
 
-  const cleaned = host
+  let cleaned = host
     .trim()
     .toLowerCase()
     .replace(/^\[|\]$/g, '')
     .replace(/\.+$/, '')
     .replace(/^www\./, '');
+
+  if (cleaned.startsWith('tollbit.')) {
+    const unwrappedTollbit = cleaned.slice('tollbit.'.length);
+    if (unwrappedTollbit.includes('.')) {
+      cleaned = unwrappedTollbit.replace(/^www\./, '');
+    }
+  }
 
   if (!cleaned || cleaned.includes(':')) return '';
   if (IPV4_DOTTED.test(cleaned)) return cleaned;
@@ -1423,6 +1515,93 @@ export function normalizeVisibilityDomain(urlOrDomain: string): string {
   if (!parts.every((part) => VALID_DOMAIN_LABEL.test(part))) return '';
 
   return cleaned;
+}
+
+const MULTI_PART_PUBLIC_SUFFIXES = new Set([
+  'co.uk',
+  'org.uk',
+  'ac.uk',
+  'gov.uk',
+  'com.cn',
+  'net.cn',
+  'org.cn',
+  'gov.cn',
+  'edu.cn',
+  'com.au',
+  'net.au',
+  'org.au',
+  'co.jp',
+  'ne.jp',
+  'or.jp',
+  'com.hk',
+  'com.tw',
+  'com.sg',
+  'com.br',
+  'com.mx',
+  'co.kr',
+  'co.in',
+  'co.nz',
+  'com.tr',
+]);
+
+const SHARED_HOSTING_ROOT_DOMAINS = new Set([
+  'myshopify.com',
+  'github.io',
+  'gitlab.io',
+  'wordpress.com',
+  'blogspot.com',
+  'medium.com',
+  'substack.com',
+  'wixsite.com',
+  'squarespace.com',
+  'webflow.io',
+  'notion.site',
+  'vercel.app',
+  'netlify.app',
+  'pages.dev',
+  'cloudfront.net',
+  's3.amazonaws.com',
+  'herokuapp.com',
+  'tumblr.com',
+  'linktr.ee',
+  'google.com',
+  'googleapis.com',
+]);
+
+function extractRegistrableRootDomain(normalizedDomain: string): string {
+  if (!normalizedDomain || IPV4_DOTTED.test(normalizedDomain)) return '';
+  const parts = normalizedDomain.split('.');
+  if (parts.length <= 2) return normalizedDomain;
+  const lastTwo = parts.slice(-2).join('.');
+  if (MULTI_PART_PUBLIC_SUFFIXES.has(lastTwo)) {
+    if (parts.length <= 3) return normalizedDomain;
+    return parts.slice(-3).join('.');
+  }
+  return lastTwo;
+}
+
+/**
+ * 品牌自有域 / 竞品官网域增强匹配（#458）：
+ * - 除精确相等或子域名（`us.manage.myskylight.com` 命中 `myskylight.com`）外，
+ * - 若配置项本身带子域前缀（如 `us.ktcplay.com`），允许按独立品牌根域匹配同主体的其他子域或主域（`ktcplay.com` / `eu.ktcplay.com`），
+ * - 严格排除共享托管平台与电商/社媒/权威媒体公共域。
+ */
+export function matchesBrandOrCompetitorDomain(domain: string, candidate: string): boolean {
+  if (matchesDomain(domain, candidate)) return true;
+  const d = normalizeVisibilityDomain(domain);
+  const c = normalizeVisibilityDomain(candidate);
+  if (!d || !c) return false;
+  const candidateRoot = extractRegistrableRootDomain(c);
+  if (!candidateRoot || candidateRoot === c) return false;
+  if (
+    SHARED_HOSTING_ROOT_DOMAINS.has(candidateRoot) ||
+    ECOMMERCE_DOMAIN_SET.has(candidateRoot) ||
+    SOCIAL_DOMAIN_SET.has(candidateRoot) ||
+    AUTHORITY_DOMAIN_SET.has(candidateRoot)
+  ) {
+    return false;
+  }
+  return d === candidateRoot || d.endsWith(`.${candidateRoot}`);
 }
 
 function extractRawHost(raw: string): string {
@@ -1470,10 +1649,10 @@ export function classifyCitationSource(
   if (!domain) return 'OTHER';
 
   for (const owned of context.ownedDomains ?? []) {
-    if (matchesDomain(domain, owned)) return 'OWNED';
+    if (matchesBrandOrCompetitorDomain(domain, owned)) return 'OWNED';
   }
   for (const comp of context.competitorDomains ?? []) {
-    if (matchesDomain(domain, comp)) return 'COMPETITOR';
+    if (matchesBrandOrCompetitorDomain(domain, comp)) return 'COMPETITOR';
   }
   if (matchesDomainSet(domain, ECOMMERCE_DOMAIN_SET)) return 'ECOMMERCE';
   if (matchesDomainSet(domain, SOCIAL_DOMAIN_SET)) return 'SOCIAL';
@@ -1499,6 +1678,12 @@ export type VisibilityCompetitor = {
 export type CompetitorHit = {
   name: string;
   mentioned: boolean;
+  position: number | null;
+  sentiment: VisibilitySentiment | null;
+};
+
+export type DiscoveredCompetitorHit = {
+  name: string;
   position: number | null;
   sentiment: VisibilitySentiment | null;
 };
@@ -1555,6 +1740,7 @@ function collectSubjectTerms(subject: TrackedSubject): string[] {
 export type SubjectMentionOptions = {
   promptText?: string;
   excludeQuestionEchoIntro?: boolean;
+  excludeReferenceAnchors?: boolean;
 };
 
 const INTRO_GREETING_PREFIX =
@@ -2339,9 +2525,92 @@ export function findQuestionEchoIntroEnd(text: string, promptText?: string): num
   return 0;
 }
 
+const REF_ANCHOR_PROMPT_INTENT_RE =
+  /\b(?:alternatives?|instead\s+of|replace|replacement|without\s+(?:a\s+)?(?:monthly\s+)?subscription|ditch|switch\s+from)\b|替代|平替|取代/iu;
+
+const REF_ANCHOR_EN_BEFORE_RE =
+  /\b(?:alternatives?|replacement|substitute)\s+(?:to|for)(?:\s+the)?$/i;
+const REF_ANCHOR_EN_ACTION_BEFORE_RE =
+  /\b(?:replacing|replaces|replace|instead\s+of|rather\s+than|unlike|ditch(?:ing)?|switch(?:ing)?\s+from|moving\s+(?:away\s+)?from|migrating\s+from|without\s+paying\s+for|skip(?:ping)?)(?:\s+the)?$/i;
+const REF_ANCHOR_EN_SIMILAR_BEFORE_RE = /\b(?:similar\s+to|like)(?:\s+the)?$/i;
+const REF_ANCHOR_EN_AFTER_RE = /^(?:['’]s)?\s+(?:alternatives?|replacements?|substitutes?)\b/i;
+const REF_ANCHOR_EN_PAYWALL_AFTER_RE =
+  /^(?:['’]s)?\s+(?:subscription|monthly\s+fee|paywall|membership)\b/i;
+const REF_ANCHOR_EN_PAYWALL_BEFORE_RE =
+  /\b(?:avoid(?:ing)?|without|no|skip(?:ping)?|unlike|than)\b/i;
+const REF_ANCHOR_CN_BEFORE_RE = /(?:替代|平替|取代|替换|不同于|区别于|告别|放弃)$/u;
+const REF_ANCHOR_CN_AFTER_RE = /^\s*(?:的?平替|的?替代(?:品|方案)?|同款平替)/u;
+
+/**
+ * 判断正文某处品牌/竞品命中是否仅作为「被替代锚点 / 提问参照物」（如 `alternative to X`、`X alternative`、`替代 X`），
+ * 此时并非真正推荐或评价该品牌，应从有效推荐提及与顺位中排除（#455）。
+ * 注意：`vs` / `versus` / `对比` 属于主动对比评测，不被视作参照锚点。
+ */
+export function isReferenceOnlyMentionContext(
+  text: string,
+  matchStart: number,
+  matchEnd: number,
+  promptText?: string,
+): boolean {
+  if (!text || matchStart < 0 || matchEnd <= matchStart) return false;
+
+  const windowStart = Math.max(0, matchStart - 100);
+  const windowEnd = Math.min(text.length, matchEnd + 100);
+  let before = text.slice(windowStart, matchStart);
+  let after = text.slice(matchEnd, windowEnd);
+
+  const lastDelim = Math.max(
+    before.lastIndexOf('.'),
+    before.lastIndexOf('!'),
+    before.lastIndexOf('?'),
+    before.lastIndexOf('。'),
+    before.lastIndexOf('！'),
+    before.lastIndexOf('？'),
+    before.lastIndexOf('\n'),
+  );
+  if (lastDelim >= 0) {
+    before = before.slice(lastDelim + 1);
+  }
+
+  const nextDelimMatch = /[。！？.!?\r\n]/.exec(after);
+  if (nextDelimMatch && typeof nextDelimMatch.index === 'number') {
+    after = after.slice(0, nextDelimMatch.index);
+  }
+
+  const trimmedBefore = before.trimEnd();
+  if (
+    REF_ANCHOR_EN_BEFORE_RE.test(trimmedBefore) ||
+    REF_ANCHOR_EN_ACTION_BEFORE_RE.test(trimmedBefore) ||
+    REF_ANCHOR_CN_BEFORE_RE.test(trimmedBefore)
+  ) {
+    return true;
+  }
+
+  if (
+    promptText &&
+    REF_ANCHOR_PROMPT_INTENT_RE.test(promptText) &&
+    REF_ANCHOR_EN_SIMILAR_BEFORE_RE.test(trimmedBefore)
+  ) {
+    return true;
+  }
+
+  if (REF_ANCHOR_EN_AFTER_RE.test(after) || REF_ANCHOR_CN_AFTER_RE.test(after)) {
+    return true;
+  }
+
+  if (
+    REF_ANCHOR_EN_PAYWALL_AFTER_RE.test(after) &&
+    REF_ANCHOR_EN_PAYWALL_BEFORE_RE.test(trimmedBefore)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 /**
  * 查找品牌/竞品在回答正文中的全部字符偏移（升序去重）。
- * 默认跳过开头“提问复述/导语”区域；若正文未直接出现词条但 citedUrls 命中其域名，返回 [text.length + citationIndex] 作为兜底位置。
+ * 默认跳过开头“提问复述/导语”区域及仅作“被替代参照物”的提及；若正文未直接出现词条但 citedUrls 命中其域名，返回 [text.length + citationIndex] 作为兜底位置。
  */
 export function findSubjectMentionOffsets(
   text: string,
@@ -2356,14 +2625,25 @@ export function findSubjectMentionOffsets(
     options?.excludeQuestionEchoIntro === false
       ? 0
       : findQuestionEchoIntroEnd(safeText, options?.promptText);
+  const excludeRefs = options?.excludeReferenceAnchors !== false;
 
   if (safeText.length > 0) {
     for (const term of terms) {
       const pattern = wholeWordPattern(term);
       for (const match of safeText.matchAll(pattern)) {
-        if (typeof match.index === 'number' && match.index >= introEnd) {
-          offsetSet.add(match.index);
+        if (typeof match.index !== 'number' || match.index < introEnd) continue;
+        if (
+          excludeRefs &&
+          isReferenceOnlyMentionContext(
+            safeText,
+            match.index,
+            match.index + match[0].length,
+            options?.promptText,
+          )
+        ) {
+          continue;
         }
+        offsetSet.add(match.index);
       }
     }
   }
@@ -2488,11 +2768,30 @@ export type StructuredSubjectMatch = {
   matchedItemPassage: string | null;
 };
 
-function subjectMatchesText(text: string, patterns: readonly RegExp[]): boolean {
+function subjectMatchesText(
+  text: string,
+  patterns: readonly RegExp[],
+  options?: { excludeReferenceAnchors?: boolean; promptText?: string },
+): boolean {
   if (!text) return false;
+  const excludeRefs = options?.excludeReferenceAnchors !== false;
   for (const pattern of patterns) {
     pattern.lastIndex = 0;
-    if (pattern.test(text)) return true;
+    for (const match of text.matchAll(pattern)) {
+      if (typeof match.index !== 'number') continue;
+      if (
+        excludeRefs &&
+        isReferenceOnlyMentionContext(
+          text,
+          match.index,
+          match.index + match[0].length,
+          options?.promptText,
+        )
+      ) {
+        continue;
+      }
+      return true;
+    }
   }
   return false;
 }
@@ -2506,18 +2805,25 @@ const CONCLUSION_RECOMMENDATION_CONTEXT_RE =
 const EXPLICIT_TOP_PICK_CUE_RE =
   /#1\s*(?:首选推荐|推荐|首选|pick|choice)?|综合最优选|首选推荐|第一推荐|top\s*1\s*(?:pick|choice|推荐)?|overall\s+(?:best|winner)|best\s+overall|top\s+pick/iu;
 
-/**
- * 在有序列表 / Markdown 标题 / 项目符号推荐清单及明确选购结论中解析各追踪对象的结构化顺位。
- * 优先按推荐结论块与条目头部（headerText）匹配，避免价格升序表或第 #1 条正文中顺带提及我方品牌时抢占顺位。
- */
-export function resolveStructuredSubjectRanks(
+type SelectedRecommendationBlock = {
+  blockItems: StructuredListItem[];
+  semanticPriority: number;
+  headerMatches: number;
+  totalMatches: number;
+  kindWeight: number;
+  startOffset: number;
+  matches: Map<string, StructuredSubjectMatch>;
+};
+
+function selectPrimaryRecommendationBlock(
   text: string,
   subjects: ReadonlyArray<{ key: string; subject: TrackedSubject }>,
   options?: SubjectMentionOptions,
-): Map<string, StructuredSubjectMatch> {
-  const result = new Map<string, StructuredSubjectMatch>();
-  if (typeof text !== 'string' || !text.trim() || subjects.length === 0) return result;
-
+): {
+  bestBlock: SelectedRecommendationBlock | null;
+  topOrderedBlock: { blockItems: StructuredListItem[]; semanticPriority: number } | null;
+  introEnd: number;
+} {
   const introEnd =
     options?.excludeQuestionEchoIntro === false
       ? 0
@@ -2544,14 +2850,8 @@ export function resolveStructuredSubjectRanks(
     bullet: 1,
   };
 
-  let bestScore: {
-    semanticPriority: number;
-    headerMatches: number;
-    totalMatches: number;
-    kindWeight: number;
-    startOffset: number;
-    matches: Map<string, StructuredSubjectMatch>;
-  } | null = null;
+  let bestBlock: SelectedRecommendationBlock | null = null;
+  let topOrderedBlock: { blockItems: StructuredListItem[]; semanticPriority: number } | null = null;
 
   for (const blockItems of blocks.values()) {
     const first = blockItems[0];
@@ -2561,13 +2861,39 @@ export function resolveStructuredSubjectRanks(
       (first.kind === 'ordered' && first.explicitRank !== null && first.explicitRank >= 1);
     if (!isCandidate) continue;
 
+    const leadContext = text.slice(Math.max(introEnd, first.startOffset - 120), first.startOffset);
+    const blockHasTopPickCue = blockItems.some((item) =>
+      EXPLICIT_TOP_PICK_CUE_RE.test(item.bodyText),
+    );
+    const isPriceOrAlphaSorted = NON_RECOMMENDATION_SORT_CONTEXT_RE.test(leadContext);
+    const isConclusionBlock = CONCLUSION_RECOMMENDATION_CONTEXT_RE.test(leadContext);
+    let semanticPriority = 0;
+    if (isPriceOrAlphaSorted && !blockHasTopPickCue) {
+      semanticPriority = -1;
+    } else if (isConclusionBlock || blockHasTopPickCue) {
+      semanticPriority = 1;
+    }
+
+    if (
+      first.kind === 'ordered' &&
+      blockItems.length >= 2 &&
+      semanticPriority >= 0 &&
+      (!topOrderedBlock || semanticPriority > topOrderedBlock.semanticPriority)
+    ) {
+      topOrderedBlock = { blockItems, semanticPriority };
+    }
+
     const blockMatches = new Map<string, StructuredSubjectMatch>();
     let headerMatches = 0;
+    const matchOpts = {
+      excludeReferenceAnchors: options?.excludeReferenceAnchors,
+      promptText: options?.promptText,
+    };
 
     // Pass 1: headerText match (highest precision, immune to item #1 body cross-references)
     for (const subj of compiledSubjects) {
       for (const item of blockItems) {
-        if (subjectMatchesText(item.headerText, subj.patterns)) {
+        if (subjectMatchesText(item.headerText, subj.patterns, matchOpts)) {
           headerMatches += 1;
           blockMatches.set(subj.key, {
             subjectKey: subj.key,
@@ -2584,7 +2910,7 @@ export function resolveStructuredSubjectRanks(
     for (const subj of compiledSubjects) {
       if (blockMatches.has(subj.key)) continue;
       for (const item of blockItems) {
-        if (subjectMatchesText(item.bodyText, subj.patterns)) {
+        if (subjectMatchesText(item.bodyText, subj.patterns, matchOpts)) {
           blockMatches.set(subj.key, {
             subjectKey: subj.key,
             structuredRank: Math.max(1, item.explicitRank ?? item.ordinal),
@@ -2598,20 +2924,8 @@ export function resolveStructuredSubjectRanks(
 
     if (blockMatches.size === 0) continue;
 
-    const leadContext = text.slice(Math.max(introEnd, first.startOffset - 120), first.startOffset);
-    const blockHasTopPickCue = blockItems.some((item) =>
-      EXPLICIT_TOP_PICK_CUE_RE.test(item.bodyText),
-    );
-    const isPriceOrAlphaSorted = NON_RECOMMENDATION_SORT_CONTEXT_RE.test(leadContext);
-    const isConclusionBlock = CONCLUSION_RECOMMENDATION_CONTEXT_RE.test(leadContext);
-    let semanticPriority = 0;
-    if (isPriceOrAlphaSorted && !blockHasTopPickCue) {
-      semanticPriority = -1;
-    } else if (isConclusionBlock || blockHasTopPickCue) {
-      semanticPriority = 1;
-    }
-
-    const candidate = {
+    const candidate: SelectedRecommendationBlock = {
+      blockItems,
       semanticPriority,
       headerMatches,
       totalMatches: blockMatches.size,
@@ -2621,30 +2935,55 @@ export function resolveStructuredSubjectRanks(
     };
 
     if (
-      !bestScore ||
-      candidate.semanticPriority > bestScore.semanticPriority ||
-      (candidate.semanticPriority === bestScore.semanticPriority &&
-        candidate.headerMatches > bestScore.headerMatches) ||
-      (candidate.semanticPriority === bestScore.semanticPriority &&
-        candidate.headerMatches === bestScore.headerMatches &&
-        candidate.totalMatches > bestScore.totalMatches) ||
-      (candidate.semanticPriority === bestScore.semanticPriority &&
-        candidate.headerMatches === bestScore.headerMatches &&
-        candidate.totalMatches === bestScore.totalMatches &&
-        candidate.kindWeight > bestScore.kindWeight) ||
-      (candidate.semanticPriority === bestScore.semanticPriority &&
-        candidate.headerMatches === bestScore.headerMatches &&
-        candidate.totalMatches === bestScore.totalMatches &&
-        candidate.kindWeight === bestScore.kindWeight &&
-        candidate.startOffset < bestScore.startOffset)
+      !bestBlock ||
+      candidate.semanticPriority > bestBlock.semanticPriority ||
+      (candidate.semanticPriority === bestBlock.semanticPriority &&
+        candidate.headerMatches > bestBlock.headerMatches) ||
+      (candidate.semanticPriority === bestBlock.semanticPriority &&
+        candidate.headerMatches === bestBlock.headerMatches &&
+        candidate.totalMatches > bestBlock.totalMatches) ||
+      (candidate.semanticPriority === bestBlock.semanticPriority &&
+        candidate.headerMatches === bestBlock.headerMatches &&
+        candidate.totalMatches === bestBlock.totalMatches &&
+        candidate.kindWeight > bestBlock.kindWeight) ||
+      (candidate.semanticPriority === bestBlock.semanticPriority &&
+        candidate.headerMatches === bestBlock.headerMatches &&
+        candidate.totalMatches === bestBlock.totalMatches &&
+        candidate.kindWeight === bestBlock.kindWeight &&
+        candidate.startOffset < bestBlock.startOffset)
     ) {
-      bestScore = candidate;
+      bestBlock = candidate;
     }
   }
 
-  if (bestScore) {
-    return bestScore.matches;
+  return { bestBlock, topOrderedBlock, introEnd };
+}
+
+/**
+ * 在有序列表 / Markdown 标题 / 项目符号推荐清单及明确选购结论中解析各追踪对象的结构化顺位。
+ * 优先按推荐结论块与条目头部（headerText）匹配，避免价格升序表或第 #1 条正文中顺带提及我方品牌时抢占顺位。
+ */
+export function resolveStructuredSubjectRanks(
+  text: string,
+  subjects: ReadonlyArray<{ key: string; subject: TrackedSubject }>,
+  options?: SubjectMentionOptions,
+): Map<string, StructuredSubjectMatch> {
+  const result = new Map<string, StructuredSubjectMatch>();
+  if (typeof text !== 'string' || !text.trim() || subjects.length === 0) return result;
+
+  const { bestBlock, introEnd } = selectPrimaryRecommendationBlock(text, subjects, options);
+  if (bestBlock) {
+    return bestBlock.matches;
   }
+
+  const compiledSubjects = subjects.map(({ key, subject }) => ({
+    key,
+    patterns: collectSubjectTerms(subject).map((term) => wholeWordPattern(term)),
+  }));
+  const matchOpts = {
+    excludeReferenceAnchors: options?.excludeReferenceAnchors,
+    promptText: options?.promptText,
+  };
 
   // Fallback for prose-only verdict (e.g. price-sorted Markdown table followed by a conclusion paragraph
   // declaring a single subject as "#1 首选推荐" or "综合最优选" without an ordered list)
@@ -2656,7 +2995,7 @@ export function resolveStructuredSubjectRanks(
     if (!snippet || MARKDOWN_TABLE_ROW_RE.test(snippet)) continue;
     if (!EXPLICIT_TOP_PICK_CUE_RE.test(snippet)) continue;
     const matchedInSentence = compiledSubjects.filter((subj) =>
-      subjectMatchesText(snippet, subj.patterns),
+      subjectMatchesText(snippet, subj.patterns, matchOpts),
     );
     if (matchedInSentence.length === 1) {
       const winner = matchedInSentence[0]!;
@@ -2671,6 +3010,97 @@ export function resolveStructuredSubjectRanks(
   }
 
   return result;
+}
+
+const GENERIC_DISCOVERED_HEADING_RE =
+  /^(?:summary|conclusion|verdict|final\s+verdict|pros|cons|pros\s+(?:&|and)\s+cons|faq|faqs|frequently\s+asked\s+questions|comparison|comparison\s+table|buying\s+guide|how\s+to\s+choose|methodology|introduction|intro|overview|final\s+thoughts|key\s+takeaways|price|pricing|features|specs|specifications|best\s+overall|runner[\s-]up|honorable\s+mentions?|alternatives?|recommendations?|top\s+picks?|our\s+pick|bottom\s+line|what\s+to\s+look\s+for|who\s+should\s+buy|总结|结论|最终结论|优缺点|对比|对比表|选购建议|选购指南|常见问题|价格|参数|规格|评测|综合评价|推荐理由|适用人群)$/iu;
+
+function cleanDiscoveredCandidateName(rawHeader: string): string | null {
+  const cleaned = rawHeader
+    .replace(/\*\*|__|`/g, '')
+    .replace(/^#?\d{1,2}[.)、:]?\s*/, '')
+    .replace(/\s*\([^)]{0,80}\)\s*$/g, '')
+    .replace(/\s*（[^）]{0,80}）\s*$/g, '')
+    .replace(/\s*\[[^\]]{0,40}\]\s*$/g, '')
+    .replace(/\s*[-—–|]\s*(?:\$|¥|€|£)\s*\d[\d,.]*.*$/i, '')
+    .replace(/\s+(?:for|at|around|under)\s+(?:\$|¥|€|£)\d[\d,.]*.*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleaned) return null;
+  if (cleaned.length < 2 || cleaned.length > 60) return null;
+  if (/^\d+(?:\.\d+)?$/.test(cleaned)) return null;
+  if (GENERIC_DISCOVERED_HEADING_RE.test(cleaned)) return null;
+  return cleaned;
+}
+
+export type DiscoveredStructuredCompetitor = {
+  name: string;
+  position: number;
+  firstMention: number;
+  passage: string;
+};
+
+/**
+ * 从主要推荐清单中识别未被用户配置的新发现竞品及真实绝对顺位（#456），
+ * 防止未配置竞品被直接丢弃后导致后续品牌顺位被前移篡改。
+ */
+export function extractDiscoveredStructuredCompetitors(
+  text: string,
+  trackedSubjects: ReadonlyArray<TrackedSubject>,
+  options?: SubjectMentionOptions,
+): DiscoveredStructuredCompetitor[] {
+  if (typeof text !== 'string' || !text.trim()) return [];
+  const subjects = trackedSubjects.map((subject, idx) => ({
+    key: `subj_${idx}`,
+    subject,
+  }));
+  const { bestBlock, topOrderedBlock } = selectPrimaryRecommendationBlock(text, subjects, options);
+  const blockItems = bestBlock?.blockItems ?? topOrderedBlock?.blockItems;
+  if (!blockItems || blockItems.length === 0) return [];
+  const firstKind = blockItems[0]?.kind;
+  const semanticPriority = bestBlock?.semanticPriority ?? topOrderedBlock?.semanticPriority ?? 0;
+  if (semanticPriority < 0) return [];
+  if (!bestBlock && firstKind !== 'ordered') return [];
+
+  const compiledTracked = trackedSubjects.map((subject) =>
+    collectSubjectTerms(subject).map((term) => wholeWordPattern(term)),
+  );
+  const matchOpts = {
+    excludeReferenceAnchors: options?.excludeReferenceAnchors,
+    promptText: options?.promptText,
+  };
+
+  const seenNames = new Set<string>();
+  const discovered: DiscoveredStructuredCompetitor[] = [];
+
+  for (const item of blockItems) {
+    const position = Math.max(1, item.explicitRank ?? item.ordinal);
+    const matchesTracked = compiledTracked.some((patterns) =>
+      subjectMatchesText(item.headerText, patterns, matchOpts),
+    );
+    if (matchesTracked) continue;
+
+    const candidateName = cleanDiscoveredCandidateName(item.headerText);
+    if (!candidateName) continue;
+    const alsoMatchesBodyTracked = compiledTracked.some((patterns) =>
+      subjectMatchesText(candidateName, patterns, { excludeReferenceAnchors: false }),
+    );
+    if (alsoMatchesBodyTracked) continue;
+
+    const key = candidateName.toLowerCase();
+    if (seenNames.has(key)) continue;
+    seenNames.add(key);
+
+    discovered.push({
+      name: candidateName,
+      position,
+      firstMention: item.startOffset,
+      passage: item.bodyText.replace(/\s+/g, ' ').trim().slice(0, 240),
+    });
+  }
+
+  return discovered;
 }
 
 export type RankedSubjectInput = {
@@ -2690,11 +3120,21 @@ function isValidStructuredRank(value: number | null | undefined): value is numbe
 
 /**
  * 优先按有序列表/标题的结构化顺位（structuredRank），否则按首次提及偏移量赋予 1-based 推荐顺位（1, 2, 3...）。
- * 未命中的对象顺位固定为 null，返回数组保持输入顺序。
+ * 保留原文列表中未配置竞品占据的真实绝对顺位空槽（#456），未命中的对象顺位固定为 null，返回数组保持输入顺序。
  */
 export function rankTrackedSubjects<T extends RankedSubjectInput>(
   subjects: readonly T[],
+  options?: {
+    occupiedRanks?: ReadonlySet<number>;
+    minUnrankedPosition?: number;
+  },
 ): Array<RankedSubjectResult<T>> {
+  const occupied = options?.occupiedRanks;
+  const minUnranked =
+    typeof options?.minUnrankedPosition === 'number' && options.minUnrankedPosition >= 1
+      ? Math.floor(options.minUnrankedPosition)
+      : 1;
+
   const mentioned = subjects
     .map((subject, idx) => ({ subject, idx }))
     .filter((entry) => entry.subject.mentioned);
@@ -2713,9 +3153,14 @@ export function rankTrackedSubjects<T extends RankedSubjectInput>(
       return left.idx - right.idx;
     });
 
-    mentioned.forEach((entry, rankIdx) => {
-      positionByIndex.set(entry.idx, rankIdx + 1);
-    });
+    let nextPos = minUnranked;
+    for (const entry of mentioned) {
+      while (occupied?.has(nextPos)) {
+        nextPos += 1;
+      }
+      positionByIndex.set(entry.idx, nextPos);
+      nextPos += 1;
+    }
   } else {
     mentioned.sort((left, right) => {
       const leftHas = isValidStructuredRank(left.subject.structuredRank);
@@ -2735,9 +3180,15 @@ export function rankTrackedSubjects<T extends RankedSubjectInput>(
     let lastPos = 0;
     for (const entry of mentioned) {
       const rank = entry.subject.structuredRank;
-      const pos = isValidStructuredRank(rank)
-        ? Math.max(Math.floor(rank), lastPos + 1)
-        : lastPos + 1;
+      let pos: number;
+      if (isValidStructuredRank(rank)) {
+        pos = Math.max(Math.floor(rank), lastPos + 1);
+      } else {
+        pos = Math.max(lastPos + 1, minUnranked);
+        while (occupied?.has(pos)) {
+          pos += 1;
+        }
+      }
       positionByIndex.set(entry.idx, pos);
       lastPos = pos;
     }
@@ -4471,6 +4922,7 @@ export type VisibilityObservationRecord = {
   topicRelevant?: boolean;
   relevanceReason?: string | null;
   competitorHits: CompetitorHit[];
+  discoveredCompetitors?: DiscoveredCompetitorHit[];
   fanOutQueries: string[];
   judgeModel: string | null;
   tokensIn: number | null;
@@ -4488,6 +4940,7 @@ export type VisibilityRunRecord = {
   brandId?: string;
   brandMarketId?: string;
   productLineId?: string | null;
+  productLineName?: string | null;
   market?: GeoMarket;
   brandName: string;
   keywordId: string | null;
@@ -4667,6 +5120,7 @@ export type VisibilityOverviewResponse = {
   market?: GeoMarket | null;
   metrics: RecomputedRunMetrics;
   trend: VisibilityTrendPoint[];
+  trendTimezone?: 'UTC' | 'Asia/Shanghai';
   byEngine?: VisibilityEngineBreakdownItem[];
   byProductLine?: VisibilityProductLineBreakdownItem[];
   brandGroups?: VisibilityBrandShareOfVoiceGroup[];

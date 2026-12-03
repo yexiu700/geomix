@@ -283,10 +283,12 @@ export const AnswerLens = forwardRef<AnswerLensHandle, AnswerLensProps>(function
     () => segments.filter((s) => s.kind === 'competitor').length,
     [segments],
   );
-  const citationCount = useMemo(
+  const inlineCitationCount = useMemo(
     () => segments.filter((s) => s.kind === 'citation').length,
     [segments],
   );
+  const citationsUnanchored = inlineCitationCount === 0 && citations.length > 0;
+  const displayCitationCount = inlineCitationCount > 0 ? inlineCitationCount : citations.length;
 
   const activeHits = useMemo(() => {
     return segments.filter(
@@ -491,15 +493,35 @@ export const AnswerLens = forwardRef<AnswerLensHandle, AnswerLensProps>(function
           <span>竞品</span>
           <span className="gm-num">{competitorCount}</span>
         </button>
-        <button
-          type="button"
-          className={`gm-lens-chip gm-lens-chip-cite${showCitation ? '' : ' gm-lens-chip-off'}`}
-          aria-pressed={showCitation}
-          onClick={() => setShowCitation((v) => !v)}
-        >
-          <span>引用</span>
-          <span className="gm-num">{citationCount}</span>
-        </button>
+        {(() => {
+          const citationChipButton = (
+            <button
+              type="button"
+              className={`gm-lens-chip gm-lens-chip-cite${showCitation ? '' : ' gm-lens-chip-off'}`}
+              aria-pressed={citationsUnanchored ? undefined : showCitation}
+              onClick={() => {
+                if (citationsUnanchored) {
+                  const first = citations[0];
+                  if (first && onCitationClick) {
+                    onCitationClick(first.id);
+                  }
+                  return;
+                }
+                setShowCitation((v) => !v);
+              }}
+            >
+              <span>引用</span>
+              <span className="gm-num">{displayCitationCount}</span>
+            </button>
+          );
+          return citationsUnanchored ? (
+            <Tooltip title={`正文未含内联角标，下方共收录 ${citations.length} 条引用信源`}>
+              {citationChipButton}
+            </Tooltip>
+          ) : (
+            citationChipButton
+          );
+        })()}
 
         <button
           type="button"

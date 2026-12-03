@@ -59,12 +59,23 @@ const optionalNearMissProductLineIdBodySchema = z.preprocess(
   z.string().trim().regex(BRAND_ID_PATTERN, '产品线编号格式不正确').nullable().optional(),
 );
 
+export const NEAR_MISS_OWNERSHIPS = ['ALL', 'OWNED', 'THIRD_PARTY'] as const;
+export type NearMissOwnership = (typeof NEAR_MISS_OWNERSHIPS)[number];
+
+export const NEAR_MISS_ACTION_KINDS = [
+  'OWNED_BOOST',
+  'THIRD_PARTY_OUTREACH',
+  'COMPETITOR_COUNTER',
+] as const;
+export type NearMissActionKind = (typeof NEAR_MISS_ACTION_KINDS)[number];
+
 export const nearMissQuerySchema = z.object({
   market: z.enum(GEO_MARKETS).optional(),
   productLineId: optionalNearMissProductLineIdQuerySchema,
   days: z.coerce.number().int().min(1).max(90).default(30),
   tier: z.enum(NEAR_MISS_TIERS).optional(),
   sourceKind: z.enum(CITATION_SOURCE_KINDS).optional(),
+  ownership: z.enum(NEAR_MISS_OWNERSHIPS).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 export type NearMissQueryInput = z.input<typeof nearMissQuerySchema>;
@@ -80,6 +91,7 @@ export type NearMissItemDto = {
   snippet: string | null;
   sourceKind: CitationSourceKind;
   isOwned: boolean;
+  actionKind?: NearMissActionKind;
   engines: string[];
   prompts: string[];
   observationIds: string[];
@@ -93,6 +105,7 @@ export type NearMissListResponse = {
   brandId: string;
   market: GeoMarket;
   days: number;
+  ownership?: NearMissOwnership;
   total: number;
   tierCounts: Record<NearMissTier, number>;
   hasRawRetrievalSignals: boolean;

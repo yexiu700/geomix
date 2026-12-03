@@ -297,7 +297,7 @@ export class VisibilityController {
     for (const [key, val] of Object.entries(flat)) {
       const trimmed = val?.trim();
       if (!trimmed) continue;
-      cleaned[key] = key === 'market' ? trimmed.toUpperCase() : trimmed;
+      cleaned[key] = key === 'market' || key === 'ownership' ? trimmed.toUpperCase() : trimmed;
     }
     const parsed = parseBody(nearMissQuerySchema, cleaned);
     return ok(await this.nearMissService.listNearMiss(brandId, parsed));

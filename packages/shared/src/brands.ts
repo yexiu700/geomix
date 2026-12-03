@@ -65,7 +65,7 @@ export const BRAND_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 export const BRAND_NAME_MAX = 80 as const;
 export const BRAND_CATEGORY_MAX = 60 as const;
 export const BRAND_MAX_ALIASES = 20 as const;
-export const BRAND_MAX_COMPETITORS = 10 as const;
+export const BRAND_MAX_COMPETITORS = 20 as const;
 export const BRAND_MAX_SEED_PROMPTS = 50 as const;
 
 export const BRAND_FACT_FULL_INJECT_MAX = 6000 as const;

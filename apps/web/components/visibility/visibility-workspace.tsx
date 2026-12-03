@@ -21,12 +21,17 @@ import type {
   VisibilityRunDetailRecord,
   VisibilityRunRecord,
 } from '@geomix/shared';
-import { isNonCounterableCitationUrl, sanitizeEntityTitleSegment } from '@geomix/shared';
+import {
+  BRAND_MAX_COMPETITORS,
+  isNonCounterableCitationUrl,
+  readProductLineMarketCompetitors,
+  sanitizeEntityTitleSegment,
+} from '@geomix/shared';
 import { Button, Skeleton, Tabs, Tooltip } from 'antd';
 import type { JSX } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GEO_MARKET_SHORT } from '../../lib/short-labels';
-import { getBrandFacts } from '../../lib/brands';
+import { getBrandFacts, updateBrandMarket, updateBrandProductLine } from '../../lib/brands';
 import {
   createBriefFromCitationUrl,
   createBriefFromNearMiss,
@@ -582,21 +587,18 @@ export function VisibilityWorkspace(): JSX.Element {
       setNearMissLoading(true);
       setNearMissError(null);
       try {
-        // Backend Zod only accepts CitationSourceKind ('OWNED' | ...), never 'THIRD_PARTY'.
-        // For THIRD_PARTY, omit sourceKind & tier so client filters !isOwned and recomputes all 4 tierCounts accurately.
-        const queryParams =
-          ownership === 'THIRD_PARTY'
-            ? { days: windowDays, limit: 100, ...(productLineId ? { productLineId } : {}) }
-            : {
-                days: windowDays,
-                ...(tier ? { tier } : {}),
-                ...(ownership === 'OWNED' ? { sourceKind: 'OWNED' as const } : {}),
-                ...(productLineId ? { productLineId } : {}),
-                limit: 50,
-              };
-        const res = await fetchVisibilityNearMiss(brandId, market, queryParams, {
-          signal: ctrl.signal,
-        });
+        const res = await fetchVisibilityNearMiss(
+          brandId,
+          market,
+          {
+            days: windowDays,
+            ...(tier ? { tier } : {}),
+            ...(ownership !== 'ALL' ? { ownership } : {}),
+            ...(productLineId ? { productLineId } : {}),
+            limit: 50,
+          },
+          { signal: ctrl.signal },
+        );
         if (ctrl.signal.aborted || seq !== contextSeqRef.current) return;
         setNearMiss(res);
       } catch (err) {
@@ -915,7 +917,6 @@ export function VisibilityWorkspace(): JSX.Element {
     nearMissFilterRef.current = { tier: nextTier, ownership: currentOwnership };
     setNearMissTierFilter(nextTier);
     if (!activeBrandId) return;
-    if (currentOwnership === 'THIRD_PARTY') return;
     const seq = contextSeqRef.current;
     void loadNearMiss(
       activeBrandId,
@@ -1708,6 +1709,81 @@ export function VisibilityWorkspace(): JSX.Element {
     }
   };
 
+  const configuredCompetitorNames = useMemo(() => {
+    if (activeProductLine) {
+      const lineComps = readProductLineMarketCompetitors(
+        activeProductLine.competitorsJson,
+        activeMarket,
+      );
+      if (lineComps.length > 0) {
+        return lineComps.map((c) => c.name);
+      }
+    }
+    return (activeBrandMarket?.competitors ?? []).map((c) => c.name);
+  }, [activeBrandMarket?.competitors, activeMarket, activeProductLine]);
+
+  const handleAddDiscoveredCompetitor = useCallback(
+    async (rawName: string) => {
+      const trimmed = rawName.replace(/\s+/g, ' ').trim();
+      if (!trimmed || !activeBrandId || !activeBrandMarket || readOnly) return;
+      if (configuredCompetitorNames.some((n) => n.trim().toLowerCase() === trimmed.toLowerCase())) {
+        feedback.notifySuccess('该竞品已在监控列表中');
+        return;
+      }
+      try {
+        if (activeProductLine) {
+          const lineComps = readProductLineMarketCompetitors(
+            activeProductLine.competitorsJson,
+            activeMarket,
+          );
+          const baseList = lineComps.length > 0 ? lineComps : (activeBrandMarket.competitors ?? []);
+          if (baseList.length >= BRAND_MAX_COMPETITORS) {
+            feedback.notifyError(`单产品线竞品数量上限为 ${BRAND_MAX_COMPETITORS} 个`);
+            return;
+          }
+          const nextComps = [...baseList, { name: trimmed, aliases: [], domains: [] }];
+          await updateBrandProductLine(activeBrandId, activeProductLine.id, {
+            competitorsJson: {
+              ...(activeProductLine.competitorsJson ?? {}),
+              [activeMarket]: nextComps,
+            },
+          });
+        } else {
+          const baseList = activeBrandMarket.competitors ?? [];
+          if (baseList.length >= BRAND_MAX_COMPETITORS) {
+            feedback.notifyError(`品牌竞品数量上限为 ${BRAND_MAX_COMPETITORS} 个`);
+            return;
+          }
+          await updateBrandMarket(activeBrandId, activeMarket, {
+            competitors: [...baseList, { name: trimmed, aliases: [], domains: [] }],
+          });
+        }
+        await Promise.all([
+          useWorkspaceStore.getState().loadBrands({
+            storage: window.sessionStorage,
+            persistStorage: window.localStorage,
+          }),
+          useWorkspaceStore
+            .getState()
+            .loadProductLines?.(activeBrandId, { storage: window.sessionStorage }),
+        ]);
+        invalidateFreshness('brands', 'product-lines', 'visibility-runs');
+        feedback.notifySuccess(`已加入竞品「${trimmed}」`);
+      } catch (err) {
+        feedback.notifyError(extractErrorMessage(err, '加入竞品失败，请稍后重试'));
+      }
+    },
+    [
+      activeBrandId,
+      activeBrandMarket,
+      activeMarket,
+      activeProductLine,
+      configuredCompetitorNames,
+      feedback,
+      readOnly,
+    ],
+  );
+
   // Cold-load skeleton (ZERO 0% / 0 点 / 免费体验期 flash!)
   if (state.brandsLoading) {
     return (
@@ -1966,6 +2042,8 @@ export function VisibilityWorkspace(): JSX.Element {
           }}
           selectedObservationId={targetObservationId}
           onSelectObservation={handleSelectObservation}
+          configuredCompetitorNames={configuredCompetitorNames}
+          onAddDiscoveredCompetitor={readOnly ? undefined : handleAddDiscoveredCompetitor}
           renderObservationAction={(obs) => {
             const notSuccess = obs.status !== 'SUCCESS';
             const emptyAnswer = !obs.answerText?.trim();
@@ -2022,6 +2100,8 @@ export function VisibilityWorkspace(): JSX.Element {
           onExcludedDomainsChange={handleExcludedDomainsChange}
           domainMetaLookup={citationDomainMeta}
           runs={runs}
+          productLines={state.productLinesBrandId === activeBrandId ? state.productLines : []}
+          activeMarket={activeMarket}
           traceRunId={activeRunId}
           onTraceRunChange={handleSelectRun}
           traceObservations={activeRunDetail?.observations ?? []}

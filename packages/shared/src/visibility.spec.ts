@@ -10,6 +10,7 @@ import {
   VISIBILITY_COLLECTOR_KINDS,
   VISIBILITY_ENGINES,
   VISIBILITY_ENGINES_BY_MARKET,
+  VISIBILITY_MAX_COMPETITORS,
   VISIBILITY_SENTIMENTS,
   enginesForMarket,
   enginesMetaForMarket,
@@ -19,6 +20,7 @@ import {
   assessAnswerTopicRelevance,
   classifyCitationSource,
   cleanCitationTitle,
+  cleanShoppingCardTitle,
   computeAvgPosition,
   computeMrrScore,
   computePositionMetrics,
@@ -29,6 +31,7 @@ import {
   computeVisibilityPct,
   decodeGoogleGotoProtobufUrl,
   MRR_MENTIONED_NO_RANK_SCORE,
+  extractDiscoveredStructuredCompetitors,
   extractEvidencePassages,
   extractGoogleShoppingCardInfo,
   extractStructuredRecommendationItems,
@@ -41,13 +44,17 @@ import {
   isCitationSourceKind,
   isNoiseCitationUrl,
   isNonCounterableCitationUrl,
+  isNonEditorialOutreachDomain,
+  isReferenceOnlyMentionContext,
   isVisibilityCollectorKind,
   isVisibilityEngine,
   isVisibilitySentiment,
+  matchesBrandOrCompetitorDomain,
   matchesDomain,
   matchesVisibilityProfileKeyword,
   normalizeCitationUrl,
   normalizeFanOutQueries,
+  normalizeShoppingTitleKey,
   normalizeVisibilityDomain,
   unwrapSearchRedirectUrl,
   parseVisibilityCitationQuery,
@@ -625,7 +632,7 @@ describe('visibility metrics, fan-out normalization, and audit recomputation', (
 });
 
 describe('visibility Zod schemas and query parsers', () => {
-  it('validates profile creation, normalizes domains, and enforces max 10 competitors', () => {
+  it('validates profile creation, normalizes domains, and enforces VISIBILITY_MAX_COMPETITORS', () => {
     const parsed = visibilityProfileCreateSchema.parse({
       name: '  核心品牌监测  ',
       brandName: 'GeoMix',
@@ -654,7 +661,7 @@ describe('visibility Zod schemas and query parsers', () => {
       ],
     });
 
-    const elevenCompetitors = Array.from({ length: 11 }, (_, idx) => ({
+    const tooManyCompetitors = Array.from({ length: VISIBILITY_MAX_COMPETITORS + 1 }, (_, idx) => ({
       name: `竞品${idx + 1}`,
       aliases: [],
       domains: [],
@@ -663,9 +670,9 @@ describe('visibility Zod schemas and query parsers', () => {
       visibilityProfileCreateSchema.parse({
         name: '超限测试',
         brandName: 'GeoMix',
-        competitors: elevenCompetitors,
+        competitors: tooManyCompetitors,
       }),
-    ).toThrow(/10/);
+    ).toThrow(new RegExp(String(VISIBILITY_MAX_COMPETITORS)));
 
     expect(() => visibilityProfileUpdateSchema.parse({})).toThrow();
   });
@@ -2104,8 +2111,18 @@ describe('Issue #450 — Google /goto Protobuf URL decoding & Google Shopping ca
     const cardCid = extractGoogleShoppingCardInfo(
       'https://www.google.com/search?q=Arzopa+Z1FC&prds=cid:554433&ibp=oshop',
     );
-    expect(cardCid?.productKey).toBe('productid:554433');
+    expect(cardCid?.productKey).toBe('cid:554433');
     expect(cardCid?.productId).toBe('554433');
+
+    const cardCid777 = extractGoogleShoppingCardInfo(
+      'https://www.google.com/search?q=Monitor+A&prds=cid:777&ibp=oshop',
+    );
+    const cardPid777 = extractGoogleShoppingCardInfo(
+      'https://www.google.com/search?q=Monitor+B&prds=productid:777&ibp=oshop',
+    );
+    expect(cardCid777?.productKey).toBe('cid:777');
+    expect(cardPid777?.productKey).toBe('productid:777');
+    expect(cardCid777?.productKey).not.toBe(cardPid777?.productKey);
 
     const cardPath = extractGoogleShoppingCardInfo(
       'https://shopping.google.com/product/1234567890?q=Digital+Photo+Frame',
@@ -2124,5 +2141,154 @@ describe('Issue #450 — Google /goto Protobuf URL decoding & Google Shopping ca
       extractGoogleShoppingCardInfo('https://www.google.com/search?q=best+digital+photo+frame'),
     ).toBeNull();
     expect(extractGoogleShoppingCardInfo('https://auraframes.com/collections/frames')).toBeNull();
+  });
+});
+
+describe('Issues #455, #456, #458, #461 — reference anchors, absolute ranks, subdomain classification & shopping cleaning', () => {
+  it('excludes reference-only anchor mentions (alternative to X, X alternative, replacing X) while keeping genuine recommendations (#455)', () => {
+    const answer = [
+      'Here are the best Skylight Calendar alternatives without a monthly subscription:',
+      '1. Hearth Display (Best Skylight alternative): Great family dashboard.',
+      '2. Mango Display: Works on any monitor instead of Skylight.',
+    ].join('\n');
+
+    expect(
+      findSubjectMentionOffsets(
+        answer,
+        { name: 'Skylight', aliases: ['Skylight Calendar'], domains: ['myskylight.com'] },
+        undefined,
+        { promptText: 'Skylight alternative without monthly subscription' },
+      ),
+    ).toEqual([]);
+
+    expect(
+      findSubjectMentionOffsets(
+        answer,
+        { name: 'Mango Display', aliases: [], domains: ['mangodisplay.com'] },
+        undefined,
+        { promptText: 'Skylight alternative without monthly subscription' },
+      ).length,
+    ).toBeGreaterThan(0);
+
+    // vs / comparison context MUST NOT be excluded as reference-only
+    const vsText = 'Skylight vs Aura: Aura wins overall, though Skylight has a nice calendar.';
+    expect(isReferenceOnlyMentionContext(vsText, 0, 'Skylight'.length, 'Skylight vs Aura')).toBe(
+      false,
+    );
+    expect(
+      findSubjectMentionOffsets(vsText, { name: 'Skylight', aliases: [], domains: [] }, undefined, {
+        promptText: 'Skylight vs Aura',
+      }).length,
+    ).toBe(2);
+  });
+
+  it('preserves absolute list positions when unconfigured competitors appear and extracts discovered competitors (#456)', () => {
+    const answer = [
+      'Top portable gaming monitors:',
+      '1. BrandA Pro — Best overall',
+      '2. Acer Nitro XV272U — Best budget pick',
+      '3. UPERFECT 15.6 — Great value',
+      '4. ViewSonic VX1655 — Ultra-lightweight',
+    ].join('\n');
+
+    const tracked = [
+      { key: 'brand', subject: { name: 'BrandA', aliases: ['BrandA Pro'], domains: [] } },
+      { key: 'comp_0', subject: { name: 'UPERFECT', aliases: [], domains: [] } },
+      { key: 'comp_1', subject: { name: 'ViewSonic', aliases: [], domains: [] } },
+    ];
+    const structured = resolveStructuredSubjectRanks(answer, tracked);
+    expect(structured.get('brand')?.structuredRank).toBe(1);
+    expect(structured.get('comp_0')?.structuredRank).toBe(3);
+    expect(structured.get('comp_1')?.structuredRank).toBe(4);
+
+    const discovered = extractDiscoveredStructuredCompetitors(
+      answer,
+      tracked.map((t) => t.subject),
+    );
+    expect(discovered).toHaveLength(1);
+    expect(discovered[0]).toMatchObject({ name: 'Acer Nitro XV272U', position: 2 });
+
+    const ranked = rankTrackedSubjects(
+      [
+        {
+          name: 'BrandA',
+          mentioned: true,
+          firstMention: 30,
+          structuredRank: structured.get('brand')?.structuredRank ?? null,
+        },
+        {
+          name: 'UPERFECT',
+          mentioned: true,
+          firstMention: 90,
+          structuredRank: structured.get('comp_0')?.structuredRank ?? null,
+        },
+        {
+          name: 'ViewSonic',
+          mentioned: true,
+          firstMention: 120,
+          structuredRank: structured.get('comp_1')?.structuredRank ?? null,
+        },
+        {
+          name: 'UnrankedTableBrand',
+          mentioned: true,
+          firstMention: 200,
+          structuredRank: null,
+        },
+      ],
+      {
+        occupiedRanks: new Set(discovered.map((d) => d.position)),
+        minUnrankedPosition: 5,
+      },
+    );
+    expect(ranked.map((r) => [r.name, r.position])).toEqual([
+      ['BrandA', 1],
+      ['UPERFECT', 3],
+      ['ViewSonic', 4],
+      ['UnrankedTableBrand', 5],
+    ]);
+  });
+
+  it('classifies competitor multi-level subdomains, tollbit authority proxies, ecommerce media CDNs, and manual aggregators (#458)', () => {
+    expect(normalizeVisibilityDomain('https://tollbit.forbes.com/sites/tech/2026/review')).toBe(
+      'forbes.com',
+    );
+    expect(classifyCitationSource('https://tollbit.forbes.com/sites/tech/2026/review')).toBe(
+      'AUTHORITY',
+    );
+    expect(classifyCitationSource('https://m.media-amazon.com/images/I/71abc.jpg')).toBe(
+      'ECOMMERCE',
+    );
+    expect(
+      classifyCitationSource('https://us.manage.myskylight.com/login', {
+        competitorDomains: ['myskylight.com'],
+      }),
+    ).toBe('COMPETITOR');
+    expect(matchesBrandOrCompetitorDomain('ktcplay.com', 'us.ktcplay.com')).toBe(true);
+    expect(matchesBrandOrCompetitorDomain('eu.ktcplay.com', 'us.ktcplay.com')).toBe(true);
+    expect(
+      classifyCitationSource('https://ktcplay.com/products/monitor', {
+        competitorDomains: ['us.ktcplay.com'],
+      }),
+    ).toBe('COMPETITOR');
+    expect(
+      matchesBrandOrCompetitorDomain('other-shop.myshopify.com', 'brand-a.myshopify.com'),
+    ).toBe(false);
+    expect(isNonEditorialOutreachDomain('https://manuals.plus/m/12345')).toBe(true);
+    expect(isNonEditorialOutreachDomain('https://www.techradar.com/reviews/frame')).toBe(false);
+  });
+
+  it('strips Google Shopping aria dialog noise and normalizes duplicate SKU titles (#461)', () => {
+    expect(
+      cleanShoppingCardTitle('Aura Carver MatGo to product viewer dialog for this item.'),
+    ).toBe('Aura Carver Mat');
+    expect(
+      cleanShoppingCardTitle('iPhone 16 Go to product viewer dialog for this item. Sponsored'),
+    ).toBe('iPhone 16');
+    expect(
+      normalizeShoppingTitleKey('Aura Carver MatGo to product viewer dialog for this item.'),
+    ).toBe(normalizeShoppingTitleKey('Aura Carver Mat'));
+    expect(normalizeShoppingTitleKey('15.6" FHD 165Hz Portable Monitor')).toBe(
+      normalizeShoppingTitleKey('15.6 FHD 165Hz Portable Monitor'),
+    );
   });
 });

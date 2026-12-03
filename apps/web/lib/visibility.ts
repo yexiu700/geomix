@@ -4,6 +4,7 @@ import {
   type CrudPageSize,
   type GeoMarket,
   type NearMissListResponse,
+  type NearMissOwnership,
   type NearMissTier,
   type TaskStatusName,
   type VisibilityCitationListResponse,
@@ -59,6 +60,7 @@ export type FetchVisibilityOpportunitiesParams = {
 export type FetchVisibilityNearMissParams = {
   days?: number;
   tier?: NearMissTier;
+  ownership?: NearMissOwnership;
   sourceKind?: CitationSourceKind;
   limit?: number;
   productLineId?: string | null;
@@ -289,6 +291,7 @@ export function fetchVisibilityNearMiss(
   const query = new URLSearchParams({ market });
   if (params?.days !== undefined) query.set('days', String(params.days));
   if (params?.tier) query.set('tier', params.tier);
+  if (params?.ownership) query.set('ownership', params.ownership);
   if (params?.sourceKind) query.set('sourceKind', params.sourceKind);
   if (params?.limit !== undefined) query.set('limit', String(params.limit));
   if (params?.productLineId?.trim()) query.set('productLineId', params.productLineId.trim());
