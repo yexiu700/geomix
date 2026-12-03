@@ -28,8 +28,10 @@ import {
   type ParsedRetrievedSource,
 } from './visibility-raw-meta';
 import {
+  collectAllMarketCompetitorDomains,
   mergeProductLineBrandAliases,
   resolveEffectiveVisibilityCompetitors,
+  type ProductLineVisibilityContext,
 } from './visibility.mapper';
 
 export const VISIBILITY_RUN_HANDLER = Symbol('VISIBILITY_RUN_HANDLER');
@@ -282,6 +284,7 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
               brand: {
                 include: {
                   markets: { select: { ownedDomains: true } },
+                  productLines: { select: { competitorsJson: true } },
                 },
               },
             },
@@ -325,7 +328,17 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
     const ownedDomains = Array.from(
       new Set(rawOwnedDomains.map((dom) => normalizeVisibilityDomain(dom)).filter(Boolean)),
     );
-    const competitorDomains = competitors.flatMap((comp) => comp.domains);
+    const siblingProductLines =
+      (
+        run.brandMarket as {
+          brand?: { productLines?: readonly ProductLineVisibilityContext[] };
+        }
+      ).brand?.productLines ?? [];
+    const competitorDomains = collectAllMarketCompetitorDomains(
+      run.brandMarket.competitors,
+      siblingProductLines,
+      run.brandMarket.market,
+    );
 
     let settleFailed = false;
     try {
@@ -402,18 +415,24 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
       });
 
       const directShoppingCards = extractShoppingCardsFromCitations(collected.citations);
-      const rawMetaInput =
+      const shoppingCards =
         directShoppingCards.length > 0
+          ? [
+              ...(Array.isArray(collected.rawMeta?.shoppingCards)
+                ? collected.rawMeta.shoppingCards
+                : []),
+              ...directShoppingCards,
+            ]
+          : undefined;
+      const discoveredCompetitors = judged.discoveredCompetitors ?? [];
+      const rawMetaInput =
+        collected.rawMeta || shoppingCards || discoveredCompetitors.length > 0
           ? {
               ...(collected.rawMeta ?? {}),
-              shoppingCards: [
-                ...(Array.isArray(collected.rawMeta?.shoppingCards)
-                  ? collected.rawMeta.shoppingCards
-                  : []),
-                ...directShoppingCards,
-              ],
+              ...(shoppingCards ? { shoppingCards } : {}),
+              ...(discoveredCompetitors.length > 0 ? { discoveredCompetitors } : {}),
             }
-          : collected.rawMeta;
+          : undefined;
       const rawMetaJson = sanitizeObservationRawMeta(rawMetaInput);
       const retrievedSources = parseRetrievedSourcesFromRawMeta(collected.rawMeta, {
         citations: classifiedCitations,

@@ -4,6 +4,7 @@ import {
   shanghaiCurrentMonthWindowUtc,
   shanghaiFiveDayWindowUtc,
   toShanghaiDateKey,
+  toUtcDateKey,
 } from './shanghai-time';
 
 describe('shanghai-time', () => {
@@ -25,6 +26,9 @@ describe('shanghai-time', () => {
   it('computes Shanghai date keys, 5-day windows, and current-month windows in UTC+8', () => {
     expect(toShanghaiDateKey('2026-11-17T16:00:00.000Z')).toBe('2026-11-18');
     expect(toShanghaiDateKey('2026-11-17T15:59:59.000Z')).toBe('2026-11-17');
+    expect(toUtcDateKey('2026-11-17T16:00:00.000Z')).toBe('2026-11-17');
+    expect(toUtcDateKey('2026-11-17T23:59:59.000Z')).toBe('2026-11-17');
+    expect(toUtcDateKey('2026-11-18T00:00:00.000Z')).toBe('2026-11-18');
 
     const fiveDay = shanghaiFiveDayWindowUtc(new Date('2026-11-18T01:00:00.000Z'));
     expect(fiveDay.keys).toEqual([

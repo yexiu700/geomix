@@ -1,7 +1,14 @@
 import 'reflect-metadata';
 import type { AddressInfo } from 'node:net';
 import type { INestApplication } from '@nestjs/common';
-import { API_ERROR, AUTH_ERROR, containsCjk, createBrandSchema, parseEnv } from '@geomix/shared';
+import {
+  API_ERROR,
+  AUTH_ERROR,
+  BRAND_MAX_COMPETITORS,
+  containsCjk,
+  createBrandSchema,
+  parseEnv,
+} from '@geomix/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { passwordFingerprint } from '../auth/auth.service';
 import { PrismaAuthStore } from '../auth/prisma-auth.store';
@@ -781,12 +788,15 @@ describe('API v1/v2 URI versioning & BrandsController HTTP CRUD + Guard Matrix',
     expect(globalM?.ownedDomains).toEqual(['example.com']);
     expect(globalM?.competitors).toHaveLength(1);
 
-    // Validation: 11 competitors -> 400, invalid domain -> 400, empty PATCH -> 400, bad market -> 400
+    // Validation: BRAND_MAX_COMPETITORS + 1 competitors -> 400, invalid domain -> 400, empty PATCH -> 400, bad market -> 400
     const tooManyComp = await fetch(`${baseUrl}/api/v2/brands/${brandId}/markets/CN`, {
       method: 'PATCH',
       headers: authHeaders,
       body: JSON.stringify({
-        competitors: Array.from({ length: 11 }, (_, i) => ({ name: `C${i + 1}`, domains: [] })),
+        competitors: Array.from({ length: BRAND_MAX_COMPETITORS + 1 }, (_, i) => ({
+          name: `C${i + 1}`,
+          domains: [],
+        })),
       }),
     });
     expect(tooManyComp.status).toBe(400);

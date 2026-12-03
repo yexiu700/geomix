@@ -18,10 +18,13 @@ import {
   normalizeVisibilityDomain,
   readProductLineMarketCompetitors,
   recomputeRunMetrics,
+  resolveProductLineDisplayLabel,
   resolveProductLineLocalName,
   toShanghaiDateKey,
+  toUtcDateKey,
   type CitationSourceKind,
   type CompetitorHit,
+  type DiscoveredCompetitorHit,
   type DomainMetricItem,
   type GeoMarket,
   type ItemStatusName,
@@ -151,15 +154,57 @@ export function parseStoredCompetitorHits(raw: unknown): CompetitorHit[] {
   return out;
 }
 
+export function parseStoredDiscoveredCompetitors(rawMeta: unknown): DiscoveredCompetitorHit[] {
+  if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) return [];
+  const rawList = (rawMeta as Record<string, unknown>).discoveredCompetitors;
+  if (!Array.isArray(rawList)) return [];
+  const seen = new Set<string>();
+  const out: DiscoveredCompetitorHit[] = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.name !== 'string') continue;
+    const name = obj.name.replace(/\s+/g, ' ').trim().slice(0, 60);
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const pos =
+      typeof obj.position === 'number' && Number.isFinite(obj.position) && obj.position >= 1
+        ? Math.min(50, Math.round(obj.position))
+        : null;
+    const sentiment =
+      typeof obj.sentiment === 'string' && isVisibilitySentiment(obj.sentiment)
+        ? obj.sentiment
+        : null;
+    out.push({ name, position: pos, sentiment });
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+
+export type MarketTimeWindow = {
+  keys: string[];
+  startUtc: Date;
+  endUtc: Date;
+  timezone: 'UTC' | 'Asia/Shanghai';
+};
+
 export type ShanghaiTimeWindow = { keys: string[]; startUtc: Date; endUtc: Date };
 
-export function shanghaiWindowFromQuery(input: {
+export function marketTimeWindowFromQuery(input: {
   days: number;
   from?: string;
   to?: string;
+  market?: GeoMarket;
   now?: Date;
-}): ShanghaiTimeWindow {
+}): MarketTimeWindow {
   const now = input.now ?? new Date();
+  const isUtc = input.market === 'GLOBAL';
+  const timezone: 'UTC' | 'Asia/Shanghai' = isUtc ? 'UTC' : 'Asia/Shanghai';
+  const offsetMs = isUtc ? 0 : SHANGHAI_OFFSET_MS;
+  const formatDateKey = isUtc ? toUtcDateKey : toShanghaiDateKey;
+
   if (input.from || input.to) {
     const endUtc = input.to ? new Date(input.to) : now;
     const startUtc = input.from
@@ -169,8 +214,8 @@ export function shanghaiWindowFromQuery(input: {
     const keys: string[] = [];
     const safeStart = startUtc.getTime() <= endUtc.getTime() ? startUtc : endUtc;
     const safeEnd = startUtc.getTime() <= endUtc.getTime() ? endUtc : startUtc;
-    const startShifted = new Date(safeStart.getTime() + SHANGHAI_OFFSET_MS);
-    const endShifted = new Date(safeEnd.getTime() + SHANGHAI_OFFSET_MS);
+    const startShifted = new Date(safeStart.getTime() + offsetMs);
+    const endShifted = new Date(safeEnd.getTime() + offsetMs);
     let cursorMs = Date.UTC(
       startShifted.getUTCFullYear(),
       startShifted.getUTCMonth(),
@@ -189,24 +234,34 @@ export function shanghaiWindowFromQuery(input: {
       keys.push(`${y}-${m}-${day}`);
       cursorMs += DAY_MS;
     }
-    return { keys, startUtc: safeStart, endUtc: safeEnd };
+    return { keys, startUtc: safeStart, endUtc: safeEnd, timezone };
   }
 
   const safeDays = Math.min(365, Math.max(1, Math.floor(input.days)));
-  const shiftedNow = new Date(now.getTime() + SHANGHAI_OFFSET_MS);
-  const todayMidnightShanghaiAsUtcMs =
+  const shiftedNow = new Date(now.getTime() + offsetMs);
+  const todayMidnightInMarketAsUtcMs =
     Date.UTC(shiftedNow.getUTCFullYear(), shiftedNow.getUTCMonth(), shiftedNow.getUTCDate()) -
-    SHANGHAI_OFFSET_MS;
+    offsetMs;
 
-  const startUtcMs = todayMidnightShanghaiAsUtcMs - (safeDays - 1) * DAY_MS;
-  const endUtcMs = todayMidnightShanghaiAsUtcMs + DAY_MS - 1;
+  const startUtcMs = todayMidnightInMarketAsUtcMs - (safeDays - 1) * DAY_MS;
+  const endUtcMs = todayMidnightInMarketAsUtcMs + DAY_MS - 1;
 
   const keys: string[] = [];
   for (let i = 0; i < safeDays; i += 1) {
-    keys.push(toShanghaiDateKey(new Date(startUtcMs + i * DAY_MS)));
+    keys.push(formatDateKey(new Date(startUtcMs + i * DAY_MS)));
   }
 
-  return { keys, startUtc: new Date(startUtcMs), endUtc: new Date(endUtcMs) };
+  return { keys, startUtc: new Date(startUtcMs), endUtc: new Date(endUtcMs), timezone };
+}
+
+export function shanghaiWindowFromQuery(input: {
+  days: number;
+  from?: string;
+  to?: string;
+  now?: Date;
+}): ShanghaiTimeWindow {
+  const { keys, startUtc, endUtc } = marketTimeWindowFromQuery({ ...input, market: 'CN' });
+  return { keys, startUtc, endUtc };
 }
 
 export type RelevanceBrandContext = {
@@ -254,7 +309,9 @@ export type ReservationPointsSnapshot = { frozen: number; settled: number; relea
 export type ProductLineVisibilityContext = {
   id?: string;
   name?: string | null;
+  category?: string | null;
   localNamesJson?: unknown;
+  localCategoriesJson?: unknown;
   competitorsJson?: unknown;
 };
 
@@ -337,6 +394,21 @@ export function mergeVisibilityCompetitorsForAllLines(
 }
 
 /**
+ * 汇总品牌市场级 + 全部产品线级竞品域名（Issue #458：即使按单条产品线查看/监测，信源归类也识别同品牌全产品线竞品）。
+ */
+export function collectAllMarketCompetitorDomains(
+  marketCompetitorsRaw: unknown,
+  productLines: readonly ProductLineVisibilityContext[],
+  market: GeoMarket,
+): string[] {
+  return dedupeStringsCaseInsensitive(
+    mergeVisibilityCompetitorsForAllLines(marketCompetitorsRaw, productLines, market).flatMap(
+      (comp) => comp.domains ?? [],
+    ),
+  );
+}
+
+/**
  * 「全部产品线」聚合视角：合并市场层品牌别名与全部产品线名称/本地化名称（遵守 GLOBAL 禁中文隔离）。
  */
 export function mergeAllProductLinesBrandAliases(
@@ -412,6 +484,9 @@ export function presentRunRecord(
   const completedObs = row.observations.filter((obs) => obs.status === 'SUCCESS');
   const mentionedObs = completedObs.filter((obs) => isEffectiveBrandMention(obs, relevanceCtx));
   const skipCount = row.observations.filter((obs) => obs.status === 'SKIPPED').length;
+  const productLineName = row.productLine
+    ? resolveProductLineDisplayLabel(row.productLine, row.brandMarket.market)
+    : undefined;
 
   return {
     id: row.id,
@@ -420,6 +495,7 @@ export function presentRunRecord(
     brandId: row.brandId,
     brandMarketId: row.brandMarketId,
     productLineId: row.productLineId ?? null,
+    ...(productLineName ? { productLineName } : {}),
     market: row.brandMarket.market,
     brandName: row.brandMarket.localBrandName,
     keywordId: null,
@@ -475,6 +551,7 @@ export type ObservationRowForMapper = {
   brandSentiment: string | null;
   brandPassage: string | null;
   competitorHits: unknown;
+  rawMetaJson?: unknown;
   fanOutQueries: string[];
   judgeModel: string | null;
   tokensIn: number | null;
@@ -524,6 +601,9 @@ export function presentObservationRecord(
 ): VisibilityObservationRecord {
   const relevance = evaluateObservationRelevance(obs, ctx);
   const allowBrand = relevance.relevant;
+  const discoveredCompetitors: DiscoveredCompetitorHit[] = parseStoredDiscoveredCompetitors(
+    obs.rawMetaJson,
+  );
 
   return {
     id: obs.id,
@@ -548,6 +628,7 @@ export function presentObservationRecord(
     topicRelevant: relevance.relevant,
     relevanceReason: relevance.reason,
     competitorHits: parseStoredCompetitorHits(obs.competitorHits),
+    ...(discoveredCompetitors.length > 0 ? { discoveredCompetitors } : {}),
     fanOutQueries: normalizeFanOutQueries(obs.fanOutQueries ?? [], obs.promptText),
     judgeModel: obs.judgeModel,
     tokensIn: obs.tokensIn,
@@ -891,13 +972,15 @@ export function buildDailyTrend(
   dateKeys: readonly string[],
   ctx: OverviewProfileContext,
   selectedEngine?: VisibilityEngineKey,
+  options?: { market?: GeoMarket },
 ): VisibilityTrendPoint[] {
   const allByDate = new Map<string, OverviewObservationRow[]>();
   const byEngineDate = new Map<string, Map<string, OverviewObservationRow[]>>();
   for (const key of dateKeys) allByDate.set(key, []);
+  const formatDateKey = options?.market === 'GLOBAL' ? toUtcDateKey : toShanghaiDateKey;
 
   for (const obs of observations) {
-    const dateKey = toShanghaiDateKey(obs.checkedAt ?? obs.createdAt);
+    const dateKey = formatDateKey(obs.checkedAt ?? obs.createdAt);
     allByDate.get(dateKey)?.push(obs);
 
     if (isVisibilityEngine(obs.engine)) {

@@ -88,6 +88,7 @@ describe('VisibilityJudgeService', () => {
       topicRelevant: true,
       relevanceReason: null,
       competitorHits: [{ name: '竞品甲', mentioned: false, position: null, sentiment: null }],
+      discoveredCompetitors: [],
       judgeModel: 'deterministic-skip',
       tokensIn: 0,
       tokensOut: 0,
@@ -1029,5 +1030,123 @@ describe('VisibilityJudgeService', () => {
     expect(llmRes.brandSentiment).toBe('positive');
     expect(llmRes.competitorHits.find((c) => c.name === '竞品B')?.sentiment).toBe('negative');
     expect(llmRes.competitorHits.find((c) => c.name === '竞品B')?.position).toBe(3);
+  });
+
+  it('excludes reference-only anchors and enforces sentiment guard on comparison loss + explicit defects (#455)', async () => {
+    const { llm } = createMockLlm(() =>
+      JSON.stringify({
+        topicRelevant: true,
+        verdicts: [
+          {
+            subjectKey: 'brand',
+            portrayal: 'reference_only',
+            recommendedRank: null,
+            evidence: 'A top alternative to SoundEdge when you need multipoint.',
+          },
+          {
+            subjectKey: 'comp_0',
+            portrayal: 'positive',
+            recommendedRank: 1,
+            evidence: '1. CompetitorA — top choice.',
+          },
+        ],
+      }),
+    );
+    const judge = new VisibilityJudgeService(llm);
+    const refRes = await judge.evaluate({
+      tenantId: 'tenant_demo',
+      engine: 'chatgpt',
+      promptText: 'Best ANC headphones 2026',
+      answerText: '1. **CompetitorA Pro** — Best overall alternative to SoundEdge for commuting.',
+      profile: {
+        brandName: 'SoundEdge',
+        brandAliases: [],
+        ownedDomains: ['soundedge.io'],
+        competitors: [{ name: 'CompetitorA', aliases: [], domains: ['compa.example'] }],
+      },
+    });
+    expect(refRes.brandMentioned).toBe(false);
+    expect(refRes.brandPosition).toBeNull();
+    expect(refRes.competitorHits[0]).toMatchObject({
+      name: 'CompetitorA',
+      mentioned: true,
+      position: 1,
+    });
+
+    // Comparison loss (#2 behind #1 Winner) + explicit drawbacks must NOT remain positive
+    const { llm: lossLlm } = createMockLlm(() =>
+      JSON.stringify({
+        topicRelevant: true,
+        verdicts: [
+          {
+            subjectKey: 'comp_0',
+            portrayal: 'positive',
+            recommendedRank: 1,
+            evidence: '1. WinnerBrand — best overall choice.',
+          },
+          {
+            subjectKey: 'brand',
+            portrayal: 'positive',
+            recommendedRank: 2,
+            evidence: '2. SoundEdge — good audio, however bulky frame and poor battery life.',
+          },
+        ],
+      }),
+    );
+    const lossJudge = new VisibilityJudgeService(lossLlm);
+    const lossRes = await lossJudge.evaluate({
+      tenantId: 'tenant_demo',
+      engine: 'chatgpt',
+      promptText: 'Best ANC headphones 2026',
+      answerText: [
+        'For best ANC headphones in 2026, here is how top models rank:',
+        '1. WinnerBrand — Best overall winner with unmatched clarity and active noise cancellation.',
+        '2. SoundEdge — Good audio, however it has a bulky build, poor battery life, and weak clamping force.',
+      ].join('\n'),
+      profile: {
+        brandName: 'SoundEdge',
+        brandAliases: [],
+        ownedDomains: ['soundedge.io'],
+        competitors: [{ name: 'WinnerBrand', aliases: [], domains: ['winner.example'] }],
+      },
+    });
+    expect(lossRes.brandMentioned).toBe(true);
+    expect(lossRes.brandPosition).toBe(2);
+    expect(lossRes.brandSentiment).not.toBe('positive');
+    expect(['mixed', 'negative']).toContain(lossRes.brandSentiment);
+  });
+
+  it('preserves absolute positions when unconfigured competitors appear ahead and extracts discoveredCompetitors (#456)', async () => {
+    const fakeJudge = VisibilityJudgeService.fromEnv({ LLM_PROVIDERS: '{}' });
+    const answerText = [
+      'Here are the best portable monitors of 2026:',
+      '1. **WinnerBrand** — Best overall flagship.',
+      '2. **Acer Nitro** — Strong budget runner-up for portable gaming.',
+      '3. **SoundEdge** — Solid ergonomics and bright display.',
+      '4. **ViewSonic** — Reliable office standby.',
+    ].join('\n');
+
+    const res = await fakeJudge.evaluate({
+      tenantId: 'tenant_demo',
+      engine: 'chatgpt',
+      promptText: 'Best portable monitor 2026',
+      answerText,
+      profile: {
+        brandName: 'SoundEdge',
+        brandAliases: [],
+        ownedDomains: ['soundedge.io'],
+        competitors: [
+          { name: 'WinnerBrand', aliases: [], domains: [] },
+          { name: 'ViewSonic', aliases: [], domains: [] },
+        ],
+      },
+    });
+
+    expect(res.brandMentioned).toBe(true);
+    expect(res.brandPosition).toBe(3);
+    expect(res.competitorHits.find((c) => c.name === 'ViewSonic')?.position).toBe(4);
+    expect(res.discoveredCompetitors.some((d) => d.name === 'Acer Nitro' && d.position === 2)).toBe(
+      true,
+    );
   });
 });

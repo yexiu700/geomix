@@ -6,6 +6,7 @@ import {
   BRAND_FACT_TOP_K_CHUNKS,
   CHANNEL_PROVIDERS,
   NEAR_MISS_TIER_LABELS,
+  classifyCitationSource,
   compareGeoBriefPriority,
   computeGeoBriefPriorityScore,
   isNoiseCitationUrl,
@@ -29,6 +30,11 @@ import type {
   OnVisibilityRunCompleteHook,
   VisibilityRunCompleteEvent,
 } from '../visibility/visibility-run.runner';
+import {
+  collectAllMarketCompetitorDomains,
+  mergeVisibilityCompetitorsForAllLines,
+  type ProductLineVisibilityContext,
+} from '../visibility/visibility.mapper';
 import {
   buildDeterministicBriefDraft,
   cleanPromptForDisplay,
@@ -394,6 +400,7 @@ function buildBriefSynthesisMessages(
     '强制约束：',
     '- outlineH2 至少包含 3–5 个清晰 H2 小节。',
     '- 若引用源列表为空，请基于回答正文、竞品露出差距与品牌事实卡生成高质量意见，严禁输出空大纲或报错。',
+    '- 严禁将直接竞品品牌、竞品官网域名、OEM 站或说明书/手册聚合站（如 manuals.plus、manualzz.com 等非独立编辑媒体）作为 Independent Review Media / 第三方评测媒体外联建议；遇到竞品域名高引用时应建议在自有官网/博客发布对比反制内容。',
     ...(ctx.sourceType === 'CITATION_COUNTER'
       ? [
           '- sourceType=CITATION_COUNTER 时，recommendedRecipe 必须固定为 "CITATION_COUNTER"，outlineH2 须覆盖并超越竞品高引用页议题骨架，强制注入我方已匹配品牌事实卡的实测参数与对比表。',
@@ -492,7 +499,7 @@ function parseCompetitorNamesFromJson(raw: Prisma.JsonValue): string[] {
       names.push(name.trim());
     }
   }
-  return dedupeTrimmed(names, 10);
+  return dedupeTrimmed(names, 50);
 }
 
 @Injectable()
@@ -539,6 +546,9 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
               },
               markets: {
                 select: { ownedDomains: true },
+              },
+              productLines: {
+                select: { competitorsJson: true },
               },
             },
           },
@@ -588,6 +598,9 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
         { market, localCategory: run.brandMarket.localCategory ?? null },
         run.productLine ?? null,
       );
+      const siblingProductLines =
+        (run.brand as { productLines?: readonly ProductLineVisibilityContext[] }).productLines ??
+        [];
       const lineCompetitors = run.productLine
         ? readProductLineMarketCompetitors(run.productLine.competitorsJson, market)
         : [];
@@ -595,6 +608,11 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
         lineCompetitors.length > 0
           ? lineCompetitors.map((c) => c.name)
           : parseCompetitorNamesFromJson(run.brandMarket.competitors);
+      const allMarketCompetitors = mergeVisibilityCompetitorsForAllLines(
+        run.brandMarket.competitors,
+        siblingProductLines,
+        market,
+      );
       const ownedDomains = dedupeTrimmed(
         [
           ...(Array.isArray(run.brandMarket.ownedDomains) ? run.brandMarket.ownedDomains : []),
@@ -605,6 +623,15 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
             : []),
         ],
         30,
+      );
+      const allCompetitorDomains = collectAllMarketCompetitorDomains(
+        run.brandMarket.competitors,
+        siblingProductLines,
+        market,
+      );
+      const allCompetitorNames = dedupeTrimmed(
+        [...fallbackCompetitors, ...allMarketCompetitors.map((c) => c.name)],
+        50,
       );
       const validProviderSet = new Set<string>(CHANNEL_PROVIDERS);
       const rawBoundConns = (
@@ -643,13 +670,28 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
         brandSentiment: obs.brandSentiment,
         competitorHits: obs.competitorHits,
         fanOutQueries: obs.fanOutQueries,
-        citations: obs.citations.map((c) => ({
-          url: c.url,
-          domain: c.domain,
-          title: c.title,
-          sourceKind: toCitationSourceKind(c.sourceKind),
-          ...(typeof c.position === 'number' ? { position: c.position } : {}),
-        })),
+        citations: obs.citations.map((c) => {
+          const reclassified = classifyCitationSource(c.url || c.domain, {
+            ownedDomains,
+            competitorDomains: allCompetitorDomains,
+          });
+          const stored = toCitationSourceKind(c.sourceKind);
+          const sourceKind =
+            reclassified === 'OWNED' ||
+            reclassified === 'COMPETITOR' ||
+            reclassified === 'ECOMMERCE'
+              ? reclassified
+              : reclassified !== 'OTHER'
+                ? reclassified
+                : stored;
+          return {
+            url: c.url,
+            domain: c.domain,
+            title: c.title,
+            sourceKind,
+            ...(typeof c.position === 'number' ? { position: c.position } : {}),
+          };
+        }),
       }));
 
       const candidates = clusterVisibilityRunCandidates({
@@ -702,6 +744,8 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
           observations: candidate.observations,
           citations: candidate.citations,
           ownedDomains,
+          competitorDomains: allCompetitorDomains,
+          competitorNames: allCompetitorNames,
           ...(boundChannelProviders.length > 0 ? { boundChannelProviders } : {}),
           matchedFacts,
           presentFactSlots,

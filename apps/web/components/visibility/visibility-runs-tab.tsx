@@ -91,6 +91,9 @@ export type VisibilityRunsTabProps = {
   /** Optional deep-linked observation ID to highlight in RunWorkspace. */
   selectedObservationId?: string | null;
   onSelectObservation?: (obsId: string) => void;
+  /** Optional configured competitor names & handler to add unconfigured discovered competitors (#456). */
+  configuredCompetitorNames?: readonly string[];
+  onAddDiscoveredCompetitor?: (name: string) => Promise<void> | void;
   /** Optional M3 action slot for observation cards (e.g. answer-brief-btn). */
   renderObservationAction?: (obs: VisibilityObservationRecord) => ReactNode;
 };
@@ -145,6 +148,8 @@ export function VisibilityRunsTab(props: VisibilityRunsTabProps): JSX.Element {
     onResetObsFilters,
     selectedObservationId = null,
     onSelectObservation,
+    configuredCompetitorNames,
+    onAddDiscoveredCompetitor,
     renderObservationAction,
   } = props;
 
@@ -544,9 +549,18 @@ export function VisibilityRunsTab(props: VisibilityRunsTabProps): JSX.Element {
 
         <div className="gm-vis-submit-bar">
           <div className="gm-vis-cost-hint">
-            <CostChip points={estimatedPoints} data-testid="visibility-run-cost-chip" />
+            <CostChip
+              points={estimatedPoints}
+              freeLabel={`${unitPrice}点/次`}
+              zeroTone="neutral"
+              data-testid="visibility-run-cost-chip"
+            />
             <Explain
-              text={`预计预冻 ${estimatedPoints} 点（${promptCount} 问 × ${checkedCount} 引擎 × ${unitPrice} 点/次；超时或未上线项自动全额退还）`}
+              text={
+                estimatedPoints > 0
+                  ? `预计预冻 ${estimatedPoints} 点（${promptCount} 问 × ${checkedCount} 引擎 × ${unitPrice} 点/次；超时或未上线项自动全额退还）`
+                  : `按有效观测计费：${unitPrice} 点/次（未触发观测不扣费；超时或未上线项自动全额退还）`
+              }
             />
           </div>
           <Button
@@ -650,6 +664,8 @@ export function VisibilityRunsTab(props: VisibilityRunsTabProps): JSX.Element {
               onResetFilters={onResetObsFilters}
               requestedObservationId={selectedObservationId}
               onSelectedObservationChange={onSelectObservation}
+              configuredCompetitorNames={configuredCompetitorNames}
+              onAddDiscoveredCompetitor={onAddDiscoveredCompetitor}
             />
           )}
         </Section>

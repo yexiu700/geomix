@@ -2,15 +2,16 @@ import { createHash } from 'node:crypto';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   AUTH_ERROR,
-  CITATION_SOURCE_PRIORITY,
   classifyCitationSource,
   cleanCitationTitle,
   isNoiseCitationUrl,
   normalizeCitationUrl,
   normalizeVisibilityDomain,
   type CitationSourceKind,
+  type NearMissActionKind,
   type NearMissItemDto,
   type NearMissListResponse,
+  type NearMissOwnership,
   type NearMissTier,
   type ParsedNearMissQuery,
 } from '@geomix/shared';
@@ -24,13 +25,15 @@ import {
   type VisibilityConfig,
 } from './visibility.config';
 import {
+  collectAllMarketCompetitorDomains,
   higherPrioritySourceKind,
   isEffectiveBrandMention,
+  marketTimeWindowFromQuery,
   mergeAllProductLinesBrandAliases,
   mergeProductLineBrandAliases,
   mergeVisibilityCompetitorsForAllLines,
   resolveEffectiveVisibilityCompetitors,
-  shanghaiWindowFromQuery,
+  type ProductLineVisibilityContext,
 } from './visibility.mapper';
 
 const TRACKING_QUERY_KEYS = new Set([
@@ -53,12 +56,18 @@ const TIER_BASE_SCORE: Record<NearMissTier, number> = {
 
 const SOURCE_KIND_BOOST: Record<CitationSourceKind, number> = {
   OWNED: 15,
-  COMPETITOR: 6,
-  AUTHORITY: 4,
-  SOCIAL: 2,
+  AUTHORITY: 6,
+  SOCIAL: 3,
   ECOMMERCE: 2,
   OTHER: 0,
+  COMPETITOR: -4,
 };
+
+function resolveNearMissActionKind(sourceKind: CitationSourceKind): NearMissActionKind {
+  if (sourceKind === 'OWNED') return 'OWNED_BOOST';
+  if (sourceKind === 'COMPETITOR') return 'COMPETITOR_COUNTER';
+  return 'THIRD_PARTY_OUTREACH';
+}
 
 const MAX_PROMPTS_PER_ITEM = 10;
 const MAX_OBSERVATION_IDS_PER_ITEM = 50;
@@ -247,9 +256,18 @@ function parseRetestSnapshot(raw: unknown): ParsedRetestSnapshot | null {
   return null;
 }
 
+const TIER3B_SOURCE_KIND_PRIORITY: readonly CitationSourceKind[] = [
+  'OWNED',
+  'AUTHORITY',
+  'SOCIAL',
+  'ECOMMERCE',
+  'OTHER',
+  'COMPETITOR',
+];
+
 function sourceKindPriorityRank(kind: CitationSourceKind): number {
-  const idx = CITATION_SOURCE_PRIORITY.indexOf(kind);
-  return idx >= 0 ? idx : CITATION_SOURCE_PRIORITY.length;
+  const idx = TIER3B_SOURCE_KIND_PRIORITY.indexOf(kind);
+  return idx >= 0 ? idx : TIER3B_SOURCE_KIND_PRIORITY.length;
 }
 
 function appendPrompt(
@@ -311,16 +329,31 @@ export class VisibilityNearMissService {
     const { brand, market } = await this.brands.resolveBrandMarket(brandId, query.market);
     const productLineDelegate = this.prisma.scoped.brandProductLine;
     const ownedDomains = await this.resolveBrandOwnedDomains(brand.id, market.ownedDomains ?? []);
+    const allLines: ProductLineVisibilityContext[] =
+      typeof productLineDelegate?.findMany === 'function'
+        ? await productLineDelegate.findMany({
+            where: { brandId: brand.id },
+            orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+            select: { id: true, name: true, localNamesJson: true, competitorsJson: true },
+          })
+        : [];
+
     let competitors: ReturnType<typeof resolveEffectiveVisibilityCompetitors>;
     let brandAliases: string[];
+    let effectiveLinesForDomains: ProductLineVisibilityContext[] = allLines;
     if (query.productLineId) {
+      const matchedLine = allLines.find((line) => line.id === query.productLineId) ?? null;
       const productLine =
-        typeof productLineDelegate?.findFirst === 'function'
+        matchedLine ??
+        (typeof productLineDelegate?.findFirst === 'function'
           ? await productLineDelegate.findFirst({
               where: { id: query.productLineId, brandId: brand.id },
               select: { id: true, name: true, localNamesJson: true, competitorsJson: true },
             })
-          : null;
+          : null);
+      if (productLine && !matchedLine) {
+        effectiveLinesForDomains = [...allLines, productLine];
+      }
       competitors = resolveEffectiveVisibilityCompetitors(
         market.competitors,
         productLine,
@@ -328,14 +361,6 @@ export class VisibilityNearMissService {
       );
       brandAliases = mergeProductLineBrandAliases(market.aliases ?? [], productLine, market.market);
     } else {
-      const allLines =
-        typeof productLineDelegate?.findMany === 'function'
-          ? await productLineDelegate.findMany({
-              where: { brandId: brand.id },
-              orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
-              select: { id: true, name: true, localNamesJson: true, competitorsJson: true },
-            })
-          : [];
       competitors = mergeVisibilityCompetitorsForAllLines(
         market.competitors,
         allLines,
@@ -347,9 +372,13 @@ export class VisibilityNearMissService {
         market.market,
       );
     }
-    const competitorDomains = competitors.flatMap((c) => c.domains ?? []);
+    const competitorDomains = collectAllMarketCompetitorDomains(
+      market.competitors,
+      effectiveLinesForDomains,
+      market.market,
+    );
     const competitorNames = competitors.map((c) => c.name);
-    const window = shanghaiWindowFromQuery({ days: query.days });
+    const window = marketTimeWindowFromQuery({ days: query.days, market: market.market });
     const nowMs = Date.now();
 
     const retrievedDelegate = this.prisma.scoped.visibilityRetrievedSource;
@@ -597,6 +626,7 @@ export class VisibilityNearMissService {
         snippet: bucket.snippet,
         sourceKind: bucket.sourceKind,
         isOwned: bucket.sourceKind === 'OWNED',
+        actionKind: resolveNearMissActionKind(bucket.sourceKind),
         engines,
         prompts: bucket.prompts,
         observationIds: [...bucket.observationIds],
@@ -789,6 +819,7 @@ export class VisibilityNearMissService {
         snippet: bucket.snippet,
         sourceKind: bucket.sourceKind,
         isOwned: bucket.sourceKind === 'OWNED',
+        actionKind: resolveNearMissActionKind(bucket.sourceKind),
         engines,
         prompts: bucket.prompts,
         observationIds: [],
@@ -913,6 +944,9 @@ export class VisibilityNearMissService {
       }
 
       const sortedCites = [...bucket.nonOwnedCitations.values()].sort((a, b) => {
+        const aIsComp = a.sourceKind === 'COMPETITOR';
+        const bIsComp = b.sourceKind === 'COMPETITOR';
+        if (aIsComp !== bIsComp) return aIsComp ? 1 : -1;
         if (b.count !== a.count) return b.count - a.count;
         const prioDiff =
           sourceKindPriorityRank(a.sourceKind) - sourceKindPriorityRank(b.sourceKind);
@@ -942,6 +976,7 @@ export class VisibilityNearMissService {
         snippet: topCite.snippet ?? bucket.latestPassage ?? null,
         sourceKind: topCite.sourceKind,
         isOwned: false,
+        actionKind: resolveNearMissActionKind(topCite.sourceKind),
         engines,
         prompts: [bucket.promptText],
         observationIds: [...bucket.observationIds],
@@ -953,10 +988,17 @@ export class VisibilityNearMissService {
     }
 
     // ===================== Combine, Filter, Count, Sort & Slice =====================
+    const appliedOwnership: NearMissOwnership = query.ownership ?? 'ALL';
     const allItems: NearMissItemDto[] = [...tier12Items, ...tier3AItems, ...tier3BItems];
+    const afterOwnershipFilter =
+      appliedOwnership === 'OWNED'
+        ? allItems.filter((item) => item.isOwned)
+        : appliedOwnership === 'THIRD_PARTY'
+          ? allItems.filter((item) => !item.isOwned)
+          : allItems;
     const afterSourceFilter = query.sourceKind
-      ? allItems.filter((item) => item.sourceKind === query.sourceKind)
-      : allItems;
+      ? afterOwnershipFilter.filter((item) => item.sourceKind === query.sourceKind)
+      : afterOwnershipFilter;
 
     const tierCounts: Record<NearMissTier, number> = {
       OPENED_NOT_CITED: 0,
@@ -986,6 +1028,7 @@ export class VisibilityNearMissService {
       brandId: brand.id,
       market: market.market,
       days: query.days,
+      ownership: appliedOwnership,
       total: filtered.length,
       tierCounts,
       hasRawRetrievalSignals,

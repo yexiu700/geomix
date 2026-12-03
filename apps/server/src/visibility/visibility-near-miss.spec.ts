@@ -385,12 +385,13 @@ describe('VisibilityNearMissService (#368)', () => {
     expect(t3a?.engines).toEqual(['deepseek', 'doubao']);
     expect(t3a?.isOwned).toBe(true);
 
-    // Tier 3B picks COMPETITOR over AUTHORITY
+    // Tier 3B picks AUTHORITY over COMPETITOR (#459)
     const t3b = result.items.find((i) => i.tier === 'MENTIONED_NOT_OWNED');
     expect(t3b).toBeDefined();
-    expect(t3b?.sourceKind).toBe('COMPETITOR');
-    expect(t3b?.domain).toBe('compa.example');
+    expect(t3b?.sourceKind).toBe('AUTHORITY');
+    expect(t3b?.domain).toBe('36kr.com');
     expect(t3b?.isOwned).toBe(false);
+    expect(t3b?.actionKind).toBe('THIRD_PARTY_OUTREACH');
 
     // Filtering by tier preserves full tierCounts
     const tierFiltered = await runInTenant('t_a', () =>
@@ -489,6 +490,7 @@ describe('VisibilityNearMissService (#368)', () => {
       brandId: 'brand_1',
       market: 'CN',
       days: 30,
+      ownership: 'ALL',
       total: 0,
       tierCounts: {
         OPENED_NOT_CITED: 0,
@@ -699,5 +701,100 @@ describe('VisibilityNearMissService (#368)', () => {
       engines: ['deepseek'],
       lastSeenAt: newerTs.toISOString(),
     });
+  });
+
+  it('filters natively by ownership=OWNED|THIRD_PARTY with consistent tierCounts/total, emits actionKind, and deprioritizes COMPETITOR below AUTHORITY (#459)', async () => {
+    const now = new Date();
+    const { service } = buildService({
+      retrievedCount: 3,
+      retrievedRows: [
+        {
+          id: 'rs_owned',
+          observationId: 'obs_1',
+          url: 'https://xingyun.example/guides/silent-nas',
+          domain: 'xingyun.example',
+          title: 'Owned Guide',
+          snippet: 'Owned',
+          wasOpened: true,
+          wasCited: false,
+          engine: 'deepseek',
+          createdAt: now,
+          observation: {
+            id: 'obs_1',
+            promptText: '家用 NAS 推荐',
+            engine: 'deepseek',
+            status: 'SUCCESS',
+            checkedAt: now,
+            createdAt: now,
+          },
+        },
+        {
+          id: 'rs_auth',
+          observationId: 'obs_2',
+          url: 'https://forbes.com/reviews/silent-nas',
+          domain: 'forbes.com',
+          title: 'Forbes Guide',
+          snippet: 'Forbes review',
+          wasOpened: true,
+          wasCited: false,
+          engine: 'deepseek',
+          createdAt: now,
+          observation: {
+            id: 'obs_2',
+            promptText: '静音 NAS 测评',
+            engine: 'deepseek',
+            status: 'SUCCESS',
+            checkedAt: now,
+            createdAt: now,
+          },
+        },
+        {
+          id: 'rs_comp',
+          observationId: 'obs_3',
+          url: 'https://compa.example/compare',
+          domain: 'compa.example',
+          title: 'CompA Compare',
+          snippet: 'CompA',
+          wasOpened: true,
+          wasCited: false,
+          engine: 'deepseek',
+          createdAt: now,
+          observation: {
+            id: 'obs_3',
+            promptText: '竞品对比',
+            engine: 'deepseek',
+            status: 'SUCCESS',
+            checkedAt: now,
+            createdAt: now,
+          },
+        },
+      ],
+    });
+
+    const thirdParty = await runInTenant('t_a', () =>
+      service.listNearMiss('brand_1', { days: 30, limit: 50, ownership: 'THIRD_PARTY' }),
+    );
+    expect(thirdParty.ownership).toBe('THIRD_PARTY');
+    expect(thirdParty.total).toBe(2);
+    expect(thirdParty.tierCounts).toEqual({
+      OPENED_NOT_CITED: 2,
+      RETRIEVED_NOT_CITED: 0,
+      CRAWLED_NOT_CITED: 0,
+      MENTIONED_NOT_OWNED: 0,
+    });
+    expect(thirdParty.items.every((i) => !i.isOwned)).toBe(true);
+    // AUTHORITY ranks above COMPETITOR
+    expect(thirdParty.items[0]?.domain).toBe('forbes.com');
+    expect(thirdParty.items[0]?.actionKind).toBe('THIRD_PARTY_OUTREACH');
+    expect(thirdParty.items[1]?.domain).toBe('compa.example');
+    expect(thirdParty.items[1]?.actionKind).toBe('COMPETITOR_COUNTER');
+
+    const ownedOnly = await runInTenant('t_a', () =>
+      service.listNearMiss('brand_1', { days: 30, limit: 50, ownership: 'OWNED' }),
+    );
+    expect(ownedOnly.ownership).toBe('OWNED');
+    expect(ownedOnly.total).toBe(1);
+    expect(ownedOnly.tierCounts.OPENED_NOT_CITED).toBe(1);
+    expect(ownedOnly.items[0]?.actionKind).toBe('OWNED_BOOST');
   });
 });

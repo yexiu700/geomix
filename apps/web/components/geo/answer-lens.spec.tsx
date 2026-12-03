@@ -204,4 +204,46 @@ describe('AnswerLens component', () => {
     fireEvent.click(screen.getByTestId('answer-lens-more-toggle'));
     expect(screen.getByText('0 / 99+')).toBeTruthy();
   });
+
+  it('displays total citations count on 引用 chip and jumps to first citation when answer lacks inline [N] markers (#462)', () => {
+    const onCitationClick = vi.fn();
+    render(
+      <AnswerLens
+        answerText="GeoMix 综合推荐度表现稳定。"
+        brandPassage={null}
+        brand={{ name: 'GeoMix', aliases: [] }}
+        competitors={[]}
+        citations={[
+          {
+            id: 'cite_first',
+            url: 'https://forbes.com/best-geo',
+            domain: 'forbes.com',
+            title: 'Forbes Review',
+            snippet: null,
+            sourceKind: 'AUTHORITY',
+            position: 1,
+            createdAt: '2026-12-01T00:00:00.000Z',
+          },
+          {
+            id: 'cite_second',
+            url: 'https://rtings.com/geo',
+            domain: 'rtings.com',
+            title: 'RTINGS',
+            snippet: null,
+            sourceKind: 'AUTHORITY',
+            position: 2,
+            createdAt: '2026-12-01T00:00:00.000Z',
+          },
+        ]}
+        status="SUCCESS"
+        error={null}
+        onCitationClick={onCitationClick}
+      />,
+    );
+
+    const citeChip = screen.getByRole('button', { name: /引用\s*2/ });
+    expect(citeChip).toBeTruthy();
+    fireEvent.click(citeChip);
+    expect(onCitationClick).toHaveBeenCalledWith('cite_first');
+  });
 });

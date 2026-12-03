@@ -1,6 +1,8 @@
 import {
   CITATION_SOURCE_KINDS,
+  formatShanghaiDateTime,
   normalizeVisibilityDomain,
+  sanitizeEntityTitleSegment,
   type CitationSourceKind,
   type VisibilityCitationListResponse,
   type VisibilityCitationSourceBreakdown,
@@ -215,4 +217,26 @@ export function filterObservationsByExcludedDomains(
       return !normalized || !excludedSet.has(normalized);
     }),
   }));
+}
+
+/**
+ * 信源拓扑任务下拉选项标签：优先展示产品线名称 + 月日时分，避免同产品线多轮监测难以区分（#462）。
+ */
+export function formatTraceRunOptionLabel(
+  run: {
+    name: string;
+    createdAt: string;
+    productLineName?: string | null;
+    productLineId?: string | null;
+  },
+  productLineLabels?: ReadonlyMap<string, string>,
+): string {
+  const resolvedLine =
+    run.productLineName?.trim() ||
+    (run.productLineId ? productLineLabels?.get(run.productLineId)?.trim() : '') ||
+    '';
+  const baseLabel = resolvedLine || sanitizeEntityTitleSegment(run.name, '监测任务');
+  const formatted = formatShanghaiDateTime(run.createdAt);
+  const shortTime = formatted && formatted !== '—' ? formatted.slice(5, 16) : '';
+  return shortTime ? `${baseLabel} · ${shortTime}` : baseLabel;
 }

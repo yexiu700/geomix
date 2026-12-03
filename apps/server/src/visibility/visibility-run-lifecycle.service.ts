@@ -33,12 +33,14 @@ import {
   type VisibilityConfig,
 } from './visibility.config';
 import {
+  collectAllMarketCompetitorDomains,
   dedupeStringsCaseInsensitive,
   deriveVisibilityRunId,
   mergeProductLineBrandAliases,
   presentObservationRecord,
   presentRunRecord,
   resolveEffectiveVisibilityCompetitors,
+  type ProductLineVisibilityContext,
 } from './visibility.mapper';
 import { VisibilityEngineHealthService } from './visibility-engine-health.service';
 import { VISIBILITY_RUN_ENQUEUER, type VisibilityRunEnqueuer } from './visibility-run.runner';
@@ -206,6 +208,7 @@ export class VisibilityRunLifecycleService {
               select: {
                 name: true,
                 markets: { select: { ownedDomains: true } },
+                productLines: { select: { competitorsJson: true } },
               },
             },
           },
@@ -239,13 +242,23 @@ export class VisibilityRunLifecycleService {
     const siblingMarkets =
       (row.brandMarket.brand as { markets?: Array<{ ownedDomains?: string[] }> } | null)?.markets ??
       [];
+    const siblingProductLines =
+      (
+        row.brandMarket.brand as {
+          productLines?: readonly ProductLineVisibilityContext[];
+        } | null
+      )?.productLines ?? [];
     const ownedDomains = Array.from(
       new Set([
         ...row.brandMarket.ownedDomains,
         ...siblingMarkets.flatMap((m) => m.ownedDomains ?? []),
       ]),
     );
-    const competitorDomains = competitors.flatMap((comp) => comp.domains);
+    const competitorDomains = collectAllMarketCompetitorDomains(
+      row.brandMarket.competitors,
+      siblingProductLines,
+      row.brandMarket.market,
+    );
 
     const metrics = recomputeRunMetrics(
       row.observations.map((obs) => ({

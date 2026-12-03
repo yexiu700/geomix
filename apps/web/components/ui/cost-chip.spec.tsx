@@ -28,5 +28,10 @@ describe('CostChip', () => {
     const free = screen.getByTestId('cost-chip');
     expect(free.textContent).toBe('免费');
     expect(free.className).toContain('gm-cost-chip--free');
+
+    rerender(<CostChip points={0} freeLabel="2点/次" zeroTone="neutral" data-testid="cost-chip" />);
+    const neutralZero = screen.getByTestId('cost-chip');
+    expect(neutralZero.textContent).toBe('2点/次');
+    expect(neutralZero.className).not.toContain('gm-cost-chip--free');
   });
 });

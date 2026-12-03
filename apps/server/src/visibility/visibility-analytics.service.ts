@@ -6,6 +6,7 @@ import {
   VISIBILITY_ENGINE_LABELS,
   classifyCitationSource,
   cleanCitationTitle,
+  cleanShoppingCardTitle,
   computeVisibilityPct,
   extractGoogleShoppingCardInfo,
   isEngineAllowedForMarket,
@@ -14,6 +15,7 @@ import {
   isVisibilityEngine,
   normalizeCitationUrl,
   normalizeFanOutQueries,
+  normalizeShoppingTitleKey,
   normalizeVisibilityDomain,
   type CitationSourceKind,
   type GeoMarket,
@@ -47,15 +49,16 @@ import {
   buildDailyTrend,
   buildEngineBreakdown,
   buildProductLineBreakdown,
+  collectAllMarketCompetitorDomains,
   computeOverviewMetricsAndGroups,
   higherPrioritySourceKind,
   isEffectiveBrandMention,
+  marketTimeWindowFromQuery,
   mergeAllProductLinesBrandAliases,
   mergeProductLineBrandAliases,
   mergeVisibilityCompetitorsForAllLines,
   parseStoredCompetitorHits,
   resolveEffectiveVisibilityCompetitors,
-  shanghaiWindowFromQuery,
   type OverviewProfileContext,
   type ProductLineVisibilityContext,
 } from './visibility.mapper';
@@ -152,29 +155,11 @@ export class VisibilityAnalyticsService {
     productLineId?: string,
   ): Promise<{
     competitors: ReturnType<typeof resolveEffectiveVisibilityCompetitors>;
+    allCompetitorDomains: string[];
     aliases: string[];
     productLines: ProductLineVisibilityContext[];
   }> {
     const delegate = this.prisma.scoped.brandProductLine;
-    if (productLineId) {
-      const productLine: ProductLineVisibilityContext | null =
-        typeof delegate?.findFirst === 'function'
-          ? ((await delegate.findFirst({
-              where: { id: productLineId, brandId },
-              select: { id: true, name: true, localNamesJson: true, competitorsJson: true },
-            })) ?? null)
-          : null;
-      return {
-        competitors: resolveEffectiveVisibilityCompetitors(
-          market.competitors,
-          productLine,
-          market.market,
-        ),
-        aliases: mergeProductLineBrandAliases(market.aliases ?? [], productLine, market.market),
-        productLines: productLine ? [productLine] : [],
-      };
-    }
-
     const allLines: ProductLineVisibilityContext[] =
       typeof delegate?.findMany === 'function'
         ? await delegate.findMany({
@@ -183,12 +168,46 @@ export class VisibilityAnalyticsService {
             select: { id: true, name: true, localNamesJson: true, competitorsJson: true },
           })
         : [];
+    const allCompetitorDomains = collectAllMarketCompetitorDomains(
+      market.competitors,
+      allLines,
+      market.market,
+    );
+
+    if (productLineId) {
+      const matchedFromAll = allLines.find((line) => line.id === productLineId) ?? null;
+      const productLine: ProductLineVisibilityContext | null =
+        matchedFromAll ??
+        (typeof delegate?.findFirst === 'function'
+          ? ((await delegate.findFirst({
+              where: { id: productLineId, brandId },
+              select: { id: true, name: true, localNamesJson: true, competitorsJson: true },
+            })) ?? null)
+          : null);
+      const effectiveLines = productLine && !matchedFromAll ? [...allLines, productLine] : allLines;
+      return {
+        competitors: resolveEffectiveVisibilityCompetitors(
+          market.competitors,
+          productLine,
+          market.market,
+        ),
+        allCompetitorDomains: collectAllMarketCompetitorDomains(
+          market.competitors,
+          effectiveLines,
+          market.market,
+        ),
+        aliases: mergeProductLineBrandAliases(market.aliases ?? [], productLine, market.market),
+        productLines: productLine ? [productLine] : [],
+      };
+    }
+
     return {
       competitors: mergeVisibilityCompetitorsForAllLines(
         market.competitors,
         allLines,
         market.market,
       ),
+      allCompetitorDomains,
       aliases: mergeAllProductLinesBrandAliases(market.aliases ?? [], allLines, market.market),
       productLines: allLines,
     };
@@ -214,10 +233,11 @@ export class VisibilityAnalyticsService {
       competitors: scope.competitors,
       ownedDomains,
     });
-    const window = shanghaiWindowFromQuery({
+    const window = marketTimeWindowFromQuery({
       days: query.days,
       from: query.from,
       to: query.to,
+      market: market.market,
     });
 
     const observations = await this.prisma.scoped.visibilityObservation.findMany({
@@ -253,7 +273,9 @@ export class VisibilityAnalyticsService {
     ).length;
     metrics.simulatedChecks = simulatedChecks;
     metrics.hasSimulatedObservations = simulatedChecks > 0;
-    const trend = buildDailyTrend(observations, window.keys, overviewCtx, query.engine);
+    const trend = buildDailyTrend(observations, window.keys, overviewCtx, query.engine, {
+      market: market.market,
+    });
     const byEngine = buildEngineBreakdown(observations, overviewCtx);
     const byProductLine =
       !query.productLineId && scope.productLines.length > 0
@@ -272,6 +294,7 @@ export class VisibilityAnalyticsService {
       market: market.market,
       metrics,
       trend,
+      trendTimezone: window.timezone,
       byEngine,
       ...(byProductLine.length > 0 ? { byProductLine } : {}),
       brandGroups,
@@ -292,12 +315,13 @@ export class VisibilityAnalyticsService {
       this.resolveBrandOwnedDomains(brand.id, market.ownedDomains ?? []),
       this.resolveProductLineVisibilityScope(brand.id, market, query.productLineId),
     ]);
-    const competitorDomains = scope.competitors.flatMap((comp) => comp.domains ?? []);
+    const competitorDomains = scope.allCompetitorDomains;
 
-    const window = shanghaiWindowFromQuery({
+    const window = marketTimeWindowFromQuery({
       days: query.days,
       from: query.from,
       to: query.to,
+      market: market.market,
     });
 
     const observationWhere = {
@@ -426,7 +450,7 @@ export class VisibilityAnalyticsService {
             {
               productKey: shopInfo.productKey,
               productId: shopInfo.productId,
-              title: cleanCitationTitle(row.title),
+              title: cleanShoppingCardTitle(row.title) ?? cleanCitationTitle(row.title),
               query: shopInfo.query,
               url: shopInfo.url,
               rawAppearances: 1,
@@ -568,10 +592,11 @@ export class VisibilityAnalyticsService {
       aliases: scope.aliases,
       competitors: scope.competitors,
     });
-    const window = shanghaiWindowFromQuery({
+    const window = marketTimeWindowFromQuery({
       days: query.days,
       from: query.from,
       to: query.to,
+      market: market.market,
     });
 
     const observations = await this.prisma.scoped.visibilityObservation.findMany({
@@ -783,49 +808,57 @@ function aggregateShoppingExposure(
     };
   }
 
+  type ShoppingEntry = {
+    productKey: string;
+    productId: string | null;
+    title: string | null;
+    query: string | null;
+    url: string;
+    obsIds: Set<string>;
+    rawAppearances: number;
+    questionKeys: Set<string>;
+  };
+
   let dedupedExposures = 0;
   let rawCardCount = 0;
 
-  const productAgg = new Map<
-    string,
-    {
-      productKey: string;
-      productId: string | null;
-      title: string | null;
-      query: string | null;
-      url: string;
-      observationCount: number;
-      rawAppearances: number;
-      questionKeys: Set<string>;
-    }
-  >();
+  const productAgg = new Map<string, ShoppingEntry>();
 
-  for (const { promptKey, cards } of obsShopping.values()) {
+  const pickPreferredTitle = (current: string | null, candidate: string | null): string | null => {
+    const cleanedCandidate = cleanShoppingCardTitle(candidate);
+    if (!cleanedCandidate) return current;
+    if (!current || GENERIC_SHOPPING_TITLE_RE.test(current)) return cleanedCandidate;
+    if (
+      !GENERIC_SHOPPING_TITLE_RE.test(cleanedCandidate) &&
+      cleanedCandidate.length < current.length
+    ) {
+      return cleanedCandidate;
+    }
+    return current;
+  };
+
+  // Pass 1：按精确 ID 前缀后的 productKey（区分 cid: / productid: 等）聚合同商品多观测出现（Issue #453）
+  for (const [obsId, { promptKey, cards }] of obsShopping.entries()) {
     dedupedExposures += cards.size;
     for (const card of cards.values()) {
       rawCardCount += card.rawAppearances;
+      const cleanedTitle = cleanShoppingCardTitle(card.title);
       const existing = productAgg.get(card.productKey);
       if (existing) {
-        existing.observationCount += 1;
+        existing.obsIds.add(obsId);
         existing.rawAppearances += card.rawAppearances;
         existing.questionKeys.add(promptKey);
-        if (
-          (!existing.title || GENERIC_SHOPPING_TITLE_RE.test(existing.title)) &&
-          card.title &&
-          !GENERIC_SHOPPING_TITLE_RE.test(card.title)
-        ) {
-          existing.title = card.title;
-        }
+        existing.title = pickPreferredTitle(existing.title, cleanedTitle);
         if (!existing.query && card.query) existing.query = card.query;
         if (!existing.productId && card.productId) existing.productId = card.productId;
       } else {
         productAgg.set(card.productKey, {
           productKey: card.productKey,
           productId: card.productId,
-          title: card.title,
+          title: cleanedTitle,
           query: card.query,
           url: card.url,
-          observationCount: 1,
+          obsIds: new Set([obsId]),
           rawAppearances: card.rawAppearances,
           questionKeys: new Set([promptKey]),
         });
@@ -833,14 +866,54 @@ function aggregateShoppingExposure(
     }
   }
 
-  const items: VisibilityShoppingExposureItem[] = [...productAgg.values()]
+  // Pass 2：不同 ID（如 cid: vs productid:）但清理后商品名标准化一致时合并为同一商品曝光（Issue #461）
+  const mergedEntries: ShoppingEntry[] = [];
+  const byTitleKey = new Map<string, ShoppingEntry>();
+
+  for (const entry of productAgg.values()) {
+    const cleanedTitle = cleanShoppingCardTitle(entry.title);
+    const titleKey =
+      cleanedTitle && !GENERIC_SHOPPING_TITLE_RE.test(cleanedTitle)
+        ? normalizeShoppingTitleKey(cleanedTitle)
+        : null;
+    if (!titleKey) {
+      mergedEntries.push({ ...entry, title: cleanedTitle });
+      continue;
+    }
+
+    const existing = byTitleKey.get(titleKey);
+    if (!existing) {
+      const normalizedEntry: ShoppingEntry = { ...entry, title: cleanedTitle };
+      byTitleKey.set(titleKey, normalizedEntry);
+      mergedEntries.push(normalizedEntry);
+      continue;
+    }
+
+    for (const obsId of entry.obsIds) existing.obsIds.add(obsId);
+    for (const qKey of entry.questionKeys) existing.questionKeys.add(qKey);
+    existing.rawAppearances += entry.rawAppearances;
+    existing.title = pickPreferredTitle(existing.title, cleanedTitle);
+    if (!existing.query && entry.query) existing.query = entry.query;
+    if (
+      entry.productKey.startsWith('productid:') &&
+      !existing.productKey.startsWith('productid:')
+    ) {
+      existing.productKey = entry.productKey;
+      existing.url = entry.url;
+      if (entry.productId) existing.productId = entry.productId;
+    } else if (!existing.productId && entry.productId) {
+      existing.productId = entry.productId;
+    }
+  }
+
+  const items: VisibilityShoppingExposureItem[] = mergedEntries
     .map((entry) => ({
       productKey: entry.productKey,
       productId: entry.productId,
       title: pickShoppingCardDisplayTitle(entry.title, entry.query, entry.productId),
       query: entry.query,
       url: entry.url,
-      observationCount: entry.observationCount,
+      observationCount: entry.obsIds.size,
       rawAppearances: entry.rawAppearances,
       questionCount: entry.questionKeys.size,
     }))
@@ -856,7 +929,7 @@ function aggregateShoppingExposure(
     .slice(0, 20);
 
   return {
-    uniqueProducts: productAgg.size,
+    uniqueProducts: mergedEntries.length,
     dedupedExposures,
     rawCardCount,
     observationCount: obsShopping.size,

@@ -1,4 +1,4 @@
-import { validateControlPromptsAgainstSeeds } from '@geomix/shared';
+import { BRAND_MAX_COMPETITORS, validateControlPromptsAgainstSeeds } from '@geomix/shared';
 import { describe, expect, it } from 'vitest';
 import {
   buildFallbackSeedPromptSuggestionResponse,
@@ -8,7 +8,7 @@ import {
 describe('brand-form-helpers AI prefill merge & fallback (#405)', () => {
   it('appends and dedupes without overwriting user edits, enforces all field caps, and strips control prompts overlapping seeds', () => {
     const existingAliases = Array.from({ length: 19 }, (_, idx) => `SKU-${idx + 1}`);
-    const existingCompetitors = Array.from({ length: 9 }, (_, idx) => ({
+    const existingCompetitors = Array.from({ length: BRAND_MAX_COMPETITORS - 1 }, (_, idx) => ({
       name: `竞品${idx + 1}`,
       aliases: [],
       domains: [`comp${idx + 1}.example.com`],
@@ -57,9 +57,9 @@ describe('brand-form-helpers AI prefill merge & fallback (#405)', () => {
     expect(merged.addedCounts.aliases).toBe(1);
     expect(merged.truncatedCounts.aliases).toBe(1);
 
-    // Competitors capped at 10 with normalized domain
-    expect(merged.competitors).toHaveLength(10);
-    expect(merged.competitors[9]).toEqual({
+    // Competitors capped at BRAND_MAX_COMPETITORS with normalized domain
+    expect(merged.competitors).toHaveLength(BRAND_MAX_COMPETITORS);
+    expect(merged.competitors[BRAND_MAX_COMPETITORS - 1]).toEqual({
       name: '新竞品10',
       aliases: ['NewComp'],
       domains: ['newcomp.example.com'],

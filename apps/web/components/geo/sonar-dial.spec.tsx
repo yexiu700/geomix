@@ -405,4 +405,30 @@ describe('SonarDial', () => {
     const singleHit = screen.getByRole('button', { name: '筛选引擎-ChatGPT' });
     expect(singleHit.getAttribute('d')).toContain('A 140 140');
   });
+
+  it('excludes offlineEngines from radar polygon and shows muted legend (#460)', () => {
+    render(
+      <SonarDial
+        market="CN"
+        engines={['deepseek', 'doubao']}
+        offlineEngines={['tongyi', 'yuanbao']}
+        byEngine={[
+          {
+            engine: 'deepseek',
+            completedChecks: 4,
+            mentionedChecks: 2,
+            visibilityPct: 50,
+            avgPosition: 1,
+          },
+        ]}
+        overallPct={50}
+        onSelectEngine={vi.fn()}
+      />,
+    );
+
+    expect(document.querySelector('.gm-sonar')?.getAttribute('data-engine-count')).toBe('2');
+    const legend = screen.getByTestId('sonar-offline-engines');
+    expect(legend.textContent).toContain('通义千问 · 暂未上线');
+    expect(legend.textContent).toContain('腾讯元宝 · 暂未上线');
+  });
 });

@@ -559,10 +559,11 @@ describe('VisibilityWorkspace 3-Tab dual-market UI', () => {
       </ConsoleProvider>,
     );
 
-    // Tab 1: CN SonarDial has exactly 4 active spokes (#411)
+    // Tab 1: CN SonarDial excludes 2 offline engines from polygon (2 online spokes + offline legend) (#411, #460)
     await waitFor(() => {
-      expect(document.querySelector('.gm-sonar')?.getAttribute('data-engine-count')).toBe('4');
+      expect(document.querySelector('.gm-sonar')?.getAttribute('data-engine-count')).toBe('2');
     });
+    expect(screen.getByTestId('sonar-offline-engines').textContent).toContain('暂未上线');
     expect(screen.getAllByText('75.0%').length).toBeGreaterThan(0);
 
     // Switch to Tab 2 (Runs): 4 CN engines, ONLY 2 online pre-checked, 2 offline disabled with 暂未上线
@@ -1402,20 +1403,21 @@ describe('VisibilityWorkspace 3-Tab dual-market UI', () => {
     fireEvent.click(await screen.findByTestId('near-miss-collapse-toggle'));
     expect(await screen.findByTestId('near-miss-boost-btn-nm_owned_1')).toBeTruthy();
 
-    // Switch to THIRD_PARTY -> MUST NOT pass sourceKind='THIRD_PARTY' to backend!
+    // Switch to THIRD_PARTY -> passes native ownership='THIRD_PARTY' to backend (#459)
     fireEvent.click(screen.getByTestId('near-miss-ownership-THIRD_PARTY'));
     await waitFor(() => {
       const lastCallParams = nearMissSpy.mock.calls.at(-1)?.[2];
+      expect(lastCallParams?.ownership).toBe('THIRD_PARTY');
       expect(lastCallParams?.sourceKind).toBeUndefined();
       expect(screen.queryByTestId('near-miss-boost-btn-nm_owned_1')).toBeNull();
       expect(screen.getByTestId('near-miss-boost-btn-nm_third_1')).toBeTruthy();
     });
 
-    // Switch to OWNED -> passes sourceKind='OWNED'
+    // Switch to OWNED -> passes native ownership='OWNED' (#459)
     fireEvent.click(screen.getByTestId('near-miss-ownership-OWNED'));
     await waitFor(() => {
       const lastCallParams = nearMissSpy.mock.calls.at(-1)?.[2];
-      expect(lastCallParams?.sourceKind).toBe('OWNED');
+      expect(lastCallParams?.ownership).toBe('OWNED');
     });
 
     // One-click boost -> POST /briefs/from-near-miss + invalidateFreshness('briefs') + navigate /studio

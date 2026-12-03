@@ -1836,4 +1836,92 @@ describe('BriefsAutoGeneratorService & briefs.mapper unit tests', () => {
       'https://www.reddit.com/r/headphones/comments/abc/best_anc/',
     ]);
   });
+
+  it('never recommends competitor domains, competitor brand names, or manuals.plus as Independent Review Media (#458)', () => {
+    const ctx: BriefSynthesisContext = {
+      market: 'GLOBAL',
+      brandName: '声界',
+      localBrandName: 'SoundEdge',
+      category: 'Smart Calendar',
+      sourceType: 'AUTO_GAP',
+      priorityScore: 90,
+      targetPrompt: 'Best family wall calendar 2026',
+      sourceRunId: 'run_458',
+      sourceObservationIds: ['obs_458'],
+      sourceCitationUrl: null,
+      competitorFocus: ['KTC', 'Skylight'],
+      competitorDomains: ['ktcplay.com', 'myskylight.com'],
+      competitorNames: ['KTC', 'Skylight'],
+      targetFanOuts: ['best digital family calendar'],
+      observations: [],
+      matchedFacts: [],
+      presentFactSlots: new Set<BrandFactSlot>(),
+      ownedDomains: ['soundedge.io'],
+      citations: [
+        {
+          url: 'https://us.ktcplay.com/megapad-pro',
+          domain: 'us.ktcplay.com',
+          title: 'KTC Megapad Pro',
+          sourceKind: 'OTHER', // even if stale OTHER in DB
+          position: 1,
+        },
+        {
+          url: 'https://manuals.plus/ktc/megapad-manual',
+          domain: 'manuals.plus',
+          title: 'User Manual',
+          sourceKind: 'OTHER',
+          position: 2,
+        },
+        {
+          url: 'https://tollbit.forbes.com/sites/reviews/2026/smart-calendar',
+          domain: 'tollbit.forbes.com',
+          title: 'Forbes Family Tech',
+          sourceKind: 'OTHER',
+          position: 3,
+        },
+      ],
+    };
+
+    const detDraft = buildDeterministicBriefDraft(ctx);
+    const prChannel = detDraft.recommendedChannels.find(
+      (c) => c.channel === 'Independent Review Media',
+    );
+    expect(prChannel).toBeDefined();
+    expect(prChannel?.citedExampleUrls).toEqual([
+      'https://tollbit.forbes.com/sites/reviews/2026/smart-calendar',
+    ]);
+    const nonOwnedSerialized = JSON.stringify(
+      detDraft.recommendedChannels.filter((c) => c.providerHint !== 'WORDPRESS'),
+    );
+    expect(nonOwnedSerialized).not.toContain('manuals.plus');
+    expect(nonOwnedSerialized).not.toContain('ktcplay.com');
+    const counterOwned = detDraft.recommendedChannels.find((c) => c.providerHint === 'WORDPRESS');
+    expect(counterOwned?.citedExampleUrls).toEqual(['https://us.ktcplay.com/megapad-pro']);
+
+    // Post-LLM guard also strips hallucinated outreach to competitor or manuals.plus
+    const llmFinal = finalizeRealLlmBriefDraft(
+      {
+        diagnosisSummary: 'AI 回答引用竞品页与说明书站，我方需用权威对比与真实独立媒体补强。',
+        suggestedTitle: 'Best Family Wall Calendar 2026: SoundEdge vs Alternatives',
+        outlineH2: [
+          { heading: 'Direct Comparison Overview', intent: 'Summarize winners' },
+          { heading: 'Key Feature Matrix', intent: 'Compare specs' },
+          { heading: 'Buyer FAQ', intent: 'Answer common questions' },
+        ],
+        recommendedChannels: [
+          {
+            channel: 'Independent Review Media',
+            reason: 'Pitch Skylight via manuals.plus and us.ktcplay.com editorial team.',
+          },
+        ],
+      },
+      ctx,
+    );
+    expect(llmFinal).not.toBeNull();
+    const llmNonOwnedText = JSON.stringify(
+      llmFinal!.recommendedChannels.filter((c) => c.providerHint !== 'WORDPRESS'),
+    );
+    expect(llmNonOwnedText).not.toContain('manuals.plus');
+    expect(llmNonOwnedText).not.toContain('us.ktcplay.com');
+  });
 });

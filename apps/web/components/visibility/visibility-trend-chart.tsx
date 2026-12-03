@@ -11,6 +11,8 @@ import { EmptyState } from '../ui';
 export type VisibilityTrendChartProps = {
   points: readonly VisibilityTrendPoint[];
   selectedEngine?: VisibilityEngineKey;
+  days?: number;
+  timezoneLabel?: string;
   loading?: boolean;
 };
 
@@ -35,6 +37,8 @@ function shortDateLabel(dateKey: string): string {
 export function VisibilityTrendChart({
   points,
   selectedEngine,
+  days,
+  timezoneLabel,
   loading = false,
 }: VisibilityTrendChartProps): JSX.Element {
   const gradId = useId();
@@ -63,23 +67,37 @@ export function VisibilityTrendChart({
   const geometry = useMemo(() => {
     const count = seriesPoints.length;
     if (count === 0) {
-      return { coords: [], linePath: '', areaPath: '', xLabelIndices: new Set<number>() };
+      return { coords: [], segments: [], xLabelIndices: new Set<number>() };
     }
+    const baseY = PAD_T + PLOT_H;
     const coords = seriesPoints.map((pt, idx) => {
       const x = count === 1 ? PAD_L + PLOT_W / 2 : PAD_L + (idx / (count - 1)) * PLOT_W;
-      const pct = Math.max(0, Math.min(100, pt.visibilityPct));
-      const y = PAD_T + PLOT_H - (pct / 100) * PLOT_H;
+      const pct = pt.completedChecks > 0 ? Math.max(0, Math.min(100, pt.visibilityPct)) : 0;
+      const y = pt.completedChecks > 0 ? PAD_T + PLOT_H - (pct / 100) * PLOT_H : baseY;
       return { idx, x, y, pt };
     });
 
-    const linePath = coords
-      .map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
-      .join(' ');
-    const baseY = PAD_T + PLOT_H;
-    const areaPath =
-      coords.length > 0
-        ? `${linePath} L ${coords[coords.length - 1]!.x.toFixed(1)} ${baseY} L ${coords[0]!.x.toFixed(1)} ${baseY} Z`
-        : '';
+    // Break line/area across completedChecks === 0 days (#460): only connect contiguous active runs
+    const segments: Array<{ linePath: string; areaPath: string }> = [];
+    let currentRun: typeof coords = [];
+    const flushRun = () => {
+      if (currentRun.length >= 2) {
+        const linePath = currentRun
+          .map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
+          .join(' ');
+        const areaPath = `${linePath} L ${currentRun[currentRun.length - 1]!.x.toFixed(1)} ${baseY} L ${currentRun[0]!.x.toFixed(1)} ${baseY} Z`;
+        segments.push({ linePath, areaPath });
+      }
+      currentRun = [];
+    };
+    for (const c of coords) {
+      if (c.pt.completedChecks > 0) {
+        currentRun.push(c);
+      } else {
+        flushRun();
+      }
+    }
+    flushRun();
 
     const xLabelIndices = new Set<number>();
     if (count <= 7) {
@@ -98,7 +116,7 @@ export function VisibilityTrendChart({
       xLabelIndices.add(count - 1);
     }
 
-    return { coords, linePath, areaPath, xLabelIndices };
+    return { coords, segments, xLabelIndices };
   }, [seriesPoints]);
 
   if (loading) {
@@ -119,9 +137,15 @@ export function VisibilityTrendChart({
 
   const hovered = hoveredIdx !== null ? (geometry.coords[hoveredIdx] ?? null) : null;
   const engineSuffix = selectedEngine ? `（${VISIBILITY_ENGINE_LABELS[selectedEngine]}）` : '';
+  const activeDaysCount = seriesPoints.filter((pt) => pt.completedChecks > 0).length;
+  const windowDaysCount = days ?? seriesPoints.length;
 
   return (
     <div className="gm-vis-trend-wrap">
+      <div className="gm-vis-trend-summary" data-testid="visibility-trend-active-days">
+        近 <span className="gm-num">{windowDaysCount}</span> 天内有效监测{' '}
+        <span className="gm-num">{activeDaysCount}</span> 天
+      </div>
       <svg
         viewBox={`0 0 ${W} ${H}`}
         width="100%"
@@ -164,17 +188,19 @@ export function VisibilityTrendChart({
           );
         })}
 
-        {geometry.areaPath ? <path d={geometry.areaPath} fill={`url(#${gradId})`} /> : null}
-        {geometry.linePath ? (
-          <path
-            d={geometry.linePath}
-            fill="none"
-            stroke={GM.sig.cited}
-            strokeWidth={2}
-            strokeLinejoin="round"
-            strokeLinecap="round"
-          />
-        ) : null}
+        {geometry.segments.map((seg, segIdx) => (
+          <g key={`seg-${segIdx}`}>
+            <path d={seg.areaPath} fill={`url(#${gradId})`} />
+            <path
+              d={seg.linePath}
+              fill="none"
+              stroke={GM.sig.cited}
+              strokeWidth={2}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+          </g>
+        ))}
 
         {geometry.coords.map(({ idx, x, y, pt }) => {
           const active = hoveredIdx === idx;
@@ -198,12 +224,18 @@ export function VisibilityTrendChart({
                 cy={y}
                 r={active ? 4.5 : pt.completedChecks > 0 ? 3 : 2}
                 fill={pt.completedChecks > 0 ? GM.sig.cited : GM.bg.elevated}
-                stroke={active ? GM.phosphor : GM.sig.cited}
+                stroke={
+                  active ? GM.phosphor : pt.completedChecks > 0 ? GM.sig.cited : GM.chart.axis
+                }
                 strokeWidth={active ? 2 : 1.5}
                 className="gm-trend-node"
                 tabIndex={0}
                 role="button"
-                aria-label={`${pt.date} 提及率 ${formatPct(pt.visibilityPct)}`}
+                aria-label={
+                  pt.completedChecks > 0
+                    ? `${pt.date} 提及率 ${formatPct(pt.visibilityPct)}`
+                    : `${pt.date} 当日无监测`
+                }
                 onMouseEnter={() => setHoveredIdx(idx)}
                 onMouseLeave={() => setHoveredIdx((prev) => (prev === idx ? null : prev))}
                 onFocus={() => setHoveredIdx(idx)}
@@ -224,14 +256,23 @@ export function VisibilityTrendChart({
             transform: hovered.x > W * 0.68 ? 'translate(-108%, -50%)' : 'translate(10%, -50%)',
           }}
         >
-          <div className="gm-sonar-tooltip-title gm-num">{hovered.pt.date}</div>
-          <div>
-            提及率：<span className="gm-num">{formatPct(hovered.pt.visibilityPct)}</span>
+          <div className="gm-sonar-tooltip-title gm-num">
+            {hovered.pt.date}
+            {timezoneLabel ? ` · ${timezoneLabel}` : ''}
           </div>
-          <div>
-            提及 <span className="gm-num">{hovered.pt.mentionedChecks}</span> / 观测{' '}
-            <span className="gm-num">{hovered.pt.completedChecks}</span>
-          </div>
+          {hovered.pt.completedChecks === 0 ? (
+            <div>当日无监测</div>
+          ) : (
+            <>
+              <div>
+                提及率：<span className="gm-num">{formatPct(hovered.pt.visibilityPct)}</span>
+              </div>
+              <div>
+                提及 <span className="gm-num">{hovered.pt.mentionedChecks}</span> / 观测{' '}
+                <span className="gm-num">{hovered.pt.completedChecks}</span>
+              </div>
+            </>
+          )}
         </div>
       ) : null}
 
@@ -248,7 +289,7 @@ export function VisibilityTrendChart({
           {seriesPoints.map((pt) => (
             <tr key={`${pt.engine}-${pt.date}`}>
               <td>{pt.date}</td>
-              <td>{formatPct(pt.visibilityPct)}</td>
+              <td>{pt.completedChecks > 0 ? formatPct(pt.visibilityPct) : '当日无监测'}</td>
               <td>{pt.mentionedChecks}</td>
               <td>{pt.completedChecks}</td>
             </tr>

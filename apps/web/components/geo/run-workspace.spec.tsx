@@ -390,4 +390,36 @@ describe('RunWorkspace observation detail & fidelity (#191, #217)', () => {
     expect(screen.getByText('Top-1 首推率')).toBeTruthy();
     expect(document.body.textContent).toContain('Top-3 占比 100.0% · 均位 #1.0 · 顺位分 100.0');
   });
+
+  it('renders discoveredCompetitors bar and invokes 1-click onAddDiscoveredCompetitor (#456)', async () => {
+    const onAdd = vi.fn();
+    const obs = makeObservation({
+      id: 'obs_disc_1',
+      discoveredCompetitors: [{ name: 'Acer Nitro', position: 2, sentiment: 'positive' }],
+    });
+
+    render(
+      <RunWorkspace
+        run={makeRunDetail([obs])}
+        profile={makeProfile()}
+        obsEngineFilter=""
+        onObsEngineFilterChange={vi.fn()}
+        obsMentionFilter="all"
+        onObsMentionFilterChange={vi.fn()}
+        obsSentimentFilter=""
+        onObsSentimentFilterChange={vi.fn()}
+        filteredObservations={[obs]}
+        onResetFilters={vi.fn()}
+        onAddDiscoveredCompetitor={onAdd}
+      />,
+    );
+
+    const bar = screen.getByTestId('discovered-competitors-bar');
+    expect(bar.textContent).toContain('Acer Nitro');
+    expect(bar.textContent).toContain('#2');
+    const addBtn = screen.getByTestId('add-discovered-competitor-Acer Nitro');
+    expect(addBtn.textContent).toBe('加入');
+    fireEvent.click(addBtn);
+    expect(onAdd).toHaveBeenCalledWith('Acer Nitro');
+  });
 });

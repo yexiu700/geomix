@@ -78,6 +78,20 @@ export function toShanghaiDateKey(input: Date | string): string {
 }
 
 /**
+ * 将任意时间转换为 UTC 下的 YYYY-MM-DD 字符串（用于海外 GLOBAL 市场趋势聚合，#460）。
+ */
+export function toUtcDateKey(input: Date | string): string {
+  const d = typeof input === 'string' ? new Date(input) : input;
+  if (Number.isNaN(d.getTime())) {
+    throw new Error('无效的时间戳');
+  }
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+/**
  * 计算以 now 所在上海自然日为终点的近 5 日窗口（含首尾 UTC 边界与严格 5 个升序日期键）。
  */
 export function shanghaiFiveDayWindowUtc(now: Date = new Date()): {

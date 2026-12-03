@@ -87,6 +87,18 @@ export function VisibilityOverviewTab({
     totalMarketEngines > 0 ? totalMarketEngines : activeMarket === 'CN' ? 4 : 5;
   const visibleEngineKeys =
     totalMarketEngines > 0 ? marketEngines!.map((item) => item.key) : undefined;
+  const onlineEngineKeys =
+    totalMarketEngines > 0
+      ? marketEngines!.filter((item) => item.available).map((item) => item.key)
+      : undefined;
+  const offlineEngineKeys =
+    totalMarketEngines > 0
+      ? marketEngines!.filter((item) => !item.available).map((item) => item.key)
+      : undefined;
+  const trendTimezoneLabel =
+    (overview?.trendTimezone ?? (activeMarket === 'GLOBAL' ? 'UTC' : 'Asia/Shanghai')) === 'UTC'
+      ? 'UTC'
+      : '上海自然日';
   const showEngineCoverageBadge =
     totalMarketEngines > 0 && availableMarketEngines < totalMarketEngines;
   const hasSimulatedObservations = Boolean(metrics?.hasSimulatedObservations);
@@ -228,7 +240,10 @@ export function VisibilityOverviewTab({
           ) : null}
           <SonarDial
             market={activeMarket}
-            engines={visibleEngineKeys}
+            engines={
+              onlineEngineKeys && onlineEngineKeys.length > 0 ? onlineEngineKeys : visibleEngineKeys
+            }
+            offlineEngines={offlineEngineKeys}
             byEngine={overview?.byEngine}
             overallPct={metrics?.visibilityPct ?? 0}
             selectedEngine={selectedEngine}
@@ -248,7 +263,7 @@ export function VisibilityOverviewTab({
               <span className="gm-vis-chart-unit">单位：%</span>
               <span className="gm-vis-chart-range gm-num">近 {days} 天</span>
               <Explain
-                text={`按上海自然日聚合有效观测提及率${selectedEngine ? ` · ${VISIBILITY_ENGINE_LABELS[selectedEngine]}` : ''}`}
+                text={`按${trendTimezoneLabel === 'UTC' ? ' UTC 自然日' : '上海自然日'}聚合有效观测提及率${selectedEngine ? ` · ${VISIBILITY_ENGINE_LABELS[selectedEngine]}` : ''}`}
               />
             </div>
           }
@@ -256,6 +271,8 @@ export function VisibilityOverviewTab({
           <VisibilityTrendChart
             points={overview?.trend ?? []}
             selectedEngine={selectedEngine}
+            days={days}
+            timezoneLabel={trendTimezoneLabel}
             loading={loading && !overview}
           />
         </Section>

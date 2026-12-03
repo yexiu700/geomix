@@ -6,6 +6,7 @@ import {
   isSafeDistributionHttpUrl,
   type CreateNearMissBoostBriefInput,
   type GeoMarket,
+  type NearMissActionKind,
   type NearMissItemDto,
   type NearMissListResponse,
   type NearMissTier,
@@ -113,6 +114,20 @@ function createEmptyTierCounts(): Record<NearMissTier, number> {
   };
 }
 
+const ACTION_KIND_BUTTON_LABELS: Record<NearMissActionKind, string> = {
+  OWNED_BOOST: '补强',
+  THIRD_PARTY_OUTREACH: '拓展',
+  COMPETITOR_COUNTER: '反制',
+};
+
+function getNearMissActionLabel(row: NearMissItemDto): string {
+  if (row.actionKind) {
+    return ACTION_KIND_BUTTON_LABELS[row.actionKind] ?? '补强';
+  }
+  if (row.isOwned) return '补强';
+  return row.sourceKind === 'COMPETITOR' ? '反制' : '拓展';
+}
+
 export function VisibilityNearMissPanel({
   data,
   loading,
@@ -132,27 +147,22 @@ export function VisibilityNearMissPanel({
 
   const { visibleItems, displayTierCounts, totalCount } = useMemo(() => {
     const rawItems = data?.items ?? [];
-
-    if (ownershipFilter === 'THIRD_PARTY') {
-      const nonOwned = rawItems.filter((item) => !item.isOwned);
-      const counts = createEmptyTierCounts();
-      for (const item of nonOwned) {
-        counts[item.tier] = (counts[item.tier] ?? 0) + 1;
-      }
-      const filtered = tierFilter ? nonOwned.filter((item) => item.tier === tierFilter) : nonOwned;
-      return {
-        visibleItems: filtered,
-        displayTierCounts: counts,
-        totalCount: nonOwned.length,
-      };
-    }
-
     const ownershipFiltered =
-      ownershipFilter === 'OWNED' ? rawItems.filter((item) => item.isOwned) : rawItems;
+      ownershipFilter === 'OWNED'
+        ? rawItems.filter((item) => item.isOwned)
+        : ownershipFilter === 'THIRD_PARTY'
+          ? rawItems.filter((item) => !item.isOwned)
+          : rawItems;
 
     const serverCounts = data?.tierCounts;
+    const serverMatchesOwnership =
+      Boolean(serverCounts) &&
+      (data?.ownership !== undefined
+        ? data.ownership === ownershipFilter
+        : ownershipFilter === 'ALL');
+
     const counts = createEmptyTierCounts();
-    if (serverCounts) {
+    if (serverMatchesOwnership && serverCounts) {
       for (const tier of NEAR_MISS_TIERS) {
         const val = serverCounts[tier];
         counts[tier] = typeof val === 'number' && Number.isFinite(val) ? val : 0;
@@ -284,7 +294,7 @@ export function VisibilityNearMissPanel({
           <RowActions
             primary={{
               key: 'boost',
-              label: '补强',
+              label: getNearMissActionLabel(row),
               testId: `near-miss-boost-btn-${row.id}`,
               disabled: readOnly || boostingItemId !== null,
               loading: boostingItemId === row.id,
