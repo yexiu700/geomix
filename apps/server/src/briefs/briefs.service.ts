@@ -1081,10 +1081,9 @@ export class BriefsService {
 
     const allCitations =
       observations.length > 0 ? observations.flatMap((o) => o.citations) : extraCitations;
-    const mergedFanOuts = normalizeFanOutQueries([
-      ...observations.flatMap((o) => o.fanOutQueries),
-      ...sourceHeadings.slice(0, 6),
-    ]).slice(0, 20);
+    const mergedFanOuts = normalizeFanOutQueries(
+      observations.flatMap((o) => o.fanOutQueries),
+    ).slice(0, 20);
 
     const competitorCounts = new Map<string, number>();
     let competitorEngineHits = 0;
@@ -1428,12 +1427,7 @@ export class BriefsService {
           brandMentionedOnPage: false,
           coveredFactCount: 0,
           totalFactCount: nonEmptyFactRows.length,
-          missingGaps: [
-            'MISSING_DIRECT_ANSWER',
-            'MISSING_COMPARISON_TABLE',
-            'MISSING_FAQ_OR_SCHEMA',
-            'LOW_BRAND_FACT_COVERAGE',
-          ],
+          missingGaps: [],
           existingHeadings: [],
           extractedExcerpt: '',
         };
@@ -1451,12 +1445,7 @@ export class BriefsService {
         brandMentionedOnPage: false,
         coveredFactCount: 0,
         totalFactCount: nonEmptyFactRows.length,
-        missingGaps: [
-          'MISSING_DIRECT_ANSWER',
-          'MISSING_COMPARISON_TABLE',
-          'MISSING_FAQ_OR_SCHEMA',
-          'LOW_BRAND_FACT_COVERAGE',
-        ],
+        missingGaps: [],
         existingHeadings: [],
         extractedExcerpt: '',
       };
@@ -1513,6 +1502,19 @@ export class BriefsService {
       .filter(Boolean);
     const isOwnedUrl =
       Boolean(sourceHost) && ownedDomains.some((owned) => matchesDomain(sourceHost, owned));
+    const effectiveActionKind =
+      input.actionKind ??
+      (isOwnedUrl || input.tier !== 'MENTIONED_NOT_OWNED'
+        ? 'OWNED_BOOST'
+        : canonicalSourceUrl
+          ? 'THIRD_PARTY_OUTREACH'
+          : 'OWNED_BOOST');
+    if (effectiveActionKind === 'THIRD_PARTY_OUTREACH' && diagnosis.missingGaps.length > 0) {
+      diagnosis = {
+        ...diagnosis,
+        missingGaps: [],
+      };
+    }
     const isOwnedNearMiss = canonicalSourceUrl
       ? isOwnedUrl || input.tier === 'CRAWLED_NOT_CITED'
       : input.tier === 'CRAWLED_NOT_CITED' || input.tier === 'MENTIONED_NOT_OWNED';
@@ -1547,10 +1549,9 @@ export class BriefsService {
       ];
     }
 
-    const mergedFanOuts = normalizeFanOutQueries([
-      ...observations.flatMap((o) => o.fanOutQueries),
-      ...diagnosis.existingHeadings.slice(0, 6),
-    ]).slice(0, 20);
+    const mergedFanOuts = normalizeFanOutQueries(
+      observations.flatMap((o) => o.fanOutQueries),
+    ).slice(0, 20);
 
     const sourceRunId = observations[0]?.runId ?? null;
     const sourceObservationIds = observations.map((o) => o.id).slice(0, 50);
@@ -1581,6 +1582,7 @@ export class BriefsService {
       presentFactSlots,
       nearMiss: {
         tier: input.tier,
+        actionKind: effectiveActionKind,
         diagnosis,
       },
     };

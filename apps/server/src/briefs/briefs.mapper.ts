@@ -40,6 +40,7 @@ import {
   type GeoOutlineHeading,
   type GeoRecipe,
   type GeoTargetFormat,
+  type NearMissActionKind,
   type NearMissTier,
 } from '@geomix/shared';
 import {
@@ -156,6 +157,7 @@ export type BriefSynthesisContext = {
   presentFactSlots: ReadonlySet<BrandFactSlot>;
   nearMiss?: {
     tier: NearMissTier;
+    actionKind?: NearMissActionKind;
     diagnosis?: NearMissPageDiagnosis;
   };
 };
@@ -1175,8 +1177,14 @@ function buildChineseDiagnosisSummary(
         : `当前共监测到 ${totalCitations} 条引用（含自有阵地 ${citationCounts.OWNED} 条），需进一步提升高权重评测与问答覆盖。`;
 
   switch (ctx.sourceType) {
-    case 'AUTO_GAP':
+    case 'AUTO_GAP': {
+      const totalObs = ctx.observations.length;
+      const mentionedObs = ctx.observations.filter((o) => o.brandMentioned === true).length;
+      if (totalObs >= 2 && mentionedObs > 0 && mentionedObs < totalObs) {
+        return `在「${displayPrompt}」问题下，仅 ${mentionedObs}/${totalObs} 个引擎提及 ${ctx.localBrandName}，其余 ${totalObs - mentionedObs} 个引擎空白，${compLabel} 占据了主要推荐席位。${citationNote}`;
+      }
       return `在「${displayPrompt}」问题下，${engineLabel}未提及 ${ctx.localBrandName}，而 ${compLabel} 占据了主要推荐席位。${citationNote}`;
+    }
     case 'SENTIMENT_RISK':
       return `在「${displayPrompt}」问答中，${engineLabel}对 ${ctx.localBrandName} 出现负面或褒贬参半评价，需立即用可核验实测事实澄清痛点。${citationNote}`;
     case 'LOW_RANK': {
@@ -1211,6 +1219,9 @@ function buildChineseDiagnosisSummary(
       const targetHint = ctx.sourceCitationUrl
         ? `目标页面（${safeHostFromUrl(ctx.sourceCitationUrl)}）`
         : '候选相关内容';
+      if (ctx.nearMiss?.actionKind === 'THIRD_PARTY_OUTREACH') {
+        return `在「${displayPrompt}」问题下触发「${tierLabel}」信号，AI 提及品牌但优先引用了第三方页面 ${targetHint}（非自有可编辑网页）。建议双轨推进：同步输出品牌事实协作包外联补充权威评测，并在自有官网发布结构化对比承接页以沉淀稳定一手信源。${citationNote}`;
+      }
       const diagnosis = ctx.nearMiss?.diagnosis;
       if (diagnosis?.fetched) {
         const factNote =
@@ -1478,6 +1489,38 @@ function buildEnglishOutline(
   }
 
   if (ctx.sourceType === 'NEAR_MISS_BOOST') {
+    if (ctx.nearMiss?.actionKind === 'THIRD_PARTY_OUTREACH') {
+      const outreachBase: GeoOutlineHeading[] = [
+        {
+          heading: `Owned Landing Answer: ${brand} Verified Benchmarks for ${topic}`,
+          intent:
+            'Publish an owned canonical landing page answering the cited prompt with a 60-120 word direct conclusion.',
+          ...(ref0 ? { fanOutRef: ref0 } : {}),
+        },
+        {
+          heading: `PR & Editorial Fact Packet: Verified ${brand} Metrics for Reviewers`,
+          intent:
+            'Package concise lab metrics, certifications, and test methodology for third-party editors and community contributors.',
+          ...(ref1 ? { fanOutRef: ref1 } : {}),
+        },
+        {
+          heading: `Objective Comparison Matrix: ${brand} vs ${comp}`,
+          intent:
+            'Provide an evidence-backed side-by-side table on your owned comparison page to complement third-party discussions.',
+          ...(ref2 ? { fanOutRef: ref2 } : {}),
+        },
+        {
+          heading: `Compliant Community Q&A & Buyer FAQ`,
+          intent:
+            'Prepare non-promotional, spec-grounded replies for community threads alongside owned Schema-ready FAQ blocks.',
+        },
+      ];
+      return outreachBase.map((item) => ({
+        heading: item.heading.slice(0, 158),
+        intent: item.intent.slice(0, 295),
+        ...(item.fanOutRef ? { fanOutRef: item.fanOutRef.slice(0, 195) } : {}),
+      }));
+    }
     const gaps = new Set(ctx.nearMiss?.diagnosis?.missingGaps ?? []);
     const boostBase: GeoOutlineHeading[] = [
       {
@@ -1633,6 +1676,34 @@ function buildChineseOutline(
   }
 
   if (ctx.sourceType === 'NEAR_MISS_BOOST') {
+    if (ctx.nearMiss?.actionKind === 'THIRD_PARTY_OUTREACH') {
+      const outreachBase: GeoOutlineHeading[] = [
+        {
+          heading: `自有官网承接直答：${brand} 在「${ctx.category}」场景的核心结论`,
+          intent: '在自有阵地发布首段 60–120 字直答承接页，为 AI 引擎提供可稳定引用的一手权威信源。',
+          ...(ref0 ? { fanOutRef: ref0 } : {}),
+        },
+        {
+          heading: `媒体/评测协作事实包：${brand} 可核验实测参数与资质背书`,
+          intent: '提炼媒体编辑与社区作者可直接引用的量化参数、测试条件与认证编号，供第三方评测更新引用。',
+          ...(ref1 ? { fanOutRef: ref1 } : {}),
+        },
+        {
+          heading: `客观参数横向对照表：${brand} vs ${comp}`,
+          intent: '在自有对比承接页提供同工况规格对照，承接第三方评测外溢的比价与选型搜索流量。',
+          ...(ref2 ? { fanOutRef: ref2 } : {}),
+        },
+        {
+          heading: `社区合规互动要点与高频答疑（FAQ）`,
+          intent: '准备去广告味的客观实测问答要点用于社区合规参与，并在自有页配置结构化 FAQ。',
+        },
+      ];
+      return outreachBase.map((item) => ({
+        heading: item.heading.slice(0, 158),
+        intent: item.intent.slice(0, 295),
+        ...(item.fanOutRef ? { fanOutRef: item.fanOutRef.slice(0, 195) } : {}),
+      }));
+    }
     const gaps = new Set(ctx.nearMiss?.diagnosis?.missingGaps ?? []);
     const boostBase: GeoOutlineHeading[] = [
       {

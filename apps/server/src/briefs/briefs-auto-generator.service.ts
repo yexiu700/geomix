@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import {
   API_ERROR,
@@ -10,12 +10,14 @@ import {
   classifyCitationSource,
   compareGeoBriefPriority,
   computeGeoBriefPriorityScore,
+  extractArticleFromHtml,
+  extractSourceHeadingsFromHtml,
   filterRelevantFanOutQueries,
   isNoiseCitationUrl,
   isNonCounterableCitationUrl,
-  normalizeFanOutQueries,
   readProductLineMarketCompetitors,
   resolveEffectiveCategory,
+  stripHtmlToText,
   type BrandFactSlot,
   type ChannelProvider,
   type CitationSourceKind,
@@ -25,6 +27,7 @@ import {
 import { TX_OPTIONS } from '../billing/billing.sql';
 import { BrandFactIndexRunner } from '../brands/brand-fact-index.runner';
 import { ApiError } from '../common/api-error';
+import { PublicFetchService } from '../infra/adapters.module';
 import { LlmService, assertCompletionAllowed, type LlmMessage } from '../infra/llm';
 import { ProviderError } from '../infra/provider-error';
 import { PrismaService } from '../prisma/prisma.service';
@@ -180,21 +183,18 @@ export function clusterVisibilityRunCandidates(input: {
   }
 
   const candidates: AutoBriefCandidate[] = [];
-  const coveredPromptKeys = new Set<string>();
-  const allCitations: Array<{ citation: BriefSignalCitation; obs: BriefSignalObservation }> = [];
-  const allFanOuts: string[] = [];
+  const promptGroupsList: Array<{
+    targetPrompt: string;
+    obsList: BriefSignalObservation[];
+    competitorFocus: string[];
+    groupFanOuts: string[];
+    groupCitations: BriefSignalCitation[];
+  }> = [];
 
-  for (const [promptKey, obsList] of groups.entries()) {
+  for (const [, obsList] of groups.entries()) {
     const targetPrompt = obsList[0]!.promptText.trim();
     const obsIds = obsList.map((o) => o.id);
     const groupCitations = obsList.flatMap((o) => o.citations);
-    for (const obs of obsList) {
-      for (const cite of obs.citations) {
-        if (cite.url && isNoiseCitationUrl(cite.url)) continue;
-        allCitations.push({ citation: cite, obs });
-      }
-      allFanOuts.push(...obs.fanOutQueries);
-    }
 
     const brandMentionedObs = obsList.filter((o) => o.brandMentioned === true);
     const brandMentionedCount = brandMentionedObs.length;
@@ -216,6 +216,13 @@ export function clusterVisibilityRunCandidates(input: {
         category: input.category,
       },
     );
+    promptGroupsList.push({
+      targetPrompt,
+      obsList,
+      competitorFocus,
+      groupFanOuts,
+      groupCitations,
+    });
 
     const negativeObs = brandMentionedObs.filter((o) => o.brandSentiment === 'negative');
     const mixedObs = brandMentionedObs.filter((o) => o.brandSentiment === 'mixed');
@@ -245,7 +252,6 @@ export function clusterVisibilityRunCandidates(input: {
         observations: obsList,
         citations: groupCitations,
       });
-      coveredPromptKeys.add(promptKey);
       continue;
     }
 
@@ -280,17 +286,45 @@ export function clusterVisibilityRunCandidates(input: {
         observations: obsList,
         citations: groupCitations,
       });
-      coveredPromptKeys.add(promptKey);
       continue;
     }
 
-    // P3: LOW_RANK (70-79)
-    if (avgPosition !== null && avgPosition >= 3) {
+    // Partial visibility blindspot (78-88): >50% of engines omitted the brand
+    if (obsList.length >= 2 && brandMentionedCount / obsList.length < 0.5) {
+      candidates.push({
+        sourceType: 'AUTO_GAP',
+        priorityScore: computeGeoBriefPriorityScore({
+          sourceType: 'AUTO_GAP',
+          partialMentionedCount: brandMentionedCount,
+          totalEngineChecks: obsList.length,
+          competitorEngineHits,
+          competitorCount: competitorFocus.length,
+        }),
+        targetPrompt,
+        sourceObservationIds: obsIds,
+        sourceCitationUrl: null,
+        sourceCitationTitle: null,
+        competitorFocus,
+        targetFanOuts: groupFanOuts.slice(0, 8),
+        observations: obsList,
+        citations: groupCitations,
+      });
+      continue;
+    }
+
+    // P3: LOW_RANK (70-79) — include unranked body mentions (position = null) as effective rank 5+
+    const effectiveAvgPosition =
+      avgPosition !== null
+        ? avgPosition
+        : brandMentionedCount > 0 && positions.length === 0
+          ? 5
+          : null;
+    if (effectiveAvgPosition !== null && effectiveAvgPosition >= 3) {
       candidates.push({
         sourceType: 'LOW_RANK',
         priorityScore: computeGeoBriefPriorityScore({
           sourceType: 'LOW_RANK',
-          avgPosition,
+          avgPosition: effectiveAvgPosition,
           competitorEngineHits,
         }),
         targetPrompt,
@@ -302,7 +336,6 @@ export function clusterVisibilityRunCandidates(input: {
         observations: obsList,
         citations: groupCitations,
       });
-      coveredPromptKeys.add(promptKey);
       continue;
     }
 
@@ -323,13 +356,18 @@ export function clusterVisibilityRunCandidates(input: {
         observations: obsList,
         citations: groupCitations,
       });
-      coveredPromptKeys.add(promptKey);
     }
   }
 
-  // P5: CITATION_COUNTER (60-75) — non-owned high-frequency or competitor citation when owned citations = 0
-  const totalOwnedCitations = allCitations.filter((c) => c.citation.sourceKind === 'OWNED').length;
-  if (totalOwnedCitations === 0 && allCitations.length > 0) {
+  // P5: CITATION_COUNTER (60-75) — evaluated per prompt group when that prompt has 0 owned citations
+  for (const group of promptGroupsList) {
+    const validGroupCites = group.groupCitations.filter(
+      (cite) => !(cite.url && isNoiseCitationUrl(cite.url)),
+    );
+    if (validGroupCites.length === 0) continue;
+    const groupOwnedCount = validGroupCites.filter((c) => c.sourceKind === 'OWNED').length;
+    if (groupOwnedCount > 0) continue;
+
     const urlBuckets = new Map<
       string,
       {
@@ -338,20 +376,22 @@ export function clusterVisibilityRunCandidates(input: {
         obsMap: Map<string, BriefSignalObservation>;
       }
     >();
-    for (const { citation, obs } of allCitations) {
-      if (citation.sourceKind === 'OWNED') continue;
-      const key = citation.url.trim();
-      if (!key || isNonCounterableCitationUrl(key)) continue;
-      const existing = urlBuckets.get(key);
-      if (existing) {
-        existing.count += 1;
-        existing.obsMap.set(obs.id, obs);
-      } else {
-        urlBuckets.set(key, {
-          citation,
-          count: 1,
-          obsMap: new Map([[obs.id, obs]]),
-        });
+    for (const obs of group.obsList) {
+      for (const citation of obs.citations) {
+        if (citation.sourceKind === 'OWNED') continue;
+        const key = citation.url.trim();
+        if (!key || isNoiseCitationUrl(key) || isNonCounterableCitationUrl(key)) continue;
+        const existing = urlBuckets.get(key);
+        if (existing) {
+          existing.count += 1;
+          existing.obsMap.set(obs.id, obs);
+        } else {
+          urlBuckets.set(key, {
+            citation,
+            count: 1,
+            obsMap: new Map([[obs.id, obs]]),
+          });
+        }
       }
     }
 
@@ -366,9 +406,8 @@ export function clusterVisibilityRunCandidates(input: {
       })[0];
 
     if (topCounter) {
-      const obsList = [...topCounter.obsMap.values()];
-      const prompt = obsList[0]!.promptText.trim();
-      const counterCompetitors = collectCompetitorFocus(obsList, fallbackCompetitors);
+      const counterObsList = [...topCounter.obsMap.values()];
+      const counterCompetitors = collectCompetitorFocus(counterObsList, fallbackCompetitors);
       candidates.push({
         sourceType: 'CITATION_COUNTER',
         priorityScore: computeGeoBriefPriorityScore({
@@ -377,86 +416,45 @@ export function clusterVisibilityRunCandidates(input: {
           ownedCitationCount: 0,
           isCompetitorSource: topCounter.citation.sourceKind === 'COMPETITOR',
         }),
-        targetPrompt: prompt,
-        sourceObservationIds: obsList.map((o) => o.id),
+        targetPrompt: group.targetPrompt,
+        sourceObservationIds: counterObsList.map((o) => o.id),
         sourceCitationUrl: topCounter.citation.url,
         sourceCitationTitle: topCounter.citation.title,
         competitorFocus: counterCompetitors,
         targetFanOuts: filterRelevantFanOutQueries(
-          obsList.flatMap((o) => o.fanOutQueries),
-          prompt,
+          counterObsList.flatMap((o) => o.fanOutQueries),
+          group.targetPrompt,
           {
             brandName: input.brandName,
             competitorNames: counterCompetitors,
             category: input.category,
           },
         ).slice(0, 8),
-        observations: obsList,
-        citations: obsList.flatMap((o) => o.citations),
+        observations: counterObsList,
+        citations: counterObsList.flatMap((o) => o.citations),
       });
     }
   }
 
-  // Run-wide P4 FANOUT_CLUSTER if still room and uncovered fan-out queries >= 3
-  const dedupedRunFanOuts = normalizeFanOutQueries(allFanOuts);
-  const hasFanOutCandidate = candidates.some((c) => c.sourceType === 'FANOUT_CLUSTER');
-  if (!hasFanOutCandidate && dedupedRunFanOuts.length >= 3) {
-    const uncoveredObs = input.observations.filter(
-      (o) => !coveredPromptKeys.has(normalizePromptKey(o.promptText)),
-    );
-    const seedObs = uncoveredObs.length > 0 ? uncoveredObs : [...input.observations];
-    const seedPrompt = seedObs[0]!.promptText.trim();
-    const seedCompetitors = collectCompetitorFocus(seedObs, fallbackCompetitors);
-    const relevantRunFanOuts = filterRelevantFanOutQueries(dedupedRunFanOuts, seedPrompt, {
-      brandName: input.brandName,
-      competitorNames: seedCompetitors,
-      category: input.category,
-    });
-    if (relevantRunFanOuts.length >= 3) {
-      candidates.push({
-        sourceType: 'FANOUT_CLUSTER',
-        priorityScore: computeGeoBriefPriorityScore({
-          sourceType: 'FANOUT_CLUSTER',
-          fanOutCount: relevantRunFanOuts.length,
-        }),
-        targetPrompt: seedPrompt,
-        sourceObservationIds: seedObs.map((o) => o.id),
-        sourceCitationUrl: null,
-        sourceCitationTitle: null,
-        competitorFocus: seedCompetitors,
-        targetFanOuts: relevantRunFanOuts.slice(0, 8),
-        observations: seedObs,
-        citations: seedObs.flatMap((o) => o.citations),
-      });
-    }
-  }
-
-  // Fallback consolidation brief if all observations were already #1 positive with owned citations
+  // Fallback consolidation brief (strictly scoped to the first prompt group; never mix cross-prompt fanOuts)
   if (candidates.length === 0) {
-    const firstObs = input.observations[0]!;
-    const firstPrompt = firstObs.promptText.trim();
-    const fallbackCompFocus = collectCompetitorFocus(input.observations, fallbackCompetitors);
-    const relevantFallbackFanOuts = filterRelevantFanOutQueries(dedupedRunFanOuts, firstPrompt, {
-      brandName: input.brandName,
-      competitorNames: fallbackCompFocus,
-      category: input.category,
-    });
+    const firstGroup = promptGroupsList[0]!;
     const sourceType: GeoBriefSource =
-      relevantFallbackFanOuts.length >= 2 ? 'FANOUT_CLUSTER' : 'MANUAL';
+      firstGroup.groupFanOuts.length >= 2 ? 'FANOUT_CLUSTER' : 'MANUAL';
     candidates.push({
       sourceType,
       priorityScore: computeGeoBriefPriorityScore({
         sourceType,
-        fanOutCount: relevantFallbackFanOuts.length,
+        fanOutCount: firstGroup.groupFanOuts.length,
       }),
-      targetPrompt: firstPrompt,
-      sourceObservationIds: input.observations.map((o) => o.id),
+      targetPrompt: firstGroup.targetPrompt,
+      sourceObservationIds: firstGroup.obsList.map((o) => o.id),
       sourceCitationUrl: null,
       sourceCitationTitle: null,
-      competitorFocus: fallbackCompFocus,
-      targetFanOuts: relevantFallbackFanOuts.slice(0, 8),
-      observations: [...input.observations],
-      citations: input.observations.flatMap((o) => o.citations),
+      competitorFocus: firstGroup.competitorFocus,
+      targetFanOuts: firstGroup.groupFanOuts.slice(0, 8),
+      observations: [...firstGroup.obsList],
+      citations: [...firstGroup.groupCitations],
     });
   }
 
@@ -494,12 +492,16 @@ export function buildBriefSynthesisMessages(
     '- 严禁将直接竞品品牌、竞品官网域名、OEM 站或说明书/手册聚合站（如 manuals.plus、manualzz.com 等非独立编辑媒体）作为 Independent Review Media / 第三方评测媒体外联建议；遇到竞品域名高引用时应建议在自有官网/博客发布对比反制内容。',
     ...(ctx.sourceType === 'CITATION_COUNTER'
       ? [
-          '- 当前信号来源为「引用反制」时，recommendedRecipe 必须固定为 "CITATION_COUNTER"，outlineH2 须覆盖并超越竞品高引用页议题骨架，强制注入我方已匹配品牌事实卡的实测参数与对比表。',
+          ctx.sourceArticleHeadings?.length || ctx.sourceArticleExcerpt
+            ? '- 当前信号来源为「引用反制」时，recommendedRecipe 必须固定为 "CITATION_COUNTER"，outlineH2 须覆盖并超越竞品高引用页议题骨架，强制注入我方已匹配品牌事实卡的实测参数与对比表。'
+            : '- 当前信号来源为「引用反制」时，recommendedRecipe 必须固定为 "CITATION_COUNTER"。注意：目标参考页未能抓取正文，严禁编造或猜测目标页章节结构，请严格基于观测回答、引文标题与我方已匹配品牌事实卡规划反制大纲。',
         ]
       : []),
     ...(ctx.sourceType === 'NEAR_MISS_BOOST'
       ? [
-          '- 当前信号来源为「高潜页补强」时，须针对已诊断出的页面结构缺口（首段直答、参数对比表、FAQ/JSON-LD、核心品牌事实覆盖）给出可直接落地的补强修改大纲，并优先注入已匹配的品牌事实卡数据。',
+          ctx.nearMiss?.actionKind === 'THIRD_PARTY_OUTREACH'
+            ? '- 当前信号为「第三方评测/社区拓展」：目标链接属于第三方媒体或社区，用户无权直接编辑该网页。严禁建议修改目标网页的 HTML、首段或 JSON-LD，必须输出「自有官网承接对比页 + PR 媒体事实协作包 / 社区合规互动」双轨建议。'
+            : '- 当前信号来源为「高潜页补强」时，须针对已诊断出的页面结构缺口（首段直答、参数对比表、FAQ/JSON-LD、核心品牌事实覆盖）给出可直接落地的补强修改大纲，并优先注入已匹配的品牌事实卡数据。',
         ]
       : []),
     ...languageRules,
@@ -543,19 +545,25 @@ export function buildBriefSynthesisMessages(
     ? [
         '--- 高潜候补机会层级与页面缺口诊断 ---',
         `层级：${NEAR_MISS_TIER_LABELS[ctx.nearMiss.tier] ?? '高潜候补页'}`,
+        ...(ctx.nearMiss.actionKind ? [`动作模式：${ctx.nearMiss.actionKind === 'THIRD_PARTY_OUTREACH' ? '第三方拓展与自有承接' : '自有页结构补强'}`] : []),
         ...(ctx.nearMiss.diagnosis
-          ? [
-              `抓取状态：${ctx.nearMiss.diagnosis.fetchStatus}${ctx.nearMiss.diagnosis.fetchFallbackReason ? `（${ctx.nearMiss.diagnosis.fetchFallbackReason}）` : ''}`,
-              `已检出结构缺口：${
-                ctx.nearMiss.diagnosis.missingGaps.length > 0
-                  ? ctx.nearMiss.diagnosis.missingGaps
-                      .map((g) => NEAR_MISS_GAP_LABELS[g])
-                      .join('、')
-                  : '无明显基础结构缺口'
-              }`,
-              `已检测 JSON-LD 类型：${ctx.nearMiss.diagnosis.jsonLdTypes.join(', ') || '无'}`,
-              `品牌事实覆盖：${ctx.nearMiss.diagnosis.coveredFactCount}/${ctx.nearMiss.diagnosis.totalFactCount}（正文提及品牌=${String(ctx.nearMiss.diagnosis.brandMentionedOnPage)}）`,
-            ]
+          ? ctx.nearMiss.diagnosis.fetchStatus === 'OK'
+            ? [
+                `抓取状态：OK`,
+                `已检出结构缺口：${
+                  ctx.nearMiss.diagnosis.missingGaps.length > 0
+                    ? ctx.nearMiss.diagnosis.missingGaps
+                        .map((g) => NEAR_MISS_GAP_LABELS[g])
+                        .join('、')
+                    : '无明显基础结构缺口'
+                }`,
+                `已检测 JSON-LD 类型：${ctx.nearMiss.diagnosis.jsonLdTypes.join(', ') || '无'}`,
+                `品牌事实覆盖：${ctx.nearMiss.diagnosis.coveredFactCount}/${ctx.nearMiss.diagnosis.totalFactCount}（正文提及品牌=${String(ctx.nearMiss.diagnosis.brandMentionedOnPage)}）`,
+              ]
+            : [
+                `抓取状态：${ctx.nearMiss.diagnosis.fetchStatus}${ctx.nearMiss.diagnosis.fetchFallbackReason ? `（${ctx.nearMiss.diagnosis.fetchFallbackReason}）` : ''}`,
+                '说明：目标页未能抓取，未检出页面结构缺口，严禁伪造缺口，仅基于观测信号与品牌事实卡生成建议。',
+              ]
           : []),
       ].join('\n')
     : '';
@@ -615,6 +623,7 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(LlmService) private readonly llm: LlmService,
     @Inject(BrandFactIndexRunner) private readonly factIndexRunner: BrandFactIndexRunner,
+    @Optional() @Inject(PublicFetchService) private readonly publicFetch?: PublicFetchService,
   ) {}
 
   async onVisibilityRunComplete(event: VisibilityRunCompleteEvent): Promise<void> {
@@ -833,6 +842,35 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
           content: r.content,
         }));
 
+        let sourceArticleHeadings: string[] | undefined;
+        let sourceArticleExcerpt: string | undefined;
+        if (
+          candidate.sourceType === 'CITATION_COUNTER' &&
+          candidate.sourceCitationUrl &&
+          this.publicFetch
+        ) {
+          try {
+            const page = await this.publicFetch.fetch(
+              candidate.sourceCitationUrl,
+              AbortSignal.timeout(4_000),
+            );
+            const extracted = extractArticleFromHtml(page.body, page.url);
+            const plain =
+              extracted.charCount >= 20
+                ? extracted.contentText
+                : stripHtmlToText(page.body).trim();
+            const headings = extractSourceHeadingsFromHtml(page.body);
+            if (headings.length > 0) {
+              sourceArticleHeadings = headings;
+            }
+            if (plain.length >= 20) {
+              sourceArticleExcerpt = plain.slice(0, 4000);
+            }
+          } catch {
+            // Best-effort skeleton fetch only; gracefully degrade when unreachable
+          }
+        }
+
         const synthCtx: BriefSynthesisContext = {
           market,
           brandName: run.brand.name,
@@ -845,6 +883,8 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
           sourceObservationIds: candidate.sourceObservationIds,
           sourceCitationUrl: candidate.sourceCitationUrl,
           sourceCitationTitle: candidate.sourceCitationTitle,
+          ...(sourceArticleHeadings ? { sourceArticleHeadings } : {}),
+          ...(sourceArticleExcerpt ? { sourceArticleExcerpt } : {}),
           competitorFocus: candidate.competitorFocus,
           targetFanOuts: candidate.targetFanOuts,
           observations: candidate.observations,

@@ -1588,9 +1588,45 @@ export function VisibilityWorkspace(): JSX.Element {
     briefGenCtrlRef.current = ctrl;
     const seq = contextSeqRef.current;
     setGeneratingBriefKey(`near-miss:${item.id}`);
+
+    const actionKind =
+      item.actionKind ??
+      (item.isOwned
+        ? 'OWNED_BOOST'
+        : item.sourceKind === 'COMPETITOR'
+          ? 'COMPETITOR_COUNTER'
+          : 'THIRD_PARTY_OUTREACH');
+
     try {
+      if (actionKind === 'COMPETITOR_COUNTER' && item.url && isSafeHttpUrl(item.url)) {
+        const promptCandidate = (item.prompts[0] ?? item.title ?? '').trim().slice(0, 300);
+        const created = await createBriefFromCitationUrl(
+          activeBrandId,
+          {
+            market: activeMarket,
+            ...(activeProductLineId ? { productLineId: activeProductLineId } : {}),
+            citationUrl: item.url,
+            ...(promptCandidate.length >= 2 ? { targetPrompt: promptCandidate } : {}),
+          },
+          { signal: ctrl.signal },
+        );
+        if (ctrl.signal.aborted || seq !== contextSeqRef.current) return;
+        invalidateFreshness('briefs');
+        feedback.notifySuccess('已生成高引用信源反制意见（0 点免费）');
+        void loadBriefs(
+          activeBrandId,
+          activeMarket,
+          seq,
+          briefFilterRef.current,
+          true,
+          activeProductLineId,
+        );
+        setActiveBrief(created);
+        return;
+      }
+
       const payload = {
-        ...buildNearMissBoostInput(item, activeMarket),
+        ...buildNearMissBoostInput({ ...item, actionKind }, activeMarket),
         ...(activeProductLineId ? { productLineId: activeProductLineId } : {}),
       };
       const created = await createBriefFromNearMiss(activeBrandId, payload, {
@@ -1598,7 +1634,6 @@ export function VisibilityWorkspace(): JSX.Element {
       });
       if (ctrl.signal.aborted || seq !== contextSeqRef.current) return;
       invalidateFreshness('briefs');
-      feedback.notifySuccess('已生成补强意见卡（免费），正在前往 GEO 写作台');
       void loadBriefs(
         activeBrandId,
         activeMarket,
@@ -1607,10 +1642,27 @@ export function VisibilityWorkspace(): JSX.Element {
         true,
         activeProductLineId,
       );
-      handleNavigateToStudioWithBrief(created);
+      if (actionKind === 'THIRD_PARTY_OUTREACH') {
+        feedback.notifySuccess('已生成第三方拓展与自有承接方案（0 点免费）');
+        setActiveBrief(created);
+      } else {
+        feedback.notifySuccess('已生成补强意见卡（免费），正在前往 GEO 写作台');
+        handleNavigateToStudioWithBrief(created);
+      }
     } catch (err) {
       if (ctrl.signal.aborted || isAbortError(err) || seq !== contextSeqRef.current) return;
-      feedback.notifyError(extractErrorMessage(err, '生成补强意见卡失败，请稍后重试'));
+      if (actionKind === 'COMPETITOR_COUNTER' && isCitationCounterFallbackError(err) && item.url) {
+        setCitationFallback({
+          url: item.url,
+          title: item.title?.trim() ?? '',
+          errorMessage: extractErrorMessage(
+            err,
+            '目标页面触发反爬或抓取超时，请粘贴参考正文继续生成反制意见',
+          ),
+        });
+      } else {
+        feedback.notifyError(extractErrorMessage(err, '生成补强意见卡失败，请稍后重试'));
+      }
     } finally {
       if (!ctrl.signal.aborted && seq === contextSeqRef.current) {
         setGeneratingBriefKey(null);

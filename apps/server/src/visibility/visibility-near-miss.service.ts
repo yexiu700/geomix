@@ -5,8 +5,10 @@ import {
   classifyCitationSource,
   cleanCitationTitle,
   isNoiseCitationUrl,
+  matchesDomain,
   normalizeCitationUrl,
   normalizeVisibilityDomain,
+  wholeWordPattern,
   type CitationSourceKind,
   type NearMissActionKind,
   type NearMissItemDto,
@@ -96,7 +98,22 @@ const NON_CONTENT_PATH_PATTERNS: readonly RegExp[] = [
   /^\/robots\.txt$/i,
   /^\/sitemap(?:[_-][^/]*)?\.xml$/i,
   /^\/\.well-known(?:\/|$)/i,
+  /\.(?:pdf|jpg|jpeg|png|gif|webp|svg|ico|mp4|mov|zip|gz|tar|exe|dmg|css|js|xml|json)$/i,
 ];
+
+const NON_CONTENT_CDN_DOMAINS = [
+  'ctfassets.net',
+  'media-amazon.com',
+  'images-amazon.com',
+  'ssl-images-amazon.com',
+  'cloudfront.net',
+  'amazonaws.com',
+  'storage.googleapis.com',
+  'akamaihd.net',
+  'fastly.net',
+  'jsdelivr.net',
+  'unpkg.com',
+] as const;
 
 export function isNonContentNearMissUrl(raw: string): boolean {
   const trimmed = raw.trim();
@@ -104,6 +121,10 @@ export function isNonContentNearMissUrl(raw: string): boolean {
   if (isNoiseCitationUrl(trimmed)) return true;
   try {
     const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (NON_CONTENT_CDN_DOMAINS.some((cdn) => matchesDomain(host, cdn))) {
+      return true;
+    }
     const pathname = parsed.pathname.replace(/\/+$/, '') || '/';
     return NON_CONTENT_PATH_PATTERNS.some((re) => re.test(pathname));
   } catch {
@@ -260,10 +281,18 @@ const TIER3B_SOURCE_KIND_PRIORITY: readonly CitationSourceKind[] = [
   'OWNED',
   'AUTHORITY',
   'SOCIAL',
-  'ECOMMERCE',
   'OTHER',
+  'ECOMMERCE',
   'COMPETITOR',
 ];
+
+function tier3BSortGroup(kind: CitationSourceKind): number {
+  if (kind === 'OWNED') return 0;
+  if (kind === 'AUTHORITY' || kind === 'SOCIAL') return 1;
+  if (kind === 'OTHER') return 2;
+  if (kind === 'ECOMMERCE') return 3;
+  return 4;
+}
 
 function sourceKindPriorityRank(kind: CitationSourceKind): number {
   const idx = TIER3B_SOURCE_KIND_PRIORITY.indexOf(kind);
@@ -852,6 +881,18 @@ export class VisibilityNearMissService {
       lastSeenAtMs: number;
     };
 
+    const brandIdentityRegexes = Array.from(
+      new Set([brand.name, market.localBrandName, ...brandAliases].map((t) => t.trim()).filter((t) => t.length >= 2)),
+    ).map((term) => wholeWordPattern(term));
+    const competitorIdentityRegexes = Array.from(
+      new Set(
+        competitors
+          .flatMap((c) => [c.name, ...(c.aliases ?? [])])
+          .map((t) => t.trim())
+          .filter((t) => t.length >= 2),
+      ),
+    ).map((term) => wholeWordPattern(term));
+
     const tier3BBuckets = new Map<string, Tier3BBucket>();
 
     for (const obs of mentionedObservations) {
@@ -900,7 +941,9 @@ export class VisibilityNearMissService {
         if (cite.url && isNoiseCitationUrl(cite.url)) continue;
         const normalizedUrl = cite.url ? normalizeCitationUrl(cite.url) : '';
         if (normalizedUrl && isNoiseCitationUrl(normalizedUrl)) continue;
-        const resolvedKind = classifyCitationSource(normalizedUrl || cite.domain, {
+        const effectiveUrl = normalizedUrl || cite.url;
+        if (effectiveUrl && isNonContentNearMissUrl(effectiveUrl)) continue;
+        let resolvedKind = classifyCitationSource(normalizedUrl || cite.domain, {
           ownedDomains,
           competitorDomains,
         });
@@ -908,13 +951,26 @@ export class VisibilityNearMissService {
           bucket.ownedCitationCount += 1;
           continue;
         }
-        const effectiveUrl = normalizedUrl || cite.url;
+        const cleanedCiteTitle = cleanCitationTitle(cite.title);
+        if (resolvedKind !== 'COMPETITOR') {
+          const probeText = `${effectiveUrl} ${cleanedCiteTitle ?? ''}`;
+          const mentionsBrand = brandIdentityRegexes.some((re) => {
+            re.lastIndex = 0;
+            return re.test(probeText);
+          });
+          const mentionsCompetitor = competitorIdentityRegexes.some((re) => {
+            re.lastIndex = 0;
+            return re.test(probeText);
+          });
+          if (mentionsCompetitor && !mentionsBrand) {
+            resolvedKind = 'COMPETITOR';
+          }
+        }
         const citeKey = canonicalizeNearMissUrl(effectiveUrl) || effectiveUrl;
         const domain = normalizeVisibilityDomain(effectiveUrl || cite.domain) || null;
         const pos = typeof cite.position === 'number' && cite.position > 0 ? cite.position : 999;
 
         const citeDisplayUrl = cleanDisplayNearMissUrl(effectiveUrl) || effectiveUrl;
-        const cleanedCiteTitle = cleanCitationTitle(cite.title);
         const existing = bucket.nonOwnedCitations.get(citeKey);
         if (!existing) {
           bucket.nonOwnedCitations.set(citeKey, {
@@ -944,9 +1000,8 @@ export class VisibilityNearMissService {
       }
 
       const sortedCites = [...bucket.nonOwnedCitations.values()].sort((a, b) => {
-        const aIsComp = a.sourceKind === 'COMPETITOR';
-        const bIsComp = b.sourceKind === 'COMPETITOR';
-        if (aIsComp !== bIsComp) return aIsComp ? 1 : -1;
+        const groupDiff = tier3BSortGroup(a.sourceKind) - tier3BSortGroup(b.sourceKind);
+        if (groupDiff !== 0) return groupDiff;
         if (b.count !== a.count) return b.count - a.count;
         const prioDiff =
           sourceKindPriorityRank(a.sourceKind) - sourceKindPriorityRank(b.sourceKind);

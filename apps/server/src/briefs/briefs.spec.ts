@@ -2381,4 +2381,191 @@ describe('BriefsAutoGeneratorService & briefs.mapper unit tests', () => {
     expect(svcCreate).not.toHaveBeenCalled();
     expect(generated.id).toBe('brief_gap_1');
   });
+
+  it('catches partial blindspots (<50% engine coverage), unranked mentions, per-prompt CITATION_COUNTER, and avoids cross-prompt FANOUT_CLUSTER mashup (#478)', () => {
+    // 1. 5 engines, only 1 mentions brand at #2 -> partial AUTO_GAP (78-88)
+    const partialObs: BriefSignalObservation[] = [
+      makeObs({
+        id: 'p_hit',
+        promptText: 'Best quiet NAS 2026',
+        engine: 'chatgpt',
+        brandMentioned: true,
+        brandPosition: 2,
+        brandSentiment: 'positive',
+      }),
+      ...(['perplexity', 'google_aio', 'claude', 'gemini'] as const).map((engine, idx) =>
+        makeObs({
+          id: `p_miss_${idx}`,
+          promptText: 'Best quiet NAS 2026',
+          engine,
+          brandMentioned: false,
+          brandPosition: null,
+          brandSentiment: null,
+        }),
+      ),
+    ];
+    const partialCandidates = clusterVisibilityRunCandidates({ observations: partialObs });
+    expect(partialCandidates).toHaveLength(1);
+    expect(partialCandidates[0]?.sourceType).toBe('AUTO_GAP');
+    expect(partialCandidates[0]?.priorityScore).toBeGreaterThanOrEqual(78);
+    expect(partialCandidates[0]?.priorityScore).toBeLessThanOrEqual(88);
+
+    // 2. Mentioned with position=null -> LOW_RANK (not silently dropped)
+    const unrankedCandidates = clusterVisibilityRunCandidates({
+      observations: [
+        makeObs({
+          id: 'unranked_1',
+          promptText: 'Portable monitor flicker fix',
+          engine: 'chatgpt',
+          brandMentioned: true,
+          brandPosition: null,
+          brandSentiment: 'neutral',
+          fanOutQueries: [],
+        }),
+      ],
+    });
+    expect(unrankedCandidates[0]?.sourceType).toBe('LOW_RANK');
+
+    // 3. Per-prompt CITATION_COUNTER: Prompt A has OWNED citation, Prompt B has 0 owned + competitor citation -> Prompt B still triggers CITATION_COUNTER
+    // 4. Cross-prompt fanOutQueries (each prompt has 2 fanOuts) must NOT be mashed into a single >=3 FANOUT_CLUSTER
+    const mixedPromptCandidates = clusterVisibilityRunCandidates({
+      observations: [
+        makeObs({
+          id: 'prompt_a',
+          promptText: 'NAS backup guide',
+          engine: 'chatgpt',
+          brandMentioned: true,
+          brandPosition: 1,
+          brandSentiment: 'positive',
+          fanOutQueries: ['NAS backup speed', 'NAS encryption'],
+          citations: [
+            {
+              url: 'https://mybrand.example/nas-backup',
+              domain: 'mybrand.example',
+              title: 'MyBrand Backup',
+              sourceKind: 'OWNED',
+            },
+          ],
+        }),
+        makeObs({
+          id: 'prompt_b',
+          promptText: '4K portable monitor review',
+          engine: 'perplexity',
+          brandMentioned: true,
+          brandPosition: 1,
+          brandSentiment: 'positive',
+          fanOutQueries: ['4K portable monitor brightness', '4K portable monitor color gamut'],
+          citations: [
+            {
+              url: 'https://compa.example/4k-monitor',
+              domain: 'compa.example',
+              title: 'CompA 4K Monitor',
+              sourceKind: 'COMPETITOR',
+            },
+          ],
+        }),
+      ],
+    });
+    expect(mixedPromptCandidates.some((c) => c.sourceType === 'CITATION_COUNTER')).toBe(true);
+    expect(mixedPromptCandidates.some((c) => c.sourceType === 'FANOUT_CLUSTER')).toBe(false);
+  });
+
+  it('keeps missingGaps empty on FETCH_FALLBACK/SKIPPED_NO_URL, routes THIRD_PARTY_OUTREACH to outreach/landing guidance, and decouples HTML headings from targetFanOuts (#478)', async () => {
+    const llm = LlmService.fromEnv({ LLM_PROVIDERS: '{}' });
+    const factRunner = {
+      retrieveRelevantBrandFacts: vi.fn(async () => []),
+    } as unknown as BrandFactIndexRunner;
+    const autoGen = new BriefsAutoGeneratorService(
+      {} as PrismaService,
+      llm,
+      factRunner,
+      { fetch: vi.fn() } as unknown as PublicFetchService,
+    );
+
+    const createdPayloads: Array<Record<string, unknown>> = [];
+    const now = new Date();
+    const svcPrisma = {
+      scoped: {
+        brandFact: {
+          findMany: vi.fn(async () => [
+            { id: 'f1', slot: 'PRODUCT_SPECS', title: 'Specs', content: '65W PD, 400 nits' },
+          ]),
+        },
+        channelConnection: { findMany: vi.fn(async () => []) },
+        brandProductLine: { findMany: vi.fn(async () => []) },
+        geoBrief: {
+          findMany: vi.fn(async () => []),
+          create: vi.fn(async (args: { data: Record<string, unknown> }) => {
+            createdPayloads.push(args.data);
+            return {
+              ...args.data,
+              id: 'brief_nm_478',
+              createdAt: now,
+              updatedAt: now,
+              brandMarket: { market: 'GLOBAL' },
+            };
+          }),
+        },
+      },
+    } as unknown as PrismaService;
+    const svcBrands = {
+      resolveBrandMarket: vi.fn(async () => ({
+        brand: { id: 'b_1', name: 'Aurora', category: 'Portable Monitor' },
+        market: {
+          id: 'bm_1',
+          market: 'GLOBAL',
+          locale: 'en-US',
+          localBrandName: 'Aurora',
+          ownedDomains: ['aurora.example'],
+          competitors: [{ name: 'CompA', domains: ['compa.example'] }],
+        },
+      })),
+    } as unknown as BrandsService;
+
+    const publicFetch = {
+      fetch: vi.fn(async (url: string) => {
+        if (url.includes('fail-fetch')) {
+          throw new Error('timeout');
+        }
+        return {
+          url,
+          body: '<html><head><title>Review</title></head><body><h1>Related Articles</h1><h2>Table of Contents</h2><p>Aurora portable monitor review body text with concrete measurements and tests.</p></body></html>',
+        };
+      }),
+    } as unknown as PublicFetchService;
+
+    const svc = new BriefsService(
+      svcPrisma,
+      svcBrands,
+      factRunner,
+      { assertAllowed: vi.fn(async () => undefined) } as unknown as ComplianceService,
+      { assertAllowed: vi.fn() } as unknown as FreeActionRateLimiter,
+      autoGen,
+      publicFetch,
+    );
+
+    // 1. FETCH_FALLBACK -> missingFactHints must NOT fabricate the 4 structural gaps
+    const fallbackBrief = await svc.fromNearMiss('t_1', 'u_1', 'b_1', {
+      market: 'GLOBAL',
+      tier: 'OPENED_NOT_CITED',
+      actionKind: 'OWNED_BOOST',
+      targetPrompt: 'Best portable monitor 2026',
+      sourceUrl: 'https://aurora.example/fail-fetch',
+    });
+    expect(fallbackBrief.missingFactHints.join(' ')).not.toContain('首段直答缺失');
+    expect(fallbackBrief.missingFactHints.join(' ')).not.toContain('缺少参数对比表');
+
+    // 2. THIRD_PARTY_OUTREACH -> outreach + owned landing advice, no HTML headings in targetFanOuts
+    const outreachBrief = await svc.fromNearMiss('t_1', 'u_1', 'b_1', {
+      market: 'GLOBAL',
+      tier: 'MENTIONED_NOT_OWNED',
+      actionKind: 'THIRD_PARTY_OUTREACH',
+      targetPrompt: 'Best portable monitor 2026',
+      sourceUrl: 'https://rtings.com/reviews/portable-monitor',
+    });
+    expect(outreachBrief.diagnosisSummary).toContain('第三方');
+    expect(outreachBrief.targetFanOuts).not.toContain('Related Articles');
+    expect(outreachBrief.targetFanOuts).not.toContain('Table of Contents');
+    expect(outreachBrief.outlineH2.some((h) => h.heading.includes('PR & Editorial'))).toBe(true);
+  });
 });

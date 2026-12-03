@@ -1485,6 +1485,8 @@ export type GeoBriefPriorityInput = {
   sourceType: GeoBriefSource;
   competitorEngineHits?: number;
   competitorCount?: number;
+  partialMentionedCount?: number;
+  totalEngineChecks?: number;
   negativeCount?: number;
   mixedCount?: number;
   avgPosition?: number | null;
@@ -1515,6 +1517,16 @@ export function computeGeoBriefPriorityScore(input: GeoBriefPriorityInput): numb
 
   switch (input.sourceType) {
     case 'AUTO_GAP': {
+      const totalChecks = Math.max(0, Math.floor(input.totalEngineChecks ?? 0));
+      const partialMentioned = Math.max(0, Math.floor(input.partialMentionedCount ?? 0));
+      if (totalChecks >= 2 && partialMentioned > 0 && partialMentioned < totalChecks) {
+        const missingRatio = (totalChecks - partialMentioned) / totalChecks;
+        return clampInt(
+          78,
+          88,
+          78 + Math.round(missingRatio * 6) + Math.min(4, competitorEngineHits + Math.min(2, competitorCount)),
+        );
+      }
       if (competitorEngineHits >= 2) {
         return clampInt(95, 100, 93 + competitorEngineHits * 2 + Math.min(3, competitorCount));
       }
