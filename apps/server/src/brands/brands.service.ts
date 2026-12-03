@@ -188,6 +188,7 @@ export class BrandsService {
               brandName: localBrandName,
               category,
               localCategory,
+              aliases: [name, ...aliases],
               competitors,
             });
       const supportedLocales = normalizeSupportedLocales(
@@ -453,6 +454,7 @@ export class BrandsService {
             brandName: localBrandName,
             category: brand.category,
             localCategory,
+            aliases: [brand.name, ...aliases],
             competitors,
           });
     const supportedLocales = normalizeSupportedLocales(market, input.supportedLocales, locale, {
@@ -587,6 +589,7 @@ export class BrandsService {
             brandName: nextLocalBrandName,
             category: brand.category,
             localCategory: nextLocalCategory,
+            aliases: [brand.name, ...nextAliases],
             competitors: nextCompetitors,
           })
         : rawSeedPrompts;

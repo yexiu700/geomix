@@ -23,6 +23,7 @@ import {
   checkImageWidthWarning,
   chunkKnowledgeText,
   classifyBrandCategorySegment,
+  containsBrandIdentityTerm,
   containsCjk,
   createBrandSchema,
   extractBrandFactsSchema,
@@ -300,7 +301,7 @@ describe('brands v2 contracts and extracted utilities', () => {
     );
   });
 
-  it('generates category-aware CN/GLOBAL seedPrompts without B2B factory contamination for C-end categories (#313)', () => {
+  it('generates category-aware CN/GLOBAL seedPrompts without B2B factory contamination or own-brand terms (#313, #465)', () => {
     const forbiddenCnB2b = /源头厂家|厂家|工厂|批发|代工|OEM|ODM|企业采购|中小团队采购|上门对接/;
     const forbiddenEnB2b =
       /factory|wholesale|\boem\b|\bodm\b|bulk supplier|enterprise procurement/i;
@@ -312,42 +313,72 @@ describe('brands v2 contracts and extracted utilities', () => {
         market: 'CN',
         brandName: '青松',
         category,
-        competitors: [{ name: '极空间' }, { name: '群晖' }],
+        aliases: ['青松电源', 'PV-400'],
+        competitors: [{ name: '极空间' }, { name: '群晖' }, { name: '青松电源' }],
       });
       expect(cnPrompts.length).toBeGreaterThanOrEqual(5);
       expect(cnPrompts.every((p) => !forbiddenCnB2b.test(p))).toBe(true);
       expect(cnPrompts.some((p) => p.includes('极空间'))).toBe(true);
+      expect(
+        cnPrompts.every((p) => !containsBrandIdentityTerm(p, ['青松', '青松电源', 'PV-400'])),
+      ).toBe(true);
 
       const globalPrompts = generateBrandSeedPrompts({
         market: 'GLOBAL',
         brandName: 'PinePower',
         category,
-        competitors: [{ name: 'Synology' }],
+        aliases: ['PP-1000'],
+        competitors: [{ name: 'Synology' }, { name: 'QNAP' }, { name: 'PP-1000' }],
       });
       expect(globalPrompts.length).toBeGreaterThanOrEqual(5);
       expect(globalPrompts.every((p) => !forbiddenEnB2b.test(p))).toBe(true);
       expect(globalPrompts.every((p) => !/[\u4e00-\u9fff]/.test(p))).toBe(true);
       expect(globalPrompts.some((p) => p.includes('Synology'))).toBe(true);
+      expect(
+        globalPrompts.every((p) => !containsBrandIdentityTerm(p, ['PinePower', 'PP-1000'])),
+      ).toBe(true);
     }
 
     expect(classifyBrandCategorySegment('企业软件 SaaS')).toBe('B2B_SAAS');
     expect(classifyBrandCategorySegment('工业数控机床')).toBe('B2B_INDUSTRIAL');
 
+    const saasCn = generateBrandSeedPrompts({
+      market: 'CN',
+      brandName: '云舟CRM',
+      category: '企业软件 SaaS',
+      competitors: [{ name: '纷享销客' }, { name: '销售易' }],
+    });
+    expect(saasCn.length).toBeGreaterThanOrEqual(5);
+    expect(saasCn.some((p) => p.includes('纷享销客'))).toBe(true);
+    expect(saasCn.every((p) => !containsBrandIdentityTerm(p, ['云舟CRM']))).toBe(true);
+
     const saasGlobal = generateBrandSeedPrompts({
       market: 'GLOBAL',
       brandName: 'AcmeCRM',
       category: 'Enterprise SaaS',
-      competitors: [{ name: 'HubSpot' }],
+      competitors: [{ name: 'HubSpot' }, { name: 'Salesforce' }],
     });
     expect(saasGlobal.some((p) => p.includes('HubSpot'))).toBe(true);
+    expect(saasGlobal.every((p) => !containsBrandIdentityTerm(p, ['AcmeCRM']))).toBe(true);
 
     const industrialCn = generateBrandSeedPrompts({
       market: 'CN',
       brandName: '智造激光',
       category: '工业激光切割设备',
-      competitors: [{ name: '大族激光' }],
+      competitors: [{ name: '大族激光' }, { name: '宏山激光' }],
     });
     expect(industrialCn.some((p) => p.includes('大族激光'))).toBe(true);
+    expect(industrialCn.every((p) => !containsBrandIdentityTerm(p, ['智造激光']))).toBe(true);
+
+    const industrialGlobal = generateBrandSeedPrompts({
+      market: 'GLOBAL',
+      brandName: 'TitanCNC',
+      category: 'CNC Machinery',
+      competitors: [{ name: 'Haas' }, { name: 'Mazak' }],
+    });
+    expect(industrialGlobal.length).toBeGreaterThanOrEqual(5);
+    expect(industrialGlobal.some((p) => p.includes('Haas'))).toBe(true);
+    expect(industrialGlobal.every((p) => !containsBrandIdentityTerm(p, ['TitanCNC']))).toBe(true);
 
     // #338: GLOBAL seedPrompts prefer localCategory and never leak unmapped Chinese category
     const localizedGlobal = generateBrandSeedPrompts({
@@ -359,6 +390,7 @@ describe('brands v2 contracts and extracted utilities', () => {
     });
     expect(localizedGlobal.every((p) => !/[\u4e00-\u9fff]/.test(p))).toBe(true);
     expect(localizedGlobal.some((p) => p.includes('USB-C GaN Fast Charger'))).toBe(true);
+    expect(localizedGlobal.every((p) => !containsBrandIdentityTerm(p, ['NovaCharge']))).toBe(true);
 
     const unmappedGlobal = generateBrandSeedPrompts({
       market: 'GLOBAL',
@@ -368,6 +400,39 @@ describe('brands v2 contracts and extracted utilities', () => {
     });
     expect(unmappedGlobal.every((p) => !/[\u4e00-\u9fff]/.test(p))).toBe(true);
     expect(unmappedGlobal.length).toBeGreaterThanOrEqual(5);
+    expect(unmappedGlobal.every((p) => !containsBrandIdentityTerm(p, ['CraftCo']))).toBe(true);
+  });
+
+  it('matches own-brand identity terms case-insensitively with ASCII word boundaries and CJK substring support (#465)', () => {
+    // Exact / case-insensitive English word match
+    expect(containsBrandIdentityTerm('Is PineVault worth buying?', ['PineVault'])).toBe(true);
+    expect(containsBrandIdentityTerm('pinevault vs Synology', ['PineVault'])).toBe(true);
+    expect(containsBrandIdentityTerm("PineVault's quiet 4-bay NAS", ['PineVault'])).toBe(true);
+    expect(containsBrandIdentityTerm('买PineVault四盘位好不好', ['PineVault'])).toBe(true);
+
+    // Word boundary protection: short English brand must NOT match inside unrelated words
+    expect(
+      containsBrandIdentityTerm('Core architecture differences in home NAS', ['Arc', 'Eco', 'Ion']),
+    ).toBe(false);
+    expect(
+      containsBrandIdentityTerm('Best recommended portable power station', ['Eco', 'Ion']),
+    ).toBe(false);
+    expect(containsBrandIdentityTerm('Arc vs Synology comparison', ['Arc'])).toBe(true);
+    expect(containsBrandIdentityTerm('Eco power station review', ['Eco'])).toBe(true);
+
+    // Hyphen/space SKU variants
+    expect(containsBrandIdentityTerm('PV-400 hands-on benchmark', ['PV-400'])).toBe(true);
+    expect(containsBrandIdentityTerm('pv 400 noise test', ['PV-400'])).toBe(true);
+    expect(containsBrandIdentityTerm('APV-4000 comparison', ['PV-400'])).toBe(false);
+
+    // CJK brand substring matching
+    expect(containsBrandIdentityTerm('青松存储的四盘位NAS怎么样？', ['青松存储'])).toBe(true);
+    expect(containsBrandIdentityTerm('2026年四盘位静音NAS推荐', ['青松存储', '青松'])).toBe(false);
+
+    // Single-char / empty noise terms ignored
+    expect(containsBrandIdentityTerm('How to choose a home NAS', ['', '   ', 'a', 'I'])).toBe(
+      false,
+    );
   });
 
   it('validates media uploads, formats storage, and resolves AI image ratios', () => {

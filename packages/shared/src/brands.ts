@@ -260,16 +260,48 @@ export function resolveGlobalCategoryLabel(
 }
 
 /**
+ * 判断文本是否包含本品牌名、当地品牌名或任一品牌别名/SKU。
+ * - 忽略大小写；
+ * - 英文/数字词条严格按 ASCII 单词边界匹配（避免如 "Arc" 误伤 "architecture"、"Eco" 误伤 "recommend"）；
+ * - 含连字符/空格的词条（如 "PV-400"）兼容空格与连字符变体（"PV 400"）；
+ * - 中文/CJK 词条按子串匹配（适配中文无空格特性）；
+ * - 忽略空值与长度小于 2 的单字符噪音词（避免 "a"/"I" 误伤正常问句）。
+ */
+export function containsBrandIdentityTerm(
+  text: string,
+  terms: ReadonlyArray<string | null | undefined>,
+): boolean {
+  const cleanText = text.trim();
+  if (!cleanText) return false;
+
+  for (const rawTerm of terms) {
+    const term = rawTerm?.trim() ?? '';
+    if (Array.from(term).length < 2) continue;
+    const escaped = escapeRegExp(term).replace(/[\s-]+/g, '[\\s-]+');
+    const startsWithAsciiAlnum = /^[A-Za-z0-9]/.test(term);
+    const endsWithAsciiAlnum = /[A-Za-z0-9]$/.test(term);
+    const pattern = `${startsWithAsciiAlnum ? '(?<![A-Za-z0-9])' : ''}${escaped}${endsWithAsciiAlnum ? '(?![A-Za-z0-9])' : ''}`;
+    if (new RegExp(pattern, 'iu').test(cleanText)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * 按目标市场（CN / GLOBAL）与品类分层生成默认监控问句种子（5–6 条，去重）。
+ * 严格遵循 Non-Branded by Default 原则（#465）：全部为真实买家视角的纯非品牌发现问句，
+ * 绝不包含本品牌名或自有别名/SKU，避免虚高 AI 可见度与自有引用率。
  */
 export function generateBrandSeedPrompts(input: {
   market: GeoMarket;
   brandName: string;
   category: string;
   localCategory?: string | null;
+  aliases?: readonly string[];
   competitors?: ReadonlyArray<{ name: string }>;
 }): string[] {
-  const brand = input.brandName.trim() || (input.market === 'GLOBAL' ? 'this brand' : '本品牌');
+  const ownTerms = [input.brandName, ...(input.aliases ?? [])];
   const cat = input.localCategory?.trim() || input.category.trim() || '产品';
   const segment = classifyBrandCategorySegment(`${input.localCategory ?? ''} ${input.category}`);
   const compNames = Array.from(
@@ -279,7 +311,7 @@ export function generateBrandSeedPrompts(input: {
         .filter(
           (name) =>
             name.length > 0 &&
-            name.toLowerCase() !== brand.toLowerCase() &&
+            !containsBrandIdentityTerm(name, ownTerms) &&
             (input.market !== 'GLOBAL' || !containsCjk(name)),
         ),
     ),
@@ -294,40 +326,40 @@ export function generateBrandSeedPrompts(input: {
       candidates = [
         `2026年${cat}哪家好用？主流产品核心能力对比`,
         `选型${cat}重点看哪些功能、安全合规与集成能力？`,
-        `${brand}的${cat}怎么样？实际部署体验与优缺点分析`,
+        `不同预算与团队规模选型${cat}，性价比高的方案有哪些？`,
         comp1
-          ? `${brand}和${comp1}的${cat}对比，团队选型怎么选？`
-          : `不同规模团队选型${cat}有哪些主流方案推荐？`,
+          ? `除了${comp1}之外，还有哪些值得考虑的${cat}替代方案？`
+          : `${cat}有哪些支持灵活部署且无隐性收费的主流方案？`,
         comp1 && comp2
-          ? `${cat}在${brand}、${comp1}和${comp2}之间如何选型？`
-          : `${cat}实施落地的常见痛点与收费模式解析`,
+          ? `${comp1}和${comp2}的${cat}对比，各自适合什么团队场景？`
+          : `${cat}实施落地的常见痛点、兼容性与收费模式解析`,
         `${cat}真实客户落地案例与 ROI 提升效果如何？`,
       ];
     } else if (segment === 'B2B_INDUSTRIAL') {
       candidates = [
         `2026年${cat}主流品牌推荐与关键技术参数对比`,
         `选型${cat}重点关注哪些稳定性指标、认证标准与维保成本？`,
-        `${brand}的${cat}性能怎么样？真实交付精度与售后口碑如何？`,
+        `${cat}不同工况与产能需求应该如何按参数配置选型？`,
         comp1
-          ? `${brand}与${comp1}的${cat}对比，各自适合什么工况？`
-          : `${cat}不同工况与产能需求应该如何配置选型？`,
+          ? `除了${comp1}以外，高性价比的${cat}替代品牌有哪些？`
+          : `${cat}有哪些通过权威认证且交付周期稳定的主流品牌？`,
         comp1 && comp2
-          ? `${cat}选${brand}、${comp1}还是${comp2}？全生命周期成本对比`
+          ? `${comp1}与${comp2}的${cat}对比，精度与全生命周期成本怎么看？`
           : `${cat}连续运行维护要点与常见问题避坑指南`,
-        `${cat}有哪些通过权威认证且交付周期稳定的品牌？`,
+        `选型${cat}如何评估售后响应速度、备件兼容性与长期运行成本？`,
       ];
     } else {
       candidates = [
         `2026年${cat}哪个品牌好？值得推荐的型号有哪些？`,
         `选购${cat}应该怎么挑？重点看哪些核心参数和真实口碑？`,
         `性价比高的${cat}推荐，不同预算怎么选最划算？`,
-        `${brand}的${cat}怎么样？真实使用体验和优缺点是什么？`,
+        `新手第一次买${cat}，日常高频使用有哪些避坑要点？`,
         comp1
-          ? `${brand}和${comp1}的${cat}对比，哪款更值得买？`
-          : `${cat}有哪些主流品牌？各自适合什么使用场景？`,
+          ? `除了${comp1}之外，还有哪些高性价比的${cat}替代选择？`
+          : `${cat}有哪些主流品牌？各自适合什么使用场景和人群？`,
         comp1 && comp2
-          ? `${cat}买${brand}、${comp1}还是${comp2}？各自适合什么使用场景？`
-          : `${cat}日常使用常见痛点和避坑指南有哪些？`,
+          ? `${comp1}和${comp2}的${cat}对比，各自优缺点和适用场景是什么？`
+          : `${cat}长期使用常见痛点、耐用性与售后保障怎么看？`,
       ];
     }
   } else {
@@ -336,40 +368,40 @@ export function generateBrandSeedPrompts(input: {
       candidates = [
         `What is the best ${enCat} for growing teams in 2026?`,
         `How to evaluate ${enCat}: key features, security, and integrations`,
-        `${brand} ${enCat} review: pros, cons, and pricing breakdown`,
+        `Best value ${enCat} options by team size and transparent pricing`,
         comp1
-          ? `${brand} vs ${comp1}: which ${enCat} is better for your workflow?`
-          : `Top ${enCat} alternatives compared for different team sizes`,
+          ? `Best ${comp1} alternatives for ${enCat}: features and pricing compared`
+          : `Top ${enCat} platforms without long-term lock-in or hidden fees`,
         comp1 && comp2
-          ? `Comparing ${brand}, ${comp1}, and ${comp2} for ${enCat}`
-          : `Common implementation challenges when adopting ${enCat}`,
-        `Real customer case studies and ROI of ${enCat} platforms`,
+          ? `${comp1} vs ${comp2}: which ${enCat} fits your workflow better?`
+          : `Common implementation challenges and integration issues when adopting ${enCat}`,
+        `Real customer case studies and measurable ROI of ${enCat} platforms`,
       ];
     } else if (segment === 'B2B_INDUSTRIAL') {
       candidates = [
         `Top ${enCat} brands in 2026: specs, reliability, and certifications`,
         `How to specify ${enCat}: key technical metrics and lifecycle cost`,
-        `${brand} ${enCat} review: real-world performance and service support`,
+        `Leading ${enCat} systems compared by production workload and budget`,
         comp1
-          ? `${brand} vs ${comp1}: comparing ${enCat} precision and durability`
-          : `Leading ${enCat} systems compared by production workload`,
+          ? `Best ${comp1} alternatives for ${enCat}: precision, lead time, and service`
+          : `Reliable ${enCat} brands with proven compliance and fast spare-parts support`,
         comp1 && comp2
-          ? `Comparing ${brand}, ${comp1}, and ${comp2} for ${enCat}`
+          ? `${comp1} vs ${comp2}: comparing ${enCat} precision and total cost of ownership`
           : `Preventive maintenance checklist and common failure modes for ${enCat}`,
-        `Key safety certifications and warranty terms to verify for ${enCat}`,
+        `Key safety certifications, compatibility standards, and warranty terms for ${enCat}`,
       ];
     } else {
       candidates = [
         `What is the best ${enCat} to buy in 2026?`,
         `How to choose a ${enCat}: key specs, features, and buying guide`,
-        `Best value ${enCat} recommendations for everyday use`,
-        `Is ${brand} ${enCat} worth buying? Pros, cons, and real reviews`,
+        `Best value ${enCat} recommendations for different budgets and everyday use`,
         comp1
-          ? `${brand} vs ${comp1}: which ${enCat} is better?`
-          : `Top ${enCat} brands compared for different needs`,
+          ? `Best ${comp1} alternatives for ${enCat} with better value and reliability`
+          : `Top ${enCat} brands compared for different needs and use cases`,
         comp1 && comp2
-          ? `Comparing ${brand}, ${comp1}, and ${comp2} for ${enCat}`
-          : `Common issues to avoid when buying a ${enCat}`,
+          ? `${comp1} vs ${comp2}: which ${enCat} is better for real-world use?`
+          : `Common issues and trade-offs to avoid when buying a ${enCat}`,
+        `What features, durability, and compatibility matter most when choosing a ${enCat}?`,
       ];
     }
   }
@@ -1123,9 +1155,9 @@ export type BrandSeedPromptIntent = (typeof BRAND_SEED_PROMPT_INTENTS)[number];
 export const BRAND_SEED_PROMPT_INTENT_LABELS: Record<BrandSeedPromptIntent, string> = {
   BUYING_GUIDE: '选购避坑',
   SCENARIO_PAIN: '场景痛点',
-  BRAND_REPUTATION: '品牌口碑',
-  COMPETITOR_VS: '竞品对比',
-  SKU_REVIEW: 'SKU 评测',
+  BRAND_REPUTATION: '品类口碑',
+  COMPETITOR_VS: '竞品替代',
+  SKU_REVIEW: '参数实测',
 };
 
 const optionalSuggestSourceUrlSchema = z.preprocess(

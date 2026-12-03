@@ -711,8 +711,10 @@ export function BrandIdentitySection({
         brandName: localBrandName.trim() || brand.name,
         category: brand.category,
         localCategory: localCategory.trim() || null,
+        aliases: [brand.name, ...aliases],
         competitors: serializeCompetitorRows(competitorRows).competitors,
         existingSeedPrompts: seedPrompts,
+        existingControlPrompts: controlPrompts,
       });
       setAiSuggestion(fallback);
       setAiSuggestError(null);

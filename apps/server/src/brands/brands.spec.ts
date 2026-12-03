@@ -612,7 +612,8 @@ describe('BrandsService unit tests (F6 full CRUD & dual-market identity)', () =>
     expect(globalMarket).toBeDefined();
     expect(globalMarket!.seedPrompts.length).toBeGreaterThan(0);
     expect(globalMarket!.seedPrompts.every((prompt) => !containsCjk(prompt))).toBe(true);
-    expect(globalMarket!.seedPrompts.some((prompt) => prompt.includes('AlphaNAS'))).toBe(true);
+    expect(globalMarket!.seedPrompts.some((prompt) => /home nas/i.test(prompt))).toBe(true);
+    expect(globalMarket!.seedPrompts.every((prompt) => !prompt.includes('AlphaNAS'))).toBe(true);
   });
 });
 
