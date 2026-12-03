@@ -2846,7 +2846,8 @@ describe('geo-delivery pure evaluator, JSON-LD, and llms.txt builders', () => {
       ).description ?? '',
     );
     expect(articleDesc.length).toBeLessThanOrEqual(240);
-    expect(articleDesc.endsWith('s')).toBe(false);
+    expect(articleDesc.endsWith('generations')).toBe(true);
+    expect(/\b(?:of|for|from|with|to|in|on|a|an|the)$/i.test(articleDesc)).toBe(false);
     expect(longDescMd.startsWith(articleDesc)).toBe(true);
     // Character right after articleDesc in longDescMd must be whitespace/punctuation/end
     const nextChar = longDescMd.slice(articleDesc.length, articleDesc.length + 1);
@@ -2982,5 +2983,141 @@ describe('geo-delivery pure evaluator, JSON-LD, and llms.txt builders', () => {
     expect(replaced.geoScoreDetail.dimensions.deAiCompliance.score).toBe(15);
     expect(replaced.geoScoreDetail.dimensions.deAiCompliance.passed).toBe(true);
     expect(replaced.geoScoreDetail.dimensions.deAiCompliance.hints).toEqual([]);
+  });
+
+  it('strips Markdown links/quotes in JSON-LD description, prevents Title-Case verb glue in about.name, and handles punctuated/year/ratio fan-outs (#493)', () => {
+    // 1c + 2: JSON-LD Article.description plain text & Article.about.name without Title-Case verb glue
+    const mdWithLinkAndTitleCaseH2 = [
+      '> **[Visual Slot · Hero]**: Desk photo | Alt: BrandA X100 on desk',
+      '',
+      '![Hero](https://example.com/hero.jpg)',
+      '',
+      'The [BrandA Smart Display](https://example.com/) is a practical **64GB** alternative with `USB-C` playback and no subscription fee.',
+      '',
+      '## How Much Does the BrandA X100 Add to Your Bag?',
+      'BrandA X100 weighs 680g and supports single-cable USB-C video input.',
+    ].join('\n');
+
+    const schema = buildGeoSchemaJsonLd({
+      market: 'GLOBAL',
+      localBrandName: 'BrandA',
+      category: 'Portable Monitor',
+      title: 'How Much Does the BrandA X100 Add to Your Bag?',
+      targetPrompt: 'BrandA X100 portability review',
+      contentMarkdown: mdWithLinkAndTitleCaseH2,
+    });
+    const graph = schema['@graph'] as Array<Record<string, unknown>>;
+    const articleNode = graph.find((n) => n['@type'] === 'Article') ?? {};
+    const aboutNode = (articleNode.about ?? {}) as Record<string, unknown>;
+
+    expect(articleNode.description).toBe(
+      'The BrandA Smart Display is a practical 64GB alternative with USB-C playback and no subscription fee.',
+    );
+    expect(String(articleNode.description)).not.toContain('](');
+    expect(String(articleNode.description)).not.toContain('Visual Slot');
+    expect(aboutNode.name).toBe('BrandA X100');
+
+    // llms.txt summary also strips Markdown links and avoids dangling preposition truncation
+    const llms = buildLlmsTxtSnippet({
+      market: 'GLOBAL',
+      localBrandName: 'BrandA',
+      category: 'Portable Monitor',
+      ownedDomains: ['example.com'],
+      title: 'BrandA X100 Guide',
+      targetPrompt: 'BrandA X100 guide',
+      contentMarkdown: [
+        'The [BrandA Smart Display](https://example.com/) combines an anti-glare IPS panel with 64GB storage and automatic dual-band Wi-Fi sync and the option to load photos from USB drives.',
+      ].join('\n'),
+    });
+    expect(llms).toBeTruthy();
+    expect(llms).not.toContain('](https://example.com/)');
+    expect(llms).not.toMatch(/\bfrom$/i);
+
+    // Numeric series (RS 10) also rejects trailing Title-Case verbs while keeping real modifiers (RS 10 Ultra / X100 Pro)
+    const seriesVerbSchema = buildGeoSchemaJsonLd({
+      market: 'GLOBAL',
+      localBrandName: 'BrandA',
+      category: 'Portable Monitor',
+      title: 'Does BrandA RS 10 Add Extra Brightness?',
+      targetPrompt: 'BrandA RS 10 brightness',
+      contentMarkdown: 'BrandA RS 10 reaches 400 nits sustained brightness.',
+    });
+    const seriesAbout = (
+      ((seriesVerbSchema['@graph'] as Array<Record<string, unknown>>).find(
+        (n) => n['@type'] === 'Article',
+      )?.about ?? {}) as Record<string, unknown>
+    ).name;
+    expect(seriesAbout).toBe('BrandA RS 10');
+
+    const modifierSchema = buildGeoSchemaJsonLd({
+      market: 'GLOBAL',
+      localBrandName: 'BrandA',
+      category: 'Portable Monitor',
+      title: 'BrandA X100 Pro Benchmark Review',
+      targetPrompt: 'BrandA X100 Pro review',
+      contentMarkdown: 'BrandA X100 Pro achieves 100% sRGB coverage.',
+    });
+    const modifierAbout = (
+      ((modifierSchema['@graph'] as Array<Record<string, unknown>>).find(
+        (n) => n['@type'] === 'Article',
+      )?.about ?? {}) as Record<string, unknown>
+    ).name;
+    expect(modifierAbout).toBe('BrandA X100 Pro');
+
+    // 3: Fan-out coverage with question marks, 2-letter stopwords, year exclusion, internal ratios/decimals, and 2x3 <-> 2:3
+    const frameMd = [
+      'BrandA P10 pairs a 2K 3:2 IPS panel with 64GB storage and dual-band 2.4GHz Wi-Fi so families share photos with zero subscription fees.',
+      '',
+      '## Are Digital Photo Frames Worth Buying?',
+      'A digital photo frame is worth buying when relatives want automatic updates without monthly storage plans.',
+      '',
+      '## Preparing 2:3 and 3:2 Aspect Ratio Photos',
+      'Crop DSLR portraits to 2 x 3 (2:3) or 3:2 aspect ratio on the 2K screen, and connect compatible SystemX monitors over USB-C with 16:10 scaling.',
+      '',
+      '## Comparison Table',
+      '| Model | Resolution | Ratio | Wi-Fi |',
+      '| --- | --- | --- | --- |',
+      '| BrandA P10 | 2K | 3:2 | 2.4GHz |',
+      '',
+      '## Frequently Asked Questions (FAQ)',
+      '**Q: What monitors are compatible with SystemX?**',
+      'A: SystemX works with standard USB-C DP Alt Mode displays including 16:10 portable monitors.',
+    ].join('\n');
+
+    const fanOutEval = evaluateGeoArticle({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      localBrandName: 'BrandA',
+      category: 'Digital Photo Frame',
+      title: 'Choosing a 2K Photo Frame for 3:2 Photos',
+      targetPrompt: 'best 2K digital photo frame',
+      contentMarkdown: frameMd,
+      targetFanOuts: [
+        'What monitors are compatible with SystemX?',
+        'Is it worth getting a digital photo frame?',
+        '2K digital photo frame 3:2 aspect ratio 2026',
+        'digital photo frame 3:2 2026',
+        'How do I make my photo 2x3?',
+        '16:10 portable monitor 2.4GHz Wi-Fi?',
+        '32 inch digital photo frame?',
+        'BrandZ digital photo frame?',
+      ],
+      matchedFactIds: ['f1', 'f2'],
+    });
+
+    expect(fanOutEval.geoScoreDetail.coveredFanOuts).toEqual(
+      expect.arrayContaining([
+        'What monitors are compatible with SystemX?',
+        'Is it worth getting a digital photo frame?',
+        '2K digital photo frame 3:2 aspect ratio 2026',
+        'digital photo frame 3:2 2026',
+        'How do I make my photo 2x3?',
+        '16:10 portable monitor 2.4GHz Wi-Fi?',
+      ]),
+    );
+    expect(fanOutEval.geoScoreDetail.missingFanOuts).toEqual([
+      '32 inch digital photo frame?',
+      'BrandZ digital photo frame?',
+    ]);
   });
 });

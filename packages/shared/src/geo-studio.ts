@@ -203,6 +203,9 @@ function isPartOfAsciiToken(chars: readonly string[], index: number): boolean {
   if (ch === '.' || ch === '_' || ch === '-') {
     return isAsciiWordChar(chars[index - 1]) && isAsciiWordChar(chars[index + 1]);
   }
+  if (ch === ':') {
+    return /\d/.test(chars[index - 1] ?? '') && /\d/.test(chars[index + 1] ?? '');
+  }
   return false;
 }
 
@@ -1543,6 +1546,22 @@ export function postProcessArticleMarkdown(
 
 const SENTENCE_END_PUNCT_RE = /[.!?。！？]/;
 const CLAUSE_END_PUNCT_RE = /[,;:\-–—/|，；：、|｜]/;
+const TRAILING_CLAUSE_PUNCT_RE = /[,;:\-–—/|，；：、|｜\s]+$/u;
+const TRAILING_DANGLING_LATIN_STOPWORD_RE =
+  /\s+(?:a|an|the|to|of|in|on|for|with|from|by|at|and|or|but|as|if|that|which|who|into|without)$/i;
+
+function stripTrailingDanglingLatinStopwords(text: string): string {
+  let current = text.replace(TRAILING_CLAUSE_PUNCT_RE, '').trim();
+  while (current) {
+    const next = current
+      .replace(TRAILING_DANGLING_LATIN_STOPWORD_RE, '')
+      .replace(TRAILING_CLAUSE_PUNCT_RE, '')
+      .trim();
+    if (!next || next === current) break;
+    current = next;
+  }
+  return current;
+}
 
 /**
  * 按词/句边界截断文本，严禁将英文单词劈成半截。
@@ -1585,11 +1604,7 @@ export function truncateAtWordBoundary(text: string, maxLen: number): string {
     }
   }
 
-  const trimmed = chars
-    .slice(0, cut)
-    .join('')
-    .replace(/[,;:\-–—/|，；：、|｜\s]+$/u, '')
-    .trim();
+  const trimmed = stripTrailingDanglingLatinStopwords(chars.slice(0, cut).join(''));
   if (trimmed.length > 0) return trimmed;
   return chars.slice(0, maxLen).join('').trim();
 }
@@ -1921,11 +1936,37 @@ function fitCompleteSentenceMetaDescription(
     return /[.!?。！？]/.test(tail) ? packed : `${packed}${isLatin ? '.' : '。'}`;
   }
 
-  const truncated = truncateAtWordBoundary(cleaned, Math.max(12, maxLen - 1)).replace(
-    /[.!?。！？,，;；:：\s]+$/u,
+  const maxCut = Math.max(12, maxLen - 1);
+  const minClauseCut = Math.max(12, Math.floor(maxLen * 0.5));
+  const chars = Array.from(cleaned);
+  const clauseBoundaryRe = isLatin ? /[,;:—–]/ : /[，；：、,;:—–]/;
+  for (let i = Math.min(chars.length - 1, maxCut); i >= minClauseCut; i -= 1) {
+    const ch = chars[i];
+    if (!ch || !clauseBoundaryRe.test(ch)) continue;
+    const prev = chars[i - 1] ?? '';
+    const next = chars[i + 1] ?? '';
+    if (ch === ':' && ((/\d/.test(prev) && /\d/.test(next)) || next === '/')) {
+      continue;
+    }
+    if (ch === ',' && /\d/.test(prev) && /\d/.test(next)) {
+      continue;
+    }
+    const rawClause = chars
+      .slice(0, i)
+      .join('')
+      .replace(/[.!?。！？,，;；:：\s]+$/u, '')
+      .trim();
+    const clauseCandidate = isLatin ? stripTrailingDanglingLatinStopwords(rawClause) : rawClause;
+    if (clauseCandidate) {
+      return `${clauseCandidate}${isLatin ? '.' : '。'}`;
+    }
+  }
+
+  const truncated = truncateAtWordBoundary(cleaned, maxCut).replace(
+    /[.!?。！？,，;；:：…\s]+$/u,
     '',
   );
-  return truncated ? `${truncated}${isLatin ? '.' : '。'}` : '';
+  return truncated ? `${truncated}…` : '';
 }
 
 /**
@@ -1960,7 +2001,7 @@ export function buildArticleSeoMetadata(input: {
 
   let seoTitle = rawTitle;
   if (Array.from(seoTitle).length > titleMax) {
-    const subtitleParts = seoTitle.split(/\s*(?:[:：|｜—–]|\s-\s)\s*/);
+    const subtitleParts = seoTitle.split(/\s*(?:(?<!\d):|:(?!\d)|[：|｜—–]|\s-\s)\s*/);
     const mainHead = subtitleParts[0]?.trim() ?? '';
     const yearTokenMatch = /\b(202\d)\b/.exec(seoTitle);
     const yearSuffix =
