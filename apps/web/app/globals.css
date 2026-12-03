@@ -8180,14 +8180,11 @@ input:not([class*='ant-']):hover {
 
   html,
   body,
-  .gm-public-roi-report {
-    --gm-bg-base: #ffffff;
-    --gm-bg-surface: #ffffff;
-    --gm-bg-elevated: #f8fafc;
-    --gm-line-1: #cbd5e1;
-    --gm-line-2: #94a3b8;
-    background: #ffffff !important;
-    color: #0f172a !important;
+  .gm-public-roi-report,
+  .gm-pr-share-page {
+    color-scheme: light;
+    background: var(--gm-surface-1) !important;
+    color: var(--gm-fg-1);
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
@@ -8196,32 +8193,18 @@ input:not([class*='ant-']):hover {
     display: none !important;
   }
 
-  .gm-public-roi-report,
-  .gm-public-roi-report *,
-  .gm-public-roi-report div,
-  .gm-public-roi-report a,
-  .gm-public-roi-report h1,
-  .gm-public-roi-report h2,
-  .gm-public-roi-report h3,
-  .gm-public-roi-report strong,
-  .gm-public-roi-report th,
-  .gm-public-roi-report td,
-  .gm-public-roi-report p,
-  .gm-public-roi-report span {
-    color: #0f172a !important;
-  }
-
   .gm-public-roi-report .gm-panel,
   .gm-public-roi-report .gm-roi-print-section,
-  .gm-public-roi-report .gm-roi-print-card {
-    background: #ffffff !important;
-    color: #0f172a !important;
-    border: 1px solid #cbd5e1 !important;
+  .gm-public-roi-report .gm-roi-print-card,
+  .gm-pr-share-page .gm-panel {
+    background: var(--gm-surface-1) !important;
+    border: 1px solid var(--gm-line-2) !important;
     box-shadow: none !important;
   }
 
   .gm-public-roi-report .gm-roi-print-card,
-  .gm-public-roi-report .gm-roi-print-keep {
+  .gm-public-roi-report .gm-roi-print-keep,
+  .gm-pr-share-page .gm-pr-share-header {
     break-inside: avoid;
     page-break-inside: avoid;
   }
@@ -8231,40 +8214,29 @@ input:not([class*='ant-']):hover {
     page-break-inside: auto;
   }
 
-  .gm-public-roi-report .ant-tag,
-  .gm-public-roi-report .gm-pill,
-  .gm-public-roi-report .ant-alert,
-  .gm-public-roi-report [data-testid='public-roi-low-sample-hint'] {
-    background: #f1f5f9 !important;
-    border-color: #cbd5e1 !important;
-    color: #0f172a !important;
-  }
-
-  .gm-public-roi-report table {
+  .gm-public-roi-report table,
+  .gm-pr-share-page table {
     width: 100% !important;
     border-collapse: collapse !important;
   }
 
-  .gm-public-roi-report thead {
+  .gm-public-roi-report thead,
+  .gm-pr-share-page thead {
     display: table-header-group;
   }
 
   .gm-public-roi-report th,
-  .gm-public-roi-report td {
-    border-bottom: 1px solid #cbd5e1 !important;
+  .gm-public-roi-report td,
+  .gm-pr-share-page th,
+  .gm-pr-share-page td {
+    border-bottom: 1px solid var(--gm-line-2) !important;
     background: transparent !important;
   }
 
-  .gm-public-roi-report tr {
+  .gm-public-roi-report tr,
+  .gm-pr-share-page tr {
     break-inside: avoid;
     page-break-inside: avoid;
-  }
-
-  .gm-public-roi-report .gm-ui-status-badge,
-  .gm-public-roi-report [data-testid='public-roi-low-sample-hint'] {
-    background: #f1f5f9 !important;
-    color: #0f172a !important;
-    box-shadow: inset 0 0 0 1px #cbd5e1 !important;
   }
 }
 

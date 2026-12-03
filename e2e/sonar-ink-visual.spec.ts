@@ -415,6 +415,52 @@ async function assertDarkSurfaceBackground(page: Page, routeLabel: string): Prom
   ).toBeLessThan(0.05);
 }
 
+async function assertLightSurfaceBackground(
+  page: Page,
+  routeLabel: string,
+  scopeSelector?: string,
+): Promise<void> {
+  const snapshot = await page.evaluate((selector) => {
+    const candidates: Array<Element | null> = selector
+      ? [document.querySelector(selector), document.body, document.documentElement]
+      : [
+          document.querySelector('.ant-layout'),
+          document.querySelector('[data-theme="light"]'),
+          document.body,
+          document.documentElement,
+        ];
+    let effectiveBg = window.getComputedStyle(document.body).backgroundColor;
+    for (const el of candidates) {
+      if (!el) continue;
+      const bg = window.getComputedStyle(el).backgroundColor;
+      if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
+        effectiveBg = bg;
+        break;
+      }
+    }
+    return {
+      datasetTheme: document.documentElement.dataset.theme ?? '',
+      colorScheme: window.getComputedStyle(document.documentElement).colorScheme,
+      effectiveBg,
+    };
+  }, scopeSelector);
+
+  expect(snapshot.datasetTheme, `Expected html[data-theme="light"] on ${routeLabel}`).toBe('light');
+  expect(
+    snapshot.colorScheme,
+    `Expected light color-scheme on ${routeLabel}, got '${snapshot.colorScheme}'`,
+  ).toContain('light');
+  const parsed = parseColor(snapshot.effectiveBg);
+  expect(
+    parsed,
+    `Could not parse backgroundColor '${snapshot.effectiveBg}' on ${routeLabel}`,
+  ).toBeTruthy();
+  expect(
+    relativeLuminance(parsed!),
+    `Expected light Sonar Paper surface on ${routeLabel}, got ${snapshot.effectiveBg} (${toNormalizedHex(snapshot.effectiveBg)})`,
+  ).toBeGreaterThan(0.85);
+}
+
 async function getVisiblePrimaryButtons(
   page: Page,
   scopeSelector: string,
@@ -2249,7 +2295,7 @@ test.describe('Tier 3 — Core Workspaces Visual Contracts', () => {
 // ============================================================================
 
 test.describe('Tier 4 — Secondary & Public Pages Visual Closure', () => {
-  test('SI-T4-01: /account preserved .gm-right-card (<= 1048px), hydrated /admin management surfaces + dark tokens, incognito /share/pr/[token] (720px 15px/1.75) & /share/report/[token] visual closure', async ({
+  test('SI-T4-01: /account preserved .gm-right-card (<= 1048px) & light switch + persistence + marketing dark lock, /admin dark tokens, incognito light /share/pr/[token] & /share/report/[token] + @media print visual closure', async ({
     browser,
   }, testInfo) => {
     test.setTimeout(240_000);
@@ -2367,6 +2413,32 @@ test.describe('Tier 4 — Secondary & Public Pages Visual Closure', () => {
       await assertZeroTinyCjk(acctPage);
       await assertZeroPresetAntdTags(acctPage, '.gm-workspace-main');
       await assertOverflowAcrossViewports(acctPage, CORE_VIEWPORTS, '/account');
+
+      // Switch theme to Sonar Paper light via account menu, verify reload persistence & marketing dark lock
+      await acctPage.getByRole('button', { name: '账号菜单' }).click();
+      const themeSeg = acctPage.getByTestId('theme-mode-segmented');
+      await expect(themeSeg).toBeVisible({ timeout: 5_000 });
+      await themeSeg.getByText('浅色', { exact: true }).click();
+      await assertLightSurfaceBackground(acctPage, '/account (Sonar Paper light)');
+      expect(await acctPage.evaluate(() => window.localStorage.getItem('gm_theme'))).toBe('light');
+
+      await acctPage.reload({ waitUntil: 'domcontentloaded' });
+      await expect(acctPage.locator('.gm-workspace-main')).toBeVisible({ timeout: 20_000 });
+      await waitForSettledContent(acctPage);
+      await assertLightSurfaceBackground(acctPage, '/account after reload');
+
+      await acctPage.goto('/', { waitUntil: 'domcontentloaded' });
+      const mktRoot = acctPage.locator('.gm-mkt-root');
+      await expect(mktRoot).toBeVisible({ timeout: 20_000 });
+      await expect(mktRoot).toHaveAttribute('data-theme', 'dark');
+      const mktBg = await mktRoot.evaluate((el) => window.getComputedStyle(el).backgroundColor);
+      const parsedMktBg = parseColor(mktBg);
+      expect(parsedMktBg, `Could not parse .gm-mkt-root background '${mktBg}'`).toBeTruthy();
+      expect(
+        relativeLuminance(parsedMktBg!),
+        `Marketing must stay dark even when localStorage.gm_theme=light, got ${mktBg}`,
+      ).toBeLessThan(0.05);
+
       assertNoConsoleOrPageErrors(acctCollector);
     } finally {
       await acctCtx.close();
@@ -2462,7 +2534,13 @@ test.describe('Tier 4 — Secondary & Public Pages Visual Closure', () => {
         '[data-testid="pr-share-draft-preview"]',
         '/share/pr/[token]',
       );
-      await assertDarkSurfaceBackground(prPage, '/share/pr/[token]');
+      await expect(prPage.getByTestId('pr-share-page')).toHaveAttribute('data-theme', 'light');
+      await expect(prPage.getByTestId('theme-mode-segmented')).toHaveCount(0);
+      await assertLightSurfaceBackground(
+        prPage,
+        '/share/pr/[token]',
+        '[data-testid="pr-share-page"]',
+      );
       await assertZeroTinyCjk(prPage);
       await assertZeroPresetAntdTags(prPage);
       await assertOverflowAcrossViewports(prPage, CORE_VIEWPORTS, '/share/pr/[token]');
@@ -2489,10 +2567,44 @@ test.describe('Tier 4 — Secondary & Public Pages Visual Closure', () => {
         timeout: 10_000,
       });
 
-      await assertDarkSurfaceBackground(roiPage, '/share/report/[token]');
+      await expect(roiPage.getByTestId('public-roi-report-page')).toHaveAttribute(
+        'data-theme',
+        'light',
+      );
+      await expect(roiPage.getByTestId('theme-mode-segmented')).toHaveCount(0);
+      await assertLightSurfaceBackground(
+        roiPage,
+        '/share/report/[token]',
+        '[data-testid="public-roi-report-page"]',
+      );
       await assertZeroTinyCjk(roiPage);
       await assertZeroPresetAntdTags(roiPage);
       await assertOverflowAcrossViewports(roiPage, CORE_VIEWPORTS, '/share/report/[token]');
+
+      // Verify @media print hides print-hide controls and renders pure white paper + dark ink
+      await roiPage.emulateMedia({ media: 'print' });
+      try {
+        await expect(roiPage.locator('.gm-print-hide').first()).toBeHidden();
+        const printColors = await roiPage.getByTestId('public-roi-report-page').evaluate((el) => {
+          const s = window.getComputedStyle(el);
+          return { bg: s.backgroundColor, fg: s.color };
+        });
+        const parsedPrintBg = parseColor(printColors.bg);
+        const parsedPrintFg = parseColor(printColors.fg);
+        expect(parsedPrintBg, `Invalid print background '${printColors.bg}'`).toBeTruthy();
+        expect(parsedPrintFg, `Invalid print foreground '${printColors.fg}'`).toBeTruthy();
+        expect(
+          relativeLuminance(parsedPrintBg!),
+          `Expected pure white @media print background, got ${printColors.bg}`,
+        ).toBeGreaterThan(0.98);
+        expect(
+          relativeLuminance(parsedPrintFg!),
+          `Expected dark ink @media print text, got ${printColors.fg}`,
+        ).toBeLessThan(0.05);
+      } finally {
+        await roiPage.emulateMedia({ media: 'screen' });
+      }
+
       expect(
         roiCdnHits,
         'Zero external font CDN or third-party font requests on /share/report/[token]',
