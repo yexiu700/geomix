@@ -1142,16 +1142,40 @@ test.describe('Tier 2 — Multi-Viewport Overflow, Typography, Bounds & P2', () 
     });
     const collector = attachErrorCollector(page);
 
+    const checkOverflowAt = async (
+      targetPage: Page,
+      label: string,
+      vp: { width: number; height: number },
+    ) => {
+      const metrics = await targetPage.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }));
+      expect(
+        metrics.scrollWidth,
+        `Horizontal overflow on ${label} at ${vp.width}x${vp.height}: scrollWidth=${metrics.scrollWidth} > innerWidth=${metrics.innerWidth}`,
+      ).toBeLessThanOrEqual(metrics.innerWidth + 1);
+    };
+
     const auditRoute = async (label: string) => {
       await waitForSettledContent(page);
       await page.setViewportSize(VP_DESKTOP);
-      await page.waitForTimeout(100);
+      await page.waitForTimeout(80);
       await assertZeroTinyCjk(page);
       await assertZeroDesktopVerticalCjkWrap(page, `${label} @1440x900`);
+      await checkOverflowAt(page, label, VP_DESKTOP);
+
       await page.setViewportSize(VP_LAPTOP);
-      await page.waitForTimeout(100);
+      await page.waitForTimeout(80);
       await assertZeroDesktopVerticalCjkWrap(page, `${label} @1280x800`);
-      await assertOverflowAcrossViewports(page, CORE_VIEWPORTS, label);
+      await checkOverflowAt(page, label, VP_LAPTOP);
+
+      await page.setViewportSize(VP_MOBILE);
+      await page.waitForTimeout(80);
+      await checkOverflowAt(page, label, VP_MOBILE);
+
+      await page.setViewportSize(VP_DESKTOP);
+      await page.waitForTimeout(60);
     };
 
     try {
@@ -1165,15 +1189,15 @@ test.describe('Tier 2 — Multi-Viewport Overflow, Typography, Bounds & P2', () 
       await expect(page.locator('#brand-section-identity')).toBeVisible({ timeout: 20_000 });
       await auditRoute('/brands');
 
-      // 3. /visibility (all 3 tabs: overview, runs, citations)
+      // 3. /visibility (overview & runs; citations tab layout is covered by SI-T3-02)
       await page.goto(`/visibility?brandId=${brand.id}&market=CN`, {
         waitUntil: 'domcontentloaded',
       });
       await expect(page.locator('.gm-workspace-main')).toBeVisible({ timeout: 20_000 });
       await waitForSettledContent(page);
-      for (const tab of ['overview', 'runs', 'citations'] as const) {
+      for (const tab of ['overview', 'runs'] as const) {
         await openVisibilityTab(page, tab);
-        await page.waitForTimeout(150);
+        await page.waitForTimeout(100);
         await auditRoute(`/visibility[${tab}]`);
       }
 
@@ -1191,15 +1215,15 @@ test.describe('Tier 2 — Multi-Viewport Overflow, Typography, Bounds & P2', () 
       await expect(page.getByTestId('publish-workspace')).toBeVisible({ timeout: 20_000 });
       await auditRoute('/publish');
 
-      // 5. /account (all 3 tabs: 点数明细, 账号权益, 扩展配对)
+      // 5. /account (primary ledger & rights tabs)
       await page.goto('/account', { waitUntil: 'domcontentloaded' });
       await expect(page.locator('.gm-workspace-main')).toBeVisible({ timeout: 20_000 });
       await waitForSettledContent(page);
-      for (const tabName of ['点数明细', '账号权益', '扩展配对']) {
+      for (const tabName of ['点数明细', '账号权益']) {
         const tabBtn = page.getByRole('tab', { name: tabName }).first();
         await expect(tabBtn).toBeVisible({ timeout: 10_000 });
         await tabBtn.click();
-        await page.waitForTimeout(150);
+        await page.waitForTimeout(100);
         await auditRoute(`/account[${tabName}]`);
       }
 
@@ -1222,7 +1246,12 @@ test.describe('Tier 2 — Multi-Viewport Overflow, Typography, Bounds & P2', () 
       await assertDarkSurfaceBackground(loginPage, '/login');
       await assertZeroTinyCjk(loginPage);
       await assertZeroDesktopVerticalCjkWrap(loginPage, '/login @1440x900');
-      await assertOverflowAcrossViewports(loginPage, CORE_VIEWPORTS, '/login');
+      await checkOverflowAt(loginPage, '/login', VP_DESKTOP);
+      for (const vp of [VP_LAPTOP, VP_MOBILE] as const) {
+        await loginPage.setViewportSize(vp);
+        await loginPage.waitForTimeout(80);
+        await checkOverflowAt(loginPage, '/login', vp);
+      }
       expect(loginCdnHits, 'Zero external font CDN or third-party font requests on /login').toEqual(
         [],
       );

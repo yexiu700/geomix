@@ -30,7 +30,7 @@ pnpm test       # turbo run test（各包 Vitest 单元测试）
 推送到远程并创建 PR 后，GitHub Actions 会运行两项门禁：
 
 - **`lint, typecheck, test`**（[ci.yml](../.github/workflows/ci.yml)）：包含 `prisma generate` + 上述三项检查。
-- **`playwright e2e`**（[e2e.yml](../.github/workflows/e2e.yml)）：拉起 `pgvector/pgvector:pg16` + `redis:7-alpine`、执行迁移与种子、构建前后端（`NEXT_E2E_FAST_BUILD=1`）、设置 `E2E_V2=1` 以确定性假适配器跑全套 Playwright 端到端测试（含 `e2e/v2/` 四层与 Tier 5 对抗测试）并上传截图产物。
+- **`playwright e2e`**（[e2e.yml](../.github/workflows/e2e.yml)）：拉起 `pgvector/pgvector:pg16` + `redis:7-alpine`、执行迁移与种子、构建前后端（`NEXT_E2E_FAST_BUILD=1`）、以确定性假适配器跑全套 Playwright 端到端测试（含 `e2e/v2/` 与官网/分发/视觉回归）并上传截图产物。
 
 **硬性要求**：必须等待两项检查全部变绿才能交接；若任一失败，必须在当前分支修至全绿，不得带红灯交接。
 
@@ -206,7 +206,7 @@ pnpm test       # turbo run test（各包 Vitest 单元测试）
 | 单文件快测     | `pnpm --filter <pkg> test <path>`                                                      | pnpm 10 直接传路径（勿加 `--`，否则 Vitest 会跑全量）；绕过 Turbo `^build`，首次安装或改动 `shared`/`db` 后需先执行 `node packages/db/scripts/prisma-cli.mjs generate` 或对应包 `build`                                                                                                                              |
 | DB 集成测试    | `GEOMIX_DB_INTEGRATION=1 pnpm --filter @geomix/db test` / `@geomix/server test`        | 需本机或 Compose PostgreSQL 16（pgvector）。`apps/server/src/common/test-db.ts` 的 `createIsolatedTestContext` 会自动建/删临时库；注意 `@geomix/db` 种子集成测试会改写目标库演示钱包，勿指共享库                                                                                                                     |
 | Redis 队列集成 | `GEOMIX_DB_INTEGRATION=1 GEOMIX_REDIS_INTEGRATION=1 pnpm --filter @geomix/server test` | 需本机或 Compose Redis 7；建议设置独立 `QUEUE_PREFIX`                                                                                                                                                                                                                                                                |
-| Playwright E2E | `E2E_V2=1 pnpm test:e2e`                                                               | 需 PG + Redis、先 `pnpm db:migrate && pnpm db:seed && pnpm build`；不设 `E2E_V2=1` 时默认忽略 `e2e/v2/**`（仅跑 `main-flow.spec.ts` 与 `console-parity.spec.ts`）；设 `NEXT_E2E_FAST_BUILD=1` 可跳过 Next 构建期重复 lint/tsc 并匹配 `next start`（非 `standalone`），完整 CI 环境变量见 `.github/workflows/e2e.yml` |
+| Playwright E2E | `pnpm test:e2e`                                                                        | 需 PG + Redis、先 `pnpm db:migrate && pnpm db:seed && pnpm build`；默认直接运行全部保留 E2E 套件（含 `e2e/v2/`）；设 `NEXT_E2E_FAST_BUILD=1` 可跳过 Next 构建期重复 lint/tsc 并匹配 `next start`（非 `standalone`），完整 CI 环境变量见 `.github/workflows/e2e.yml` |
 
 > **常见调试细节**：
 >

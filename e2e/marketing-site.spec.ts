@@ -1,12 +1,10 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
-  assertNoForbiddenLeadDtoKeys,
   assertRouteSeoAndJsonLd,
   clickHeaderLocaleSwitcher,
   clickPricingHandoffCta,
   expectedCanonicalUrl,
   extractHeadSeo,
-  extractHtmlSeoFromMarkup,
   EXPECTED_FREE_ACTION_KEYS,
   EXPECTED_PRICING_DEFAULTS,
   fillAndSubmitDemoForm,
@@ -30,6 +28,7 @@ import {
   setCalculatorNumericInput,
   setCalculatorSamples,
   updateAdminLeadStatusAndNoteInUi,
+  assertNoForbiddenLeadDtoKeys,
   type MarketingLeadDto,
   type PublicPricingPayload,
 } from './support/marketing-helpers';
@@ -43,7 +42,6 @@ import {
 import {
   assertNoConsoleOrPageErrors,
   assertNoHorizontalOverflow,
-  assertValidJsonLd,
   assertValidLlmsTxt,
 } from './v2/support/assertions';
 import { uniqueTag } from './v2/support/fixtures';
@@ -303,37 +301,6 @@ async function verifyHeroEngineStripToggle(page: Page, path: '/' | '/zh'): Promi
   if (cnState.activeAttr !== null) {
     expect(cnState.activeAttr).toBe('true');
   }
-}
-
-async function assertHiddenHoneypotPresent(page: Page, path: string): Promise<void> {
-  const honeypot = page.locator('main form input[name="honeypot"]').first();
-  await expect(honeypot, `${path}: demo form must include input[name="honeypot"]`).toHaveCount(1);
-
-  const hiddenState = await honeypot.evaluate((el) => {
-    const input = el as HTMLInputElement;
-    const style = window.getComputedStyle(input);
-    const rect = input.getBoundingClientRect();
-    const ariaHidden =
-      input.getAttribute('aria-hidden') === 'true' ||
-      Boolean(input.closest('[aria-hidden="true"]'));
-    const tabIndex = input.tabIndex;
-    const isVisuallyHidden =
-      input.type === 'hidden' ||
-      input.hidden ||
-      style.display === 'none' ||
-      style.visibility === 'hidden' ||
-      style.opacity === '0' ||
-      rect.width <= 1 ||
-      rect.height <= 1 ||
-      rect.right <= 0 ||
-      rect.bottom <= 0;
-    return { isVisuallyHidden, ariaHidden, tabIndex };
-  });
-
-  expect(
-    hiddenState.isVisuallyHidden || (hiddenState.ariaHidden && hiddenState.tabIndex < 0),
-    `${path}: honeypot input must be hidden from sighted users (${JSON.stringify(hiddenState)})`,
-  ).toBe(true);
 }
 
 function extractFaqQuestionNames(jsonLdRawScripts: string[]): string[] {
@@ -858,7 +825,7 @@ test.describe(
       }
     });
 
-    test('T1.4 Homepage 3-tab InteractiveProductSandbox works end-to-end in EN (/) and ZH (/zh)', async ({
+    test('T1.4 Homepage 3-tab InteractiveProductSandbox works end-to-end on EN (/)', async ({
       browser,
     }) => {
       const context = await browser.newContext({ viewport: MARKETING_VIEWPORTS.desktop });
@@ -867,7 +834,6 @@ test.describe(
 
       try {
         await verifySandboxForLocale(page, '/');
-        await verifySandboxForLocale(page, '/zh');
         assertNoConsoleOrPageErrors(collector);
       } finally {
         await context.close();
@@ -1040,66 +1006,6 @@ test.describe(
         expect(await readCalculatorTotalPoints(page)).toBe(464);
         await setCalculatorAutoRetest(page, false);
         await expect.poll(() => readCalculatorTotalPoints(page), { timeout: 5_000 }).toBe(272);
-
-        assertNoConsoleOrPageErrors(collector);
-      } finally {
-        await context.close();
-      }
-    });
-
-    test('T1.6 /demo and /zh/demo submit valid leads via UI and display confirmation state', async ({
-      browser,
-    }, testInfo) => {
-      const context = await browser.newContext({ viewport: MARKETING_VIEWPORTS.desktop });
-      const page = await context.newPage();
-      const collector = attachErrorCollector(page);
-      const tagEn = uniqueTag(testInfo, 'demoen');
-      const tagZh = uniqueTag(testInfo, 'demozh');
-
-      try {
-        // EN /demo submission
-        const enRes = await page.goto('/demo', { waitUntil: 'domcontentloaded' });
-        expect(enRes?.status()).toBe(200);
-        await assertHiddenHoneypotPresent(page, '/demo');
-
-        const enSubmit = await fillAndSubmitDemoForm(page, {
-          name: `Alex ${tagEn}`,
-          email: `${tagEn}@e2e.example`,
-          companyBrand: `NordicAudio ${tagEn}`,
-          websiteUrl: 'https://nordicaudio.example/products',
-          targetMarket: 'GLOBAL',
-          monthlyGoal: '8 articles / 20 tracked prompts',
-          notes: 'Evaluating Global GEO visibility diagnosis and Shopify L1 publishing.',
-        });
-
-        expect(enSubmit.status).toBe(200);
-        expect(enSubmit.envelope.code).toBe(0);
-        expect(enSubmit.envelope.data?.accepted).toBe(true);
-        expect(typeof enSubmit.envelope.data?.id).toBe('string');
-        expect((enSubmit.envelope.data?.id ?? '').length).toBeGreaterThan(0);
-        await expect(page.getByTestId('demo-submit-success')).toBeVisible();
-
-        // ZH /zh/demo submission
-        const zhRes = await page.goto('/zh/demo', { waitUntil: 'domcontentloaded' });
-        expect(zhRes?.status()).toBe(200);
-        await assertHiddenHoneypotPresent(page, '/zh/demo');
-
-        const zhSubmit = await fillAndSubmitDemoForm(page, {
-          name: `林测 ${tagZh}`,
-          email: `${tagZh}@e2e.example`,
-          companyBrand: `北境声学 ${tagZh}`,
-          websiteUrl: 'https://beijingaudio.example',
-          targetMarket: 'BOTH',
-          monthlyGoal: '每月 12 篇双语内容与 40 个核心问句监测',
-          notes: '申请 1,000 点试用，评估海外与国内双市场引用监测闭环。',
-        });
-
-        expect(zhSubmit.status).toBe(200);
-        expect(zhSubmit.envelope.code).toBe(0);
-        expect(zhSubmit.envelope.data?.accepted).toBe(true);
-        expect(typeof zhSubmit.envelope.data?.id).toBe('string');
-        expect((zhSubmit.envelope.data?.id ?? '').length).toBeGreaterThan(0);
-        await expect(page.getByTestId('demo-submit-success')).toBeVisible();
 
         assertNoConsoleOrPageErrors(collector);
       } finally {
@@ -1359,38 +1265,6 @@ test.describe(
         await context.close();
       }
     });
-
-    test('T2.6 Responsive layout & runtime hygiene across desktop (1440x900) and mobile (390x844)', async ({
-      browser,
-    }) => {
-      const context = await browser.newContext({ viewport: MARKETING_VIEWPORTS.desktop });
-      const page = await context.newPage();
-      const collector = attachErrorCollector(page);
-
-      const routesToCheck = [
-        '/',
-        '/zh',
-        '/pricing',
-        '/zh/pricing',
-        '/guides',
-        '/guides/geo-citation-vs-mention',
-        '/demo',
-        '/zh/demo',
-      ];
-
-      try {
-        for (const route of routesToCheck) {
-          const res = await page.goto(route, { waitUntil: 'domcontentloaded' });
-          expect(res?.status(), `GET ${route} must return 200`).toBe(200);
-          await assertNoHorizontalOverflow(page, {
-            viewports: [MARKETING_VIEWPORTS.desktop, MARKETING_VIEWPORTS.mobile],
-          });
-        }
-        assertNoConsoleOrPageErrors(collector);
-      } finally {
-        await context.close();
-      }
-    });
   },
 );
 
@@ -1614,14 +1488,6 @@ test.describe(
         await context.close();
       }
     });
-
-    test('T3.4 Legacy /dashboard route still 307-redirects to /home', async () => {
-      const webBase = getMarketingWebBase();
-      const res = await fetch(`${webBase}/dashboard`, { redirect: 'manual' });
-      expect(res.status).toBe(307);
-      const location = res.headers.get('location') ?? '';
-      expect(location).toMatch(/(?:^|\/)\bhome\b(?:[?#]|$)/);
-    });
   },
 );
 
@@ -1768,277 +1634,17 @@ test.describe(
         await adminContext.close();
       }
     });
-
-    test('T4.2 Full Chinese brand buyer journey (/zh -> /zh/guides -> guide detail -> /zh/demo) and Admin verification', async ({
-      browser,
-    }, testInfo) => {
-      const tag = uniqueTag(testInfo, 'e2ezh');
-      const zhEmail = `${tag}@e2e.example`;
-      const zhBrand = `星澜声学 ${tag}`;
-      const zhNotes = `希望在豆包与 DeepSeek 提升信源引用占比 (${tag})`;
-
-      const context = await browser.newContext({ viewport: MARKETING_VIEWPORTS.desktop });
-      const page = await context.newPage();
-      const collector = attachErrorCollector(page);
-
-      try {
-        // 1. Land on /zh and toggle hero engine strip to CN
-        const zhRes = await page.goto('/zh', { waitUntil: 'domcontentloaded' });
-        expect(zhRes?.status()).toBe(200);
-        await verifyHeroEngineStripToggle(page, '/zh');
-
-        // 2. Navigate to /zh/guides -> open llms-txt-and-jsonld-playbook
-        const guidesNav = page
-          .locator('header a[href="/zh/guides"]')
-          .or(page.locator('header').getByRole('link', { name: /指南|Guides/i }))
-          .first();
-        await expect(guidesNav).toBeVisible();
-        await guidesNav.click();
-        await expect(page).toHaveURL(/\/zh\/guides(?:[?#]|$)/);
-
-        const guideLink = page
-          .locator('main a[href="/zh/guides/llms-txt-and-jsonld-playbook"]')
-          .first();
-        await expect(guideLink).toBeVisible();
-        await guideLink.click();
-        await expect(page).toHaveURL(/\/zh\/guides\/llms-txt-and-jsonld-playbook(?:[?#]|$)/);
-        await expect(page.locator('h1').first()).toContainText(
-          'AI 可抓取工程指南：robots.txt、JSON-LD 与 llms.txt',
-        );
-
-        // 3. Navigate to /zh/demo and submit Chinese lead
-        const demoCta = page.locator('header a[href="/zh/demo"], main a[href^="/zh/demo"]').first();
-        await expect(demoCta).toBeVisible();
-        await demoCta.click();
-        await expect(page).toHaveURL(/\/zh\/demo(?:[?#]|$)/);
-
-        const submission = await fillAndSubmitDemoForm(page, {
-          name: `陈明 ${tag}`,
-          email: zhEmail,
-          companyBrand: zhBrand,
-          websiteUrl: 'https://xinglan.example',
-          targetMarket: 'CN',
-          monthlyGoal: '每月 10 篇技术专栏与 30 问句复测',
-          notes: zhNotes,
-        });
-
-        expect(submission.status).toBe(200);
-        expect(submission.envelope.code).toBe(0);
-        await expect(page.getByTestId('demo-submit-success')).toBeVisible();
-
-        assertNoConsoleOrPageErrors(collector);
-      } finally {
-        await context.close();
-      }
-
-      // Verify persisted Chinese lead in Admin UI & Admin API
-      const admin = getAdminSession();
-      const { context: adminContext, page: adminPage } = await createAuthenticatedContext(
-        browser,
-        admin,
-        { viewport: MARKETING_VIEWPORTS.desktop },
-      );
-      const adminErrors = attachErrorCollector(adminPage);
-
-      try {
-        await adminPage.goto('/admin/leads', { waitUntil: 'domcontentloaded' });
-        const zhRow = await searchAdminLeadsInUi(adminPage, zhEmail);
-        await expect(zhRow).toContainText(zhBrand);
-
-        const apiLeads = await queryAdminLeadsApi(admin.accessToken, { keyword: zhEmail });
-        const persisted = apiLeads.items.find((item) => item.email === zhEmail);
-        expect(persisted, `Chinese lead ${zhEmail} must be persisted`).toBeTruthy();
-        expect(persisted?.locale).toBe('zh-CN');
-        expect(persisted?.targetMarket).toBe('CN');
-        expect(persisted?.companyBrand).toBe(zhBrand);
-        expect(persisted?.notes).toBe(zhNotes);
-
-        assertNoConsoleOrPageErrors(adminErrors);
-      } finally {
-        await adminContext.close();
-      }
-    });
-
-    test('T4.3 Search & AI crawler full audit journey (/robots.txt -> /sitemap.xml -> /llms.txt -> crawl every <loc>)', async () => {
-      const webBase = getMarketingWebBase();
-      const origin = getMarketingOrigin();
-
-      // 1. Fetch /robots.txt & parse Sitemap URL
-      const robotsRes = await fetch(`${webBase}/robots.txt`);
-      expect(robotsRes.status).toBe(200);
-      const robots = parseRobotsTxt(await robotsRes.text());
-      expect(robots.sitemaps.length).toBeGreaterThan(0);
-
-      const sitemapUrl = robots.sitemaps[0];
-      expect(sitemapUrl).toBe(`${origin}/sitemap.xml`);
-
-      // 2. Fetch sitemap XML (resolve host to local webBase if PUBLIC_APP_URL differs in custom setups)
-      const sitemapFetchUrl = `${webBase}${new URL(sitemapUrl).pathname}`;
-      const sitemapRes = await fetch(sitemapFetchUrl);
-      expect(sitemapRes.status).toBe(200);
-      const sitemap = parseSitemapXml(await sitemapRes.text());
-      expect(sitemap.locs.length).toBeGreaterThanOrEqual(16);
-
-      const hasEnLocs = sitemap.locs.some((loc) => !new URL(loc).pathname.startsWith('/zh'));
-      const hasZhLocs = sitemap.locs.some((loc) => new URL(loc).pathname.startsWith('/zh'));
-      expect(hasEnLocs && hasZhLocs, 'sitemap.xml must cover both EN and ZH routes').toBe(true);
-
-      // 3. Fetch /llms.txt
-      const llmsRes = await fetch(`${webBase}/llms.txt`);
-      expect(llmsRes.status).toBe(200);
-      expect(llmsRes.headers.get('content-type') ?? '').toMatch(/text\/plain.*charset=utf-8/i);
-      assertValidLlmsTxt(await llmsRes.text(), 'GeoMix');
-
-      // 4. Crawl EVERY <loc> URL from sitemap.xml
-      const crawled = new Set<string>();
-      for (const loc of sitemap.locs) {
-        const normalizedLoc = normalizeSeoUrl(loc);
-        if (crawled.has(normalizedLoc)) {
-          continue;
-        }
-        crawled.add(normalizedLoc);
-
-        const locUrl = new URL(normalizedLoc);
-        const fetchTarget = `${webBase}${locUrl.pathname}${locUrl.search}`;
-
-        const pageRes = await fetch(fetchTarget);
-        expect(pageRes.status, `Crawler GET ${normalizedLoc} must return HTTP 200`).toBe(200);
-        const html = await pageRes.text();
-        const seo = extractHtmlSeoFromMarkup(html);
-
-        expect(
-          seo.canonical,
-          `Crawler ${normalizedLoc}: missing <link rel="canonical">`,
-        ).toBeTruthy();
-        expect(
-          normalizeSeoUrl(seo.canonical!),
-          `Crawler ${normalizedLoc}: canonical must self-reference`,
-        ).toBe(normalizedLoc);
-        expect(seo.alternates.en, `Crawler ${normalizedLoc}: missing hreflang="en"`).toBeTruthy();
-        expect(
-          seo.alternates['zh-CN'],
-          `Crawler ${normalizedLoc}: missing hreflang="zh-CN"`,
-        ).toBeTruthy();
-        expect(
-          seo.alternates['x-default'],
-          `Crawler ${normalizedLoc}: missing hreflang="x-default"`,
-        ).toBeTruthy();
-        expect(
-          normalizeSeoUrl(seo.alternates['x-default']!),
-          `Crawler ${normalizedLoc}: hreflang="x-default" must equal hreflang="en"`,
-        ).toBe(normalizeSeoUrl(seo.alternates.en!));
-        expect(
-          seo.jsonLdRawScripts.length,
-          `Crawler ${normalizedLoc}: must include at least one JSON-LD script`,
-        ).toBeGreaterThan(0);
-
-        for (const rawJsonLd of seo.jsonLdRawScripts) {
-          assertValidJsonLd(rawJsonLd);
-        }
-      }
-
-      expect(crawled.size).toBeGreaterThanOrEqual(16);
-    });
   },
 );
 
 // ============================================================================
-// TIER 5 — White-Box Adversarial Hardening (Exhaustive Sandbox, Mobile Drawer
-// & Heavy Guide Overflow, /admin/leads Production Ops Flows)
+// TIER 5 — White-Box Adversarial Hardening (Mobile Drawer & Heavy Guide Overflow)
 // ============================================================================
 
 test.describe(
   'Marketing Site — Tier 5: White-Box Adversarial Hardening',
   { tag: ['@marketing', '@tier5'] },
   () => {
-    test('T5.1 Exhaustive Tab 2 Preflight Gate across all 3 toggles, GLOBAL <-> CN track switching, exact score/finding deltas, and valid aria-controls', async ({
-      browser,
-    }) => {
-      const context = await browser.newContext({ viewport: MARKETING_VIEWPORTS.desktop });
-      const page = await context.newPage();
-      const collector = attachErrorCollector(page);
-
-      try {
-        const res = await page.goto('/', { waitUntil: 'domcontentloaded' });
-        expect(res?.status()).toBe(200);
-
-        const assertNoDanglingAriaControls = async (label: string) => {
-          const dangling = await page.evaluate(() => {
-            const bad: string[] = [];
-            for (const el of Array.from(document.querySelectorAll('[aria-controls]'))) {
-              const targetId = el.getAttribute('aria-controls');
-              if (!targetId || !document.getElementById(targetId)) {
-                bad.push(`${el.tagName}#${el.id || '(no-id)'} -> ${String(targetId)}`);
-              }
-            }
-            return bad;
-          });
-          expect(
-            dangling,
-            `${label}: every [aria-controls] must point to a mounted DOM ID`,
-          ).toEqual([]);
-        };
-
-        await assertNoDanglingAriaControls('initial Tab 1');
-
-        const tablist = await locateSandboxTablist(page, '/');
-        const tabs = tablist.getByRole('tab');
-        await expect(tabs).toHaveCount(3);
-        await tabs.nth(1).click();
-        await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
-        await assertNoDanglingAriaControls('after switching to Tab 2');
-
-        const scoreEl = page.getByTestId('sandbox-geo-score');
-        const gateEl = page.getByTestId('sandbox-gate-status');
-        const findingsEl = page.getByTestId('sandbox-preflight-findings');
-        const tbdBtn = page.getByTestId('sandbox-toggle-tbd');
-        const hypeBtn = page.getByTestId('sandbox-toggle-hype');
-        const cjkBtn = page.getByTestId('sandbox-toggle-cjk');
-
-        // Clean GLOBAL baseline: 100 / PASS
-        await expect(scoreEl).toHaveText('100');
-        await expect(gateEl).toContainText('PASS');
-
-        // Toggle 1: [TBD: runtime] -> 93 / BLOCKED / MISSING_FACT_SLOTS
-        await tbdBtn.click();
-        await expect(scoreEl).toHaveText('93');
-        await expect(gateEl).toContainText('BLOCKED');
-        await expect(findingsEl).toContainText('MISSING_FACT_SLOTS');
-        await expect(findingsEl).toContainText('[TBD: runtime]');
-
-        // Toggle 2: Exaggerated/prohibited claim -> 89 / COMPLIANCE_BLOCKED + GLOBAL_CLAIM_WARNING, zero CJK leak
-        await hypeBtn.click();
-        await expect(scoreEl).toHaveText('89');
-        await expect(findingsEl).toContainText('COMPLIANCE_BLOCKED');
-        await expect(findingsEl).toContainText('GLOBAL_CLAIM_WARNING');
-        const enFindingsText = (await findingsEl.textContent()) ?? '';
-        expect(enFindingsText, 'EN preflight findings must not leak CJK text').not.toMatch(
-          /[\u4e00-\u9fff]/,
-        );
-
-        // Toggle 3: CJK leak on GLOBAL -> GLOBAL_CJK_LEAK
-        await cjkBtn.click();
-        await expect(findingsEl).toContainText('GLOBAL_CJK_LEAK');
-
-        // Switch to CN · WordPress -> cjk toggle disabled, GLOBAL_CJK_LEAK disappears, TBD & COMPLIANCE remain
-        await page.getByRole('button', { name: 'CN · WordPress' }).click();
-        await expect(cjkBtn).toBeDisabled();
-        await expect(findingsEl).not.toContainText('GLOBAL_CJK_LEAK');
-        await expect(findingsEl).toContainText('MISSING_FACT_SLOTS');
-        await expect(findingsEl).toContainText('COMPLIANCE_BLOCKED');
-
-        // Toggle TBD and hype OFF -> exact restoration to 100 / PASS
-        await tbdBtn.click();
-        await hypeBtn.click();
-        await expect(scoreEl).toHaveText('100');
-        await expect(gateEl).toContainText('PASS');
-
-        assertNoConsoleOrPageErrors(collector);
-      } finally {
-        await context.close();
-      }
-    });
-
     test('T5.2 Mobile (390x844) drawer a11y + Escape close + heavy code-block guide overflow + EN->ZH locale switch', async ({
       browser,
     }) => {

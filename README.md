@@ -130,18 +130,18 @@ Default local seed accounts (**local development only** — change via `.env` ou
 
 ## Common Scripts
 
-| Command                  | Purpose                                                                        |
-| ------------------------ | ------------------------------------------------------------------------------ |
-| `pnpm dev`               | Run `web`, `api`, and `worker` concurrently                                    |
-| `pnpm build`             | Build all packages, `server`, and `web` (runs `prisma generate` automatically) |
-| `pnpm lint`              | Full-repo ESLint + `prettier --check .`                                        |
-| `pnpm format`            | Format codebase and docs with Prettier                                         |
-| `pnpm typecheck`         | Workspace `tsc --noEmit` (including `e2e/tsconfig.json`)                       |
-| `pnpm test`              | Workspace Vitest unit tests (no DB/Redis required by default)                  |
-| `E2E_V2=1 pnpm test:e2e` | Full Playwright E2E suite including `e2e/v2/` (requires PG + Redis + build)    |
-| `pnpm db:validate`       | Validate Prisma schema                                                         |
-| `pnpm db:migrate`        | Apply committed Prisma migrations (`migrate deploy`)                           |
-| `pnpm db:seed`           | Run idempotent database seed                                                   |
+| Command            | Purpose                                                                        |
+| ------------------ | ------------------------------------------------------------------------------ |
+| `pnpm dev`         | Run `web`, `api`, and `worker` concurrently                                    |
+| `pnpm build`       | Build all packages, `server`, and `web` (runs `prisma generate` automatically) |
+| `pnpm lint`        | Full-repo ESLint + `prettier --check .`                                        |
+| `pnpm format`      | Format codebase and docs with Prettier                                         |
+| `pnpm typecheck`   | Workspace `tsc --noEmit` (including `e2e/tsconfig.json`)                       |
+| `pnpm test`        | Workspace Vitest unit tests (no DB/Redis required by default)                  |
+| `pnpm test:e2e`    | Full Playwright E2E suite (requires PG + Redis + build)                        |
+| `pnpm db:validate` | Validate Prisma schema                                                         |
+| `pnpm db:migrate`  | Apply committed Prisma migrations (`migrate deploy`)                           |
+| `pnpm db:seed`     | Run idempotent database seed                                                   |
 
 Run a single backend entrypoint:
 
@@ -155,7 +155,7 @@ pnpm --filter @geomix/server dev:worker
 Every push and Pull Request triggers [`.github/workflows/ci.yml`](.github/workflows/ci.yml) with two required gates:
 
 1. **`lint, typecheck, test`**: Runs `pnpm install --frozen-lockfile`, `prisma generate`, `pnpm lint`, `pnpm typecheck`, and `pnpm test`.
-2. **`playwright e2e`** ([`e2e.yml`](.github/workflows/e2e.yml)): Spins up PostgreSQL 16 (`pgvector`) and Redis 7 service containers, runs migrations + seed, builds with `NEXT_E2E_FAST_BUILD=1`, and executes the full Playwright E2E suite (`E2E_V2=1`) with deterministic fake adapters.
+2. **`playwright e2e`** ([`e2e.yml`](.github/workflows/e2e.yml)): Spins up PostgreSQL 16 (`pgvector`) and Redis 7 service containers, runs migrations + seed, builds with `NEXT_E2E_FAST_BUILD=1`, and executes the full Playwright E2E suite with deterministic fake adapters.
 
 Optional local DB / Redis integration tests:
 
