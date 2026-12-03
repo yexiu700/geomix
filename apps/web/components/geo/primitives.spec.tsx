@@ -84,7 +84,7 @@ describe('geo/primitives', () => {
     expect(screen.getByText('正面')).toBeTruthy();
   });
 
-  it('renders SignalPill, SourceKindChip, and StatusPill labels', () => {
+  it('renders SignalPill, SourceKindChip, and StatusPill labels with CSS variable tokens', () => {
     render(
       <>
         <SignalPill tone="cited">已引用</SignalPill>
@@ -93,10 +93,18 @@ describe('geo/primitives', () => {
         <StatusPill status="SUCCESS" kind="item" />
       </>,
     );
-    expect(screen.getByText('已引用')).toBeTruthy();
-    expect(screen.getByText('自有阵地')).toBeTruthy();
-    expect(screen.getByText('监测中')).toBeTruthy();
-    expect(screen.getByText('已完成')).toBeTruthy();
+    const expectations: Array<[string, string]> = [
+      ['已引用', 'var(--gm-sig-cited)'],
+      ['自有阵地', 'var(--gm-src-owned)'],
+      ['监测中', 'var(--gm-status-running)'],
+      ['已完成', 'var(--gm-status-success)'],
+    ];
+    for (const [label, cssVar] of expectations) {
+      const textEl = screen.getByText(label);
+      const pill = textEl.closest('.gm-pill') as HTMLElement | null;
+      expect(pill).not.toBeNull();
+      expect(pill!.style.getPropertyValue('--gm-pill-color')).toBe(cssVar);
+    }
   });
 
   it('renders SignalSkeleton variants, SignalEmpty, SignalError, and TruncText', () => {

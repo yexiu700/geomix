@@ -4,8 +4,28 @@ import {
   TASK_STATUSES,
   VISIBILITY_SENTIMENTS,
 } from '@geomix/shared';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { GM, GM_ANTD_THEME, formatCompact, formatPct, truncateMiddle } from './design-tokens';
+import {
+  GM,
+  GM_ANTD_THEME,
+  GM_PALETTE,
+  formatCompact,
+  formatPct,
+  truncateMiddle,
+} from './design-tokens';
+
+const WEB_ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+function collectStringLeaves(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (typeof value === 'object' && value !== null) {
+    return Object.values(value).flatMap((v) => collectStringLeaves(v));
+  }
+  return [];
+}
 
 describe('design-tokens', () => {
   it('formats percentages with one decimal or em-dash for null/NaN', () => {
@@ -33,12 +53,28 @@ describe('design-tokens', () => {
     expect(truncated).toBe(`${'a'.repeat(35)}…${'a'.repeat(20)}`);
   });
 
-  it('maps all shared enum keys cleanly', () => {
+  it('maps all shared enum keys cleanly and points all GM colors to CSS custom properties', () => {
     expect(Object.keys(GM.sourceKind).sort()).toEqual([...CITATION_SOURCE_KINDS].sort());
-    expect(GM.sourceKind.ECOMMERCE).toBe('#B692F6');
+    expect(GM.sourceKind.ECOMMERCE).toBe('var(--gm-src-ecommerce)');
+    expect(GM_PALETTE.dark.sourceKind.ECOMMERCE).toBe('#B692F6');
     expect(Object.keys(GM.taskStatus).sort()).toEqual([...TASK_STATUSES].sort());
     expect(Object.keys(GM.itemStatus).sort()).toEqual([...ITEM_STATUSES].sort());
     expect(Object.keys(GM.sentiment).sort()).toEqual([...VISIBILITY_SENTIMENTS].sort());
+
+    const globalsCss = readFileSync(join(WEB_ROOT, 'app/globals.css'), 'utf8');
+    const tokenBlockMatch = globalsCss.match(/:root,\s*\[data-theme='dark'\]\s*\{([\s\S]*?)\n\}/);
+    expect(tokenBlockMatch).not.toBeNull();
+    const definedVars = new Set(
+      Array.from(tokenBlockMatch![1]!.matchAll(/(--gm-[a-z0-9-]+)\s*:/g), (m) => m[1]!),
+    );
+
+    const colorLeaves = collectStringLeaves({ ...GM, container: undefined });
+    expect(colorLeaves.length).toBeGreaterThan(40);
+    for (const leaf of colorLeaves) {
+      const m = leaf.match(/^var\((--gm-[a-z0-9-]+)\)$/);
+      expect(m, `Expected CSS variable in GM.*, got "${leaf}"`).not.toBeNull();
+      expect(definedVars.has(m![1]!), `Missing CSS variable ${m![1]} in globals.css`).toBe(true);
+    }
   });
 
   it('configures AntD dark theme with Sonar Ink contrast tokens', () => {
