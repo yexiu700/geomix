@@ -67,12 +67,12 @@ import {
   collectObservedCompetitorFocus,
   dedupeTrimmed,
   parseObservationCompetitorHits,
-  presentBrief,
   type BriefMatchedFact,
   type BriefSignalCitation,
   type BriefSignalObservation,
   type BriefSynthesisContext,
-} from './briefs.mapper';
+} from './briefs-types';
+import { presentBrief } from './briefs.mapper';
 import { diagnoseNearMissPageHtml, type NearMissPageDiagnosis } from './near-miss-diagnosis';
 
 function toCitationSourceKind(raw: string): CitationSourceKind {
