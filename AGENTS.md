@@ -1,6 +1,6 @@
 # AGENTS.md
 
-GeoMix 是一个基于 TypeScript Monorepo 的多租户 **GEO（Generative Engine Optimization）** 内容创作、多渠道分发与 **AI 可见度增长**平台（Next.js 15 + React 19 + Ant Design 5 + NestJS 10 + Prisma 5 + PostgreSQL 16/pgvector + Redis 7/BullMQ + MinIO）。**GeoMix 2.0 / v2.1**（双市场 `CN` / `GLOBAL`、极简 6 工作区壳、品牌事实卡与 `pgvector` 检索、AI 可见度诊断、GEO 写作意见引擎、SSE 靶向写作与 2–20 篇批量队列、双轨合规与 5 维 GEO 体检、独立发布中心 `/publish`、1→N 异步渠道变体、海外 L1 官方 API 直发与免登录 PR 供稿页 `/share/pr/[token]`、T+1 抓取体检与 T+7/14/30 自动复测闭环、Sonar Ink 暗色设计系统、Playwright `e2e` + `e2e/v2` + `distribution-v2-1` 与 GHCR/Self-Hosted CD）均已落地。
+GeoMix 是一个基于 TypeScript Monorepo 的多租户 **GEO（Generative Engine Optimization）** 内容创作、多渠道分发与 **AI 可见度增长**平台（Next.js 15 + React 19 + Ant Design 5 + NestJS 10 + Prisma 5 + PostgreSQL 16/pgvector + Redis 7/BullMQ + MinIO）。**GeoMix 2.0 / v2.1**（双市场 `CN` / `GLOBAL`、极简 6 工作区壳、品牌事实卡与 `pgvector` 检索、AI 可见度诊断、GEO 写作意见引擎、SSE 靶向写作与 2–20 篇批量队列、双轨合规与 5 维 GEO 体检、独立发布中心 `/publish`、1→N 异步渠道变体、海外 L1 官方 API 直发与免登录 PR 供稿页 `/share/pr/[token]`、T+1 抓取体检与 T+7/14/30 自动复测闭环、Sonar Ink 暗色设计系统、Playwright 全栈 E2E（官网、分发、视觉回归与 `e2e/v2` 核心业务及对抗套件）与 GHCR/Self-Hosted CD）均已落地。
 
 在本仓库工作的编码代理，请**按需查阅**以下文档，避免一次性加载过长历史文档浪费上下文：
 
@@ -58,7 +58,7 @@ pnpm lint                             # turbo run lint && prettier --check .
 pnpm typecheck                        # 全仓 tsc + e2e/tsconfig.json 类型检查
 pnpm test                             # 全仓 Vitest 单元测试（自动先构依赖包，默认不连 DB/Redis）
 pnpm build                            # 构建 packages + server + web（先自动 prisma generate）
-E2E_V2=1 pnpm test:e2e                # Playwright 全栈端到端测试（含 e2e/v2，需 PG + Redis）
+pnpm test:e2e                         # Playwright 全栈端到端测试（需 PG + Redis）
 pnpm db:validate && pnpm db:migrate && pnpm db:seed
 # 单包 / 单文件快速迭代（pnpm 10 不加 `--`；改动 shared/db 后请先 build 对应依赖包）：
 pnpm --filter @geomix/web test components/studio/studio-workspace.spec.tsx

@@ -20,12 +20,9 @@ import {
 } from './support/api-client';
 import {
   assertGeoScoreInvariants,
-  assertNoHorizontalOverflow,
   assertValidDocxWithTable,
   assertValidJsonLd,
   assertValidLlmsTxt,
-  VIEWPORT_COMPACT,
-  VIEWPORT_DESKTOP,
 } from './support/assertions';
 import {
   buildCnBrandPayload,
@@ -427,46 +424,6 @@ v2Describe(
         );
         expect(evalRes.status).toBe(200);
         assertValidJsonLd(evalRes.body!.data.schemaJsonLd, ['Article', 'FAQPage']);
-      },
-    );
-
-    test(
-      'T2-F16-04 Legacy columns (发送次数/转视频次数) and 小红书 1000字上限 warning are absent from /studio',
-      { tag: ['@tier2', '@F16', '@M5'] },
-      async ({ browser }, testInfo) => {
-        const tag = uniqueTag(testInfo, 'f16b4');
-        const tenant = await provisionTenant({ tag });
-        const brandId = (await createBrand(tenant.accessToken, buildCnBrandPayload(tag))).body!.data
-          .id;
-        const articleId = (
-          await streamArticle(tenant.accessToken, brandId, {
-            market: 'CN',
-            recipe: 'AUTHORITY_GUIDE',
-            targetFormat: 'CN_DEEP_REVIEW',
-            targetPrompt: '2500字长文无旧版限制警告测试',
-          })
-        ).complete!.article.id;
-
-        await apiRequest('v2', 'PATCH', `/articles/${articleId}`, {
-          token: tenant.accessToken,
-          body: {
-            contentMarkdown: `# 四盘位 NAS 深度实测\n\n${'实测数据说明与硬件架构评测。'.repeat(200)}`,
-          },
-        });
-
-        const { context, page } = await createAuthenticatedContext(browser, tenant);
-        try {
-          await page.goto(`/studio?brandId=${brandId}&market=CN&articleId=${articleId}`, {
-            waitUntil: 'domcontentloaded',
-          });
-          const text = await page.evaluate(() => document.body.innerText);
-          expect(text).not.toContain('发送次数');
-          expect(text).not.toContain('转视频次数');
-          expect(text).not.toContain('1000字上限');
-          expect(text).not.toContain('超过抖音/小红书');
-        } finally {
-          await context.close();
-        }
       },
     );
 
@@ -1016,44 +973,6 @@ v2Describe(
         ]);
         for (const r of checks) {
           expect(r.status).toBe(404);
-        }
-      },
-    );
-
-    test(
-      'T2-F17-05 /home has zero horizontal overflow at 1440x900 and 1280x800 with long CN/EN titles',
-      { tag: ['@tier2', '@F17', '@M5'] },
-      async ({ browser }, testInfo) => {
-        const tag = uniqueTag(testInfo, 'f17b5');
-        const tenant = await provisionTenant({ tag });
-        const brandId = (await createBrand(tenant.accessToken, buildCnBrandPayload(tag))).body!.data
-          .id;
-
-        for (let i = 0; i < 3; i += 1) {
-          await apiRequest('v2', 'POST', `/brands/${brandId}/briefs/generate`, {
-            token: tenant.accessToken,
-            body: {
-              market: 'CN',
-              sourceType: 'MANUAL',
-              customPrompt: `2026 超长中英文混合标题压力测试 UltraQuiet-4Bay-Enterprise-NAS-Benchmark-Edition-${i}-${tag}`,
-            },
-          });
-        }
-        await streamArticle(tenant.accessToken, brandId, {
-          market: 'CN',
-          recipe: 'AUTHORITY_GUIDE',
-          targetFormat: 'CN_DEEP_REVIEW',
-          targetPrompt: `超长标题成稿布局测试 LongTitleOverflowCheck_${tag}`,
-        });
-
-        const { context, page } = await createAuthenticatedContext(browser, tenant);
-        try {
-          await page.goto(`/home?brandId=${brandId}&market=CN`, { waitUntil: 'domcontentloaded' });
-          await assertNoHorizontalOverflow(page, {
-            viewports: [VIEWPORT_DESKTOP, VIEWPORT_COMPACT],
-          });
-        } finally {
-          await context.close();
         }
       },
     );

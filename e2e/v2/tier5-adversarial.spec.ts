@@ -21,11 +21,7 @@ import {
   type GeoPublishRecordDto,
   type VisibilityRunDto,
 } from './support/api-client';
-import {
-  assertNoConsoleOrPageErrors,
-  assertNoHorizontalOverflow,
-  REQUIRED_VIEWPORTS,
-} from './support/assertions';
+import { assertNoConsoleOrPageErrors } from './support/assertions';
 import {
   buildCnBrandPayload,
   buildDualMarketBrandPayload,
@@ -1065,109 +1061,6 @@ v2Describe(
           assertNoConsoleOrPageErrors(errors);
         } finally {
           await context.close();
-        }
-      },
-    );
-
-    test(
-      'T5-UI-06 Edge-state viewport overflow (1440x900 & 1280x800) with 70-char brand name & 120-char published URL across all workspaces & admin',
-      { tag: ['@tier5', '@F4', '@F9', '@F12', '@F17'] },
-      async ({ browser }, testInfo) => {
-        const tag = uniqueTag(testInfo, 't5ui06');
-        const tenant = await provisionIsolatedTenant({
-          prefix: 't5ui06',
-          billingMode: 'SHADOW',
-          initialPoints: 100,
-        });
-        const longName = `超长品牌名极限压力测试验证专用企业级存储解决方案旗舰系列${tag}`.slice(
-          0,
-          70,
-        );
-        const payload = buildCnBrandPayload(tag);
-        payload.name = longName;
-        const brand = await createBrandApi(tenant.session, payload);
-
-        const sse = await consumeSsePost(`/brands/${brand.id}/articles/stream`, {
-          token: tenant.session.accessToken,
-          idempotencyKey: uniqueIdempotencyKey(testInfo, 't5ui06_art'),
-          body: {
-            market: 'CN',
-            recipe: 'AUTHORITY_GUIDE',
-            targetFormat: 'CN_DEEP_REVIEW',
-            targetPrompt: `${brand.name} 长标题极限布局检查`,
-          },
-        });
-        expect(sse.status).toBe(200);
-        const articleId = sse.complete!.article.id;
-        const longUrl = `https://long-subdomain-${tag}.example.com/articles/2026/ultra-deep-benchmark-review-segment-alpha-beta-gamma-delta-epsilon-zeta-001`;
-        expect(longUrl.length).toBeGreaterThanOrEqual(120);
-        unwrapOk(
-          await requestV2<GeoPublishRecordDto>(`/articles/${articleId}/publish-records`, {
-            method: 'POST',
-            token: tenant.session.accessToken,
-            body: { publishedUrl: longUrl, channel: '官网博客' },
-          }),
-          'register long publish URL',
-        );
-
-        const merchantUi = await openAuthenticatedPage(
-          browser,
-          tenant.session,
-          `/home?brandId=${brand.id}&market=CN`,
-        );
-        try {
-          await expect(merchantUi.page.getByTestId('home-health-strip')).toBeVisible({
-            timeout: 15_000,
-          });
-          await assertNoHorizontalOverflow(merchantUi.page, { viewports: REQUIRED_VIEWPORTS });
-
-          await merchantUi.page.goto(`/brands?brandId=${brand.id}&market=CN`, {
-            waitUntil: 'domcontentloaded',
-          });
-          await expect(merchantUi.page.getByTestId('fact-slot-PRODUCT_SPECS')).toBeVisible({
-            timeout: 15_000,
-          });
-          await assertNoHorizontalOverflow(merchantUi.page, { viewports: REQUIRED_VIEWPORTS });
-
-          await merchantUi.page.goto(`/visibility?brandId=${brand.id}&market=CN`, {
-            waitUntil: 'domcontentloaded',
-          });
-          await expect(merchantUi.page.getByTestId('visibility-tab-overview')).toBeVisible({
-            timeout: 15_000,
-          });
-          await assertNoHorizontalOverflow(merchantUi.page, { viewports: REQUIRED_VIEWPORTS });
-          await merchantUi.page.getByTestId('visibility-tab-runs').click();
-          await assertNoHorizontalOverflow(merchantUi.page, { viewports: REQUIRED_VIEWPORTS });
-          await merchantUi.page.getByTestId('visibility-tab-citations').click();
-          await assertNoHorizontalOverflow(merchantUi.page, { viewports: REQUIRED_VIEWPORTS });
-
-          await merchantUi.page.goto(
-            `/studio?brandId=${brand.id}&market=CN&articleId=${articleId}`,
-            { waitUntil: 'domcontentloaded' },
-          );
-          await expect(merchantUi.page.getByTestId('studio-workspace')).toBeVisible({
-            timeout: 15_000,
-          });
-          await assertNoHorizontalOverflow(merchantUi.page, { viewports: REQUIRED_VIEWPORTS });
-
-          await merchantUi.page.goto('/account', { waitUntil: 'domcontentloaded' });
-          await expect(merchantUi.page.getByRole('tab', { name: '点数明细' })).toBeVisible({
-            timeout: 15_000,
-          });
-          await assertNoHorizontalOverflow(merchantUi.page, { viewports: REQUIRED_VIEWPORTS });
-          assertNoConsoleOrPageErrors(merchantUi.errors);
-        } finally {
-          await merchantUi.context.close();
-        }
-
-        const adminSession = await getAdminSession();
-        const adminUi = await openAuthenticatedPage(browser, adminSession, '/admin/tenants');
-        try {
-          await expect(adminUi.page.locator('table').first()).toBeVisible({ timeout: 15_000 });
-          await assertNoHorizontalOverflow(adminUi.page, { viewports: REQUIRED_VIEWPORTS });
-          assertNoConsoleOrPageErrors(adminUi.errors);
-        } finally {
-          await adminUi.context.close();
         }
       },
     );

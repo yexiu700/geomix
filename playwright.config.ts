@@ -58,7 +58,6 @@ const sharedEnv: Record<string, string> = {
 
 export default defineConfig({
   testDir: './e2e',
-  testIgnore: process.env.E2E_V2 === '1' ? [] : ['**/v2/**'],
   fullyParallel: false,
   workers: 1,
   retries: process.env.CI ? 1 : 0,

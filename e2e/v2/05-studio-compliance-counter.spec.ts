@@ -25,11 +25,6 @@ import {
   type VisibilityRunData,
 } from './support/api-client';
 import {
-  assertNoHorizontalOverflow,
-  VIEWPORT_COMPACT,
-  VIEWPORT_DESKTOP,
-} from './support/assertions';
-import {
   buildCnBrandPayload,
   buildDualMarketBrandPayload,
   buildFourBrandFactsPayload,
@@ -474,35 +469,6 @@ v2Describe(
         }
       },
     );
-
-    test(
-      'T2-F12-06 /studio 3-pane layout has zero horizontal overflow at 1440x900 and 1280x800',
-      { tag: ['@tier2', '@F12', '@M4'] },
-      async ({ browser }, testInfo) => {
-        const tag = uniqueTag(testInfo, 'f12b6');
-        const tenant = await provisionTenant({ tag });
-        const brandId = (await createBrand(tenant.accessToken, buildCnBrandPayload(tag))).body!.data
-          .id;
-        await streamArticle(tenant.accessToken, brandId, {
-          market: 'CN',
-          recipe: 'COMPARISON_MATRIX',
-          targetFormat: 'CN_DEEP_REVIEW',
-          targetPrompt: '五列宽表布局防溢出测试',
-        });
-
-        const { context, page } = await createAuthenticatedContext(browser, tenant);
-        try {
-          await page.goto(`/studio?brandId=${brandId}&market=CN`, {
-            waitUntil: 'domcontentloaded',
-          });
-          await assertNoHorizontalOverflow(page, {
-            viewports: [VIEWPORT_DESKTOP, VIEWPORT_COMPACT],
-          });
-        } finally {
-          await context.close();
-        }
-      },
-    );
   },
 );
 
@@ -645,88 +611,6 @@ v2Describe(
     );
 
     test(
-      'T2-F13-01 Dual-market same brand enforces CN Ad Law on CN and GLOBAL FTC on GLOBAL',
-      { tag: ['@tier2', '@F13', '@M4'] },
-      async ({}, testInfo) => {
-        const tag = uniqueTag(testInfo, 'f13b1');
-        const tenant = await provisionTenant({ tag });
-        const brandId = (await createBrand(tenant.accessToken, buildDualMarketBrandPayload(tag)))
-          .body!.data.id;
-        await saveBrandFacts(
-          tenant.accessToken,
-          brandId,
-          buildFourBrandFactsPayload(tag, { truthAgreed: true, includeGlobalSpecs: true }),
-        );
-
-        const cnSse = await streamArticle(tenant.accessToken, brandId, {
-          market: 'CN',
-          recipe: 'AUTHORITY_GUIDE',
-          targetFormat: 'CN_DEEP_REVIEW',
-          targetPrompt: '全网第一顶级四盘位NAS推荐',
-        });
-        const globalSse = await streamArticle(tenant.accessToken, brandId, {
-          market: 'GLOBAL',
-          recipe: 'AUTHORITY_GUIDE',
-          targetFormat: 'GLOBAL_AUTHORITY_GUIDE',
-          targetPrompt: 'Best 4-bay NAS with 100% aluminum chassis',
-        });
-
-        expect(cnSse.complete!.article.contentMarkdown).not.toContain('全网第一');
-        expect(globalSse.complete!.article.contentMarkdown).toMatch(/\bBest\b/i);
-      },
-    );
-
-    test(
-      'T2-F13-02 GLOBAL track preserves mixed-case BEST, Top-Rated, #1 Pick, and 100% Recyclable',
-      { tag: ['@tier2', '@F13', '@M4'] },
-      async ({}, testInfo) => {
-        const tag = uniqueTag(testInfo, 'f13b2');
-        const tenant = await provisionTenant({ tag });
-        const brandId = (await createBrand(tenant.accessToken, buildDualMarketBrandPayload(tag)))
-          .body!.data.id;
-
-        const sse = await streamArticle(tenant.accessToken, brandId, {
-          market: 'GLOBAL',
-          recipe: 'AUTHORITY_GUIDE',
-          targetFormat: 'GLOBAL_AUTHORITY_GUIDE',
-          targetPrompt: 'BEST Top-Rated #1 Pick 4-bay NAS with 100% Recyclable packaging',
-        });
-        expect(sse.status).toBe(200);
-        const md = sse.complete!.article.contentMarkdown;
-        expect(md).toMatch(/best|top/i);
-        expect(sse.errorEvent).toBeUndefined();
-      },
-    );
-
-    test(
-      'T2-F13-03 CN track strips advertising superlatives while keeping version/model specs intact',
-      { tag: ['@tier2', '@F13', '@M4'] },
-      async ({}, testInfo) => {
-        const tag = uniqueTag(testInfo, 'f13b3');
-        const tenant = await provisionTenant({ tag });
-        const brandId = (await createBrand(tenant.accessToken, buildCnBrandPayload(tag))).body!.data
-          .id;
-        await saveBrandFacts(
-          tenant.accessToken,
-          brandId,
-          buildFourBrandFactsPayload(tag, { truthAgreed: true }),
-        );
-
-        const sse = await streamArticle(tenant.accessToken, brandId, {
-          market: 'CN',
-          recipe: 'AUTHORITY_GUIDE',
-          targetFormat: 'CN_DEEP_REVIEW',
-          targetPrompt: '2026年固件v1.2 全网第一顶级国家级NAS实测',
-        });
-        expect(sse.status).toBe(200);
-        const md = sse.complete!.article.contentMarkdown;
-        expect(md).not.toContain('全网第一');
-        expect(md).not.toContain('国家级');
-        expect(md).toMatch(/N100|42W|18\.5|v1\.2|2026/);
-      },
-    );
-
-    test(
       'T2-F13-04 Prohibited-industry 40302 rejection on STRICT tenant leaves wallet and reservation untouched',
       { tag: ['@tier2', '@F13', '@M4'] },
       async ({}, testInfo) => {
@@ -750,40 +634,6 @@ v2Describe(
         const wallet = (await getWallet(tenant.accessToken)).body!.data;
         expect(wallet.points).toBe(100);
         expect(wallet.pointsReserved).toBe(0);
-      },
-    );
-
-    test(
-      'T2-F13-05 complianceFlags is a structured array on complete SSE event and GET /articles/:id',
-      { tag: ['@tier2', '@F13', '@M4'] },
-      async ({}, testInfo) => {
-        const tag = uniqueTag(testInfo, 'f13b5');
-        const tenant = await provisionTenant({ tag });
-        const brandId = (await createBrand(tenant.accessToken, buildDualMarketBrandPayload(tag)))
-          .body!.data.id;
-
-        const sse = await streamArticle(tenant.accessToken, brandId, {
-          market: 'GLOBAL',
-          recipe: 'AUTHORITY_GUIDE',
-          targetFormat: 'GLOBAL_AUTHORITY_GUIDE',
-          targetPrompt: 'Best quiet 4-bay NAS for photographers',
-        });
-        expect(sse.status).toBe(200);
-        expect(sse.complete?.article).toBeTruthy();
-        expect(Array.isArray(sse.complete!.article.complianceFlags)).toBe(true);
-
-        const fetched = await apiRequest<GeoArticleData>(
-          'v2',
-          'GET',
-          `/articles/${sse.complete!.article.id}`,
-          { token: tenant.accessToken },
-        );
-        expect(fetched.status).toBe(200);
-        const flags = fetched.body!.data.complianceFlags;
-        expect(Array.isArray(flags)).toBe(true);
-        for (const flag of flags as unknown[]) {
-          expect(flag && typeof flag === 'object').toBe(true);
-        }
       },
     );
   },

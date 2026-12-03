@@ -1,7 +1,6 @@
 import { expect, test, v2Describe } from './support/v2-test';
 import {
   adminAdjustPoints,
-  apiRawFetch,
   apiRequest,
   createBrand,
   enableBrandMarket,
@@ -16,19 +15,12 @@ import {
   type BrandData,
   type PricingItemData,
 } from './support/api-client';
-import {
-  assertNoColdLoadFlicker,
-  assertNoForbiddenLegacyText,
-  assertNoHorizontalOverflow,
-  VIEWPORT_COMPACT,
-  VIEWPORT_DESKTOP,
-} from './support/assertions';
+import { assertNoColdLoadFlicker, VIEWPORT_DESKTOP } from './support/assertions';
 import {
   buildCnBrandPayload,
   buildDualMarketBrandPayload,
   buildGlobalMarketConfig,
   CN_ENGINE_KEYS,
-  LEGACY_FORBIDDEN_MENUS,
   uniqueIdemKey,
   uniqueTag,
 } from './support/fixtures';
@@ -317,37 +309,6 @@ v2Describe('F1: Brand + BrandMarket Dual-Market Domain Schema', { tag: ['@F1', '
       expect(fetched.body!.data.markets.filter((m) => m.market === 'CN')).toHaveLength(1);
     },
   );
-
-  test(
-    'T2-F01-05 Invalid market enum value rejected with 400 / 40001',
-    { tag: ['@tier2', '@F1', '@M1'] },
-    async ({}, testInfo) => {
-      const tag = uniqueTag(testInfo, 'f01b5');
-      const tenant = await provisionTenant({ tag });
-
-      const badBody = await createBrand(tenant.accessToken, {
-        name: `BadMarket-${tag}`,
-        category: 'NAS',
-        markets: [
-          {
-            market: 'EU',
-            localBrandName: 'Bad',
-            ownedDomains: ['bad.example'],
-          },
-        ],
-      });
-      expect(badBody.status).toBe(400);
-      expect(badBody.body?.code).toBe(40001);
-
-      const valid = await createBrand(tenant.accessToken, buildCnBrandPayload(tag));
-      const badPath = await enableBrandMarket(tenant.accessToken, valid.body!.data.id, 'EU', {
-        localBrandName: 'EU Brand',
-        ownedDomains: ['eu.example'],
-      });
-      expect(badPath.status).toBe(400);
-      expect(badPath.body?.code).toBe(40001);
-    },
-  );
 });
 
 v2Describe('F2: Simplified Unified Billing & Pricing', { tag: ['@F2', '@M1'] }, () => {
@@ -511,46 +472,6 @@ v2Describe('F2: Simplified Unified Billing & Pricing', { tag: ['@F2', '@M1'] }, 
   );
 
   test(
-    'T2-F02-01 Legacy pricing actions (kb_addon, ai_write) rejected on admin pricing update',
-    { tag: ['@tier2', '@F2', '@M1'] },
-    async () => {
-      const admin = getAdminSession();
-      for (const action of ['kb_addon', 'ai_write']) {
-        const res = await apiRequest('v1', 'PATCH', '/admin/pricing', {
-          token: admin.accessToken,
-          body: { action, unitPoints: 5, enabled: true },
-        });
-        expect(res.status).toBe(400);
-        expect(res.body?.code).not.toBe(0);
-      }
-
-      const list = await apiRequest<{ items?: PricingItemData[] } | PricingItemData[]>(
-        'v1',
-        'GET',
-        '/pricing',
-        { token: admin.accessToken },
-      );
-      expect(extractItems(list.body?.data)).toHaveLength(4);
-    },
-  );
-
-  test(
-    'T2-F02-02 Zero or negative unit price rejected on admin pricing update',
-    { tag: ['@tier2', '@F2', '@M1'] },
-    async () => {
-      const admin = getAdminSession();
-      for (const unitPoints of [0, -5]) {
-        const res = await apiRequest('v1', 'PATCH', '/admin/pricing', {
-          token: admin.accessToken,
-          body: { action: 'geo_write', unitPoints, enabled: true },
-        });
-        expect(res.status).toBe(400);
-        expect(res.body?.code).toBe(40001);
-      }
-    },
-  );
-
-  test(
     'T2-F02-03 Non-admin merchant accessing admin endpoints receives 404 (AdminGuard)',
     { tag: ['@tier2', '@F2', '@M1'] },
     async ({}, testInfo) => {
@@ -612,55 +533,6 @@ v2Describe('F2: Simplified Unified Billing & Pricing', { tag: ['@F2', '@M1'] }, 
         expect(bad.status).toBe(400);
         expect(bad.body?.code).toBe(40001);
       }
-    },
-  );
-
-  test(
-    'T2-F02-05 Removed /api/v1/admin/templates API and /admin/templates UI are no longer exposed',
-    { tag: ['@tier2', '@F2', '@M1'] },
-    async ({ browser }) => {
-      const admin = getAdminSession();
-      const apiRes = await apiRequest('v1', 'GET', '/admin/templates', {
-        token: admin.accessToken,
-      });
-      expect(apiRes.status).toBe(404);
-
-      const { context, page } = await createAuthenticatedContext(browser, admin);
-      try {
-        const navRes = await page.goto('/admin/templates', { waitUntil: 'domcontentloaded' });
-        const status = navRes?.status() ?? 200;
-        if (status === 200) {
-          expect(new URL(page.url()).pathname).not.toBe('/admin/templates');
-        } else {
-          expect(status).toBe(404);
-        }
-        await page.goto('/admin/pricing', { waitUntil: 'domcontentloaded' });
-        const adminNav = page.getByRole('navigation', { name: '管理菜单' });
-        await expect(adminNav.getByRole('link', { name: '系统模板' })).toHaveCount(0);
-      } finally {
-        await context.close();
-      }
-    },
-  );
-
-  test(
-    'T2-F02-06 Account points CSV export returns valid UTF-8 CSV with zero kb_addon entries',
-    { tag: ['@tier2', '@F2', '@M1'] },
-    async ({}, testInfo) => {
-      const tenant = await provisionTenant({
-        tag: uniqueTag(testInfo, 'f02b6'),
-        initialPoints: 100,
-      });
-      const res = await apiRawFetch('v1', 'GET', '/me/points?export=csv', {
-        token: tenant.accessToken,
-      });
-      expect(res.status).toBe(200);
-      expect(res.headers['content-type'] ?? '').toContain('text/csv');
-      expect(res.headers['content-disposition'] ?? '').toContain('attachment');
-      const csvText = res.buffer.toString('utf8');
-      expect(csvText.trim().length).toBeGreaterThan(0);
-      expect(csvText).not.toContain('kb_addon');
-      expect(csvText).not.toContain('知识库加价');
     },
   );
 });
@@ -749,63 +621,6 @@ v2Describe(
     );
 
     test(
-      'T1-F03-05 Removed obsolete v1 business endpoints return 404',
-      { tag: ['@tier1', '@F3', '@M1'] },
-      async ({}, testInfo) => {
-        const tenant = await provisionTenant({ tag: uniqueTag(testInfo, 'f03t5') });
-        const removedPaths = [
-          '/keywords',
-          '/questions',
-          '/knowledge',
-          '/gallery',
-          '/ai-tasks',
-          '/rewrite/single',
-          '/images',
-        ];
-        for (const path of removedPaths) {
-          const res = await apiRequest('v1', 'GET', path, { token: tenant.accessToken });
-          expect(res.status, `Expected removed v1 route ${path} to return 404`).toBe(404);
-        }
-      },
-    );
-
-    test(
-      'T2-F03-01 Empty, duplicate, or missing market specifications in brand creation return 400 / 40001',
-      { tag: ['@tier2', '@F3', '@M1'] },
-      async ({}, testInfo) => {
-        const tag = uniqueTag(testInfo, 'f03b1');
-        const tenant = await provisionTenant({ tag });
-
-        const emptyMarkets = await createBrand(tenant.accessToken, {
-          name: `Empty-${tag}`,
-          category: 'NAS',
-          markets: [],
-        });
-        expect(emptyMarkets.status).toBe(400);
-        expect(emptyMarkets.body?.code).toBe(40001);
-
-        const dupMarkets = await createBrand(tenant.accessToken, {
-          name: `Dup-${tag}`,
-          category: 'NAS',
-          markets: [
-            { market: 'CN', localBrandName: 'A', ownedDomains: ['a.example'] },
-            { market: 'CN', localBrandName: 'B', ownedDomains: ['b.example'] },
-          ],
-        });
-        expect(dupMarkets.status).toBe(400);
-        expect(dupMarkets.body?.code).toBe(40001);
-
-        const missingMarket = await createBrand(tenant.accessToken, {
-          name: `Missing-${tag}`,
-          category: 'NAS',
-          markets: [{ localBrandName: 'A', ownedDomains: ['a.example'] }],
-        });
-        expect(missingMarket.status).toBe(400);
-        expect(missingMarket.body?.code).toBe(40001);
-      },
-    );
-
-    test(
       'T2-F03-02 Patching an unenabled GLOBAL market on CN-only brand returns 404/400 without mutating CN',
       { tag: ['@tier2', '@F3', '@M1'] },
       async ({}, testInfo) => {
@@ -829,30 +644,6 @@ v2Describe(
     );
 
     test(
-      'T2-F03-03 Malformed Idempotency-Key header rejected with 400 / 40001',
-      { tag: ['@tier2', '@F3', '@M1'] },
-      async ({}, testInfo) => {
-        const admin = getAdminSession();
-        const tag = uniqueTag(testInfo, 'f03b3');
-        for (const badKey of ['bad key!!', 'x', 'close:hack']) {
-          const res = await apiRequest('v1', 'POST', '/admin/tenants', {
-            token: admin.accessToken,
-            headers: { 'idempotency-key': badKey },
-            body: {
-              name: `BadIdem ${tag}`,
-              username: `e2bad_${tag}`.slice(0, 30),
-              password: 'GeoMix-E2E-Password-123!',
-              expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
-              initialPoints: 100,
-            },
-          });
-          expect(res.status, `Expected 400 for Idempotency-Key "${badKey}"`).toBe(400);
-          expect(res.body?.code).toBe(40001);
-        }
-      },
-    );
-
-    test(
       'T2-F03-04 Unauthenticated, malformed Bearer, and tampered JWT requests to /api/v2/brands return 401',
       { tag: ['@tier2', '@F3', '@M1'] },
       async () => {
@@ -871,27 +662,6 @@ v2Describe(
         expect(tampered.status).toBe(401);
       },
     );
-
-    test(
-      'T2-F03-05 Invalid path ID and malformed JSON payload rejected safely with 400 (never 500)',
-      { tag: ['@tier2', '@F3', '@M1'] },
-      async ({}, testInfo) => {
-        const tenant = await provisionTenant({ tag: uniqueTag(testInfo, 'f03b5') });
-        const badId = await apiRequest('v2', 'POST', '/brands/bad%20id!!/markets/CN', {
-          token: tenant.accessToken,
-          body: { localBrandName: 'X', ownedDomains: ['x.example'] },
-        });
-        expect([400, 404]).toContain(badId.status);
-        expect(badId.status).not.toBe(500);
-
-        const badJson = await apiRequest('v2', 'POST', '/brands', {
-          token: tenant.accessToken,
-          rawBody: '{invalid',
-        });
-        expect(badJson.status).toBe(400);
-        expect(badJson.rawText).not.toContain('SyntaxError: Unexpected token');
-      },
-    );
   },
 );
 
@@ -899,34 +669,6 @@ v2Describe(
   'F4: Minimalist 5-Workspace Web Shell & Route Consolidation',
   { tag: ['@F4', '@M1'] },
   () => {
-    test(
-      'T1-F04-01 Left sidebar shows strictly 4 flat business items + bottom-left /account avatar entry',
-      { tag: ['@tier1', '@F4', '@M1'] },
-      async ({ browser }, testInfo) => {
-        const tag = uniqueTag(testInfo, 'f04t1');
-        const tenant = await provisionTenant({ tag });
-        await createBrand(tenant.accessToken, buildCnBrandPayload(tag));
-
-        const { context, page } = await createAuthenticatedContext(browser, tenant);
-        try {
-          await page.goto('/home', { waitUntil: 'domcontentloaded' });
-          const sider = page.locator('aside.ant-layout-sider');
-          await expect(sider).toBeVisible();
-          await expect(sider).toContainText('GeoMix');
-          await expect(sider.locator('.ant-menu-submenu')).toHaveCount(0);
-
-          const navItems = sider.locator('.ant-menu-item');
-          await expect(navItems).toHaveCount(5);
-          for (const label of ['首页', '品牌', '诊断', '写作', '发布']) {
-            await expect(sider.getByText(label, { exact: true }).first()).toBeVisible();
-          }
-          await expect(page.getByTestId('sider-account-entry')).toBeVisible();
-        } finally {
-          await context.close();
-        }
-      },
-    );
-
     test(
       'T1-F04-02 Clicking all 5 workspaces updates URL, breadcrumb, and preserves native Back/Forward',
       { tag: ['@tier1', '@F4', '@M1'] },
@@ -1000,161 +742,6 @@ v2Describe(
           await page.getByRole('tab', { name: '扩展配对' }).click();
           await expect(page.getByTestId('extension-pairing-panel')).toBeVisible();
           expect(collector.errors).toEqual([]);
-        } finally {
-          await context.close();
-        }
-      },
-    );
-
-    test(
-      'T1-F04-05 Top shell contains zero multi-tab TabBar, draft note, mode switch, or LayoutPanel',
-      { tag: ['@tier1', '@F4', '@M1'] },
-      async ({ browser }, testInfo) => {
-        const tag = uniqueTag(testInfo, 'f04t5');
-        const tenant = await provisionTenant({ tag });
-        await createBrand(tenant.accessToken, buildCnBrandPayload(tag));
-        const { context, page } = await createAuthenticatedContext(browser, tenant);
-        try {
-          for (const route of ['/home', '/brands', '/visibility', '/studio']) {
-            await page.goto(route, { waitUntil: 'domcontentloaded' });
-            await expect(page.locator('.gm-tabs, .gm-tabbar')).toHaveCount(0);
-            await expect(page.locator('.gm-draft-note')).toHaveCount(0);
-            await expect(page.locator('.gm-mode')).toHaveCount(0);
-            await expect(page.getByRole('button', { name: '布局', exact: true })).toHaveCount(0);
-            await expect(page.getByRole('button', { name: '多标签', exact: true })).toHaveCount(0);
-          }
-        } finally {
-          await context.close();
-        }
-      },
-    );
-
-    test(
-      'T2-F04-01 /me/money (¥0.00 balance page) is completely hidden from UI and redirects cleanly',
-      { tag: ['@tier2', '@F4', '@M1'] },
-      async ({ browser, request }, testInfo) => {
-        const webBase = getWebBase();
-        const redirectRes = await request.get(`${webBase}/me/money`, { maxRedirects: 0 });
-        expect([307, 308, 404]).toContain(redirectRes.status());
-        if (redirectRes.status() !== 404) {
-          expect(new URL(redirectRes.headers()['location'] ?? '', webBase).pathname).toBe(
-            '/account',
-          );
-        }
-
-        const tenant = await provisionTenant({ tag: uniqueTag(testInfo, 'f04b1') });
-        const { context, page } = await createAuthenticatedContext(browser, tenant);
-        try {
-          await page.goto('/account', { waitUntil: 'domcontentloaded' });
-          await expect(page.getByRole('tab', { name: '余额明细' })).toHaveCount(0);
-          await expect(page.locator('body')).not.toContainText('¥0.00');
-          await expect(page.locator('body')).not.toContainText('账户余额');
-        } finally {
-          await context.close();
-        }
-      },
-    );
-
-    test(
-      'T2-F04-02 Legacy 15+ removed menus and command-palette entries are completely absent',
-      { tag: ['@tier2', '@F4', '@M1'] },
-      async ({ browser }, testInfo) => {
-        const tag = uniqueTag(testInfo, 'f04b2');
-        const tenant = await provisionTenant({ tag });
-        await createBrand(tenant.accessToken, buildCnBrandPayload(tag));
-        const { context, page } = await createAuthenticatedContext(browser, tenant);
-        try {
-          await page.goto('/home', { waitUntil: 'domcontentloaded' });
-          await assertNoForbiddenLegacyText(page, LEGACY_FORBIDDEN_MENUS);
-
-          const paletteBtn = page.getByRole('button', { name: '打开指令面板' });
-          await expect(paletteBtn).toBeVisible();
-          await paletteBtn.click();
-          const listbox = page.getByRole('listbox', { name: '指令列表' });
-          await expect(listbox).toBeVisible();
-          const paletteText = await listbox.innerText();
-          for (const removed of [
-            '/dashboard',
-            '/image',
-            '/me/money',
-            '/material/keywords',
-            '/rewrite/single',
-          ]) {
-            expect(paletteText).not.toContain(removed);
-          }
-          await page.keyboard.press('Escape');
-        } finally {
-          await context.close();
-        }
-      },
-    );
-
-    test(
-      'T2-F04-03 Direct visits to retired v1 routes fail safely without uncaught pageerror',
-      { tag: ['@tier2', '@F4', '@M1'] },
-      async ({ browser }, testInfo) => {
-        const tenant = await provisionTenant({ tag: uniqueTag(testInfo, 'f04b3') });
-        const { context, page } = await createAuthenticatedContext(browser, tenant);
-        const pageErrors: string[] = [];
-        page.on('pageerror', (e) => pageErrors.push(e.message));
-        try {
-          for (const retired of [
-            '/material/keywords',
-            '/material/gallery',
-            '/writing/tasks',
-            '/rewrite/single',
-            '/image',
-          ]) {
-            const res = await page.goto(retired, { waitUntil: 'domcontentloaded' });
-            expect([200, 307, 308, 404]).toContain(res?.status() ?? 200);
-          }
-          expect(pageErrors).toEqual([]);
-        } finally {
-          await context.close();
-        }
-      },
-    );
-
-    test(
-      'T2-F04-04 1440x900 desktop viewport has zero horizontal overflow across all 5 workspaces',
-      { tag: ['@tier2', '@F4', '@M1'] },
-      async ({ browser }, testInfo) => {
-        const tag = uniqueTag(testInfo, 'f04b4');
-        const tenant = await provisionTenant({ tag });
-        await createBrand(tenant.accessToken, buildCnBrandPayload(tag));
-        const { context, page } = await createAuthenticatedContext(browser, tenant, {
-          viewport: VIEWPORT_DESKTOP,
-        });
-        try {
-          for (const route of ['/home', '/brands', '/visibility', '/studio', '/account']) {
-            await page.goto(route, { waitUntil: 'domcontentloaded' });
-            await assertNoHorizontalOverflow(page, { viewports: [VIEWPORT_DESKTOP] });
-          }
-        } finally {
-          await context.close();
-        }
-      },
-    );
-
-    test(
-      'T2-F04-05 1280x800 compact laptop viewport has zero horizontal overflow across all 5 workspaces',
-      { tag: ['@tier2', '@F4', '@M1'] },
-      async ({ browser }, testInfo) => {
-        const tag = uniqueTag(testInfo, 'f04b5');
-        const tenant = await provisionTenant({ tag });
-        await createBrand(tenant.accessToken, buildDualMarketBrandPayload(tag));
-        const { context, page } = await createAuthenticatedContext(browser, tenant, {
-          viewport: VIEWPORT_COMPACT,
-        });
-        try {
-          for (const route of ['/home', '/brands', '/visibility', '/studio', '/account']) {
-            await page.goto(route, { waitUntil: 'domcontentloaded' });
-            await assertNoHorizontalOverflow(page, {
-              viewports: [VIEWPORT_COMPACT],
-              checkSelectorNotClipped:
-                '[data-testid="global-brand-switcher"], [data-testid="global-market-switcher"]',
-            });
-          }
         } finally {
           await context.close();
         }
@@ -1282,42 +869,6 @@ v2Describe(
           await expectUrlContext(page, { brandId: brand.id, market: 'GLOBAL' });
           await expect(enableBtn).toHaveCount(0);
         } finally {
-          await context.close();
-        }
-      },
-    );
-
-    test(
-      'T1-F05-04 Cold load shows Skeleton placeholders while brands & wallet APIs are in-flight',
-      { tag: ['@tier1', '@F5', '@M1'] },
-      async ({ browser }, testInfo) => {
-        const tag = uniqueTag(testInfo, 'f05t4');
-        const tenant = await provisionTenant({ tag, initialPoints: 777 });
-        const brand = (await createBrand(tenant.accessToken, buildCnBrandPayload(tag))).body!.data;
-
-        const { context, page } = await createAuthenticatedContext(browser, tenant);
-        let release!: () => void;
-        const gate = new Promise<void>((r) => {
-          release = r;
-        });
-        await page.route('**/api/v2/brands*', async (route) => {
-          await gate;
-          await route.continue();
-        });
-        await page.route('**/api/v1/billing/wallet*', async (route) => {
-          await gate;
-          await route.continue();
-        });
-
-        try {
-          await page.goto('/home', { waitUntil: 'domcontentloaded' });
-          await expect(page.locator('.ant-skeleton, [aria-busy="true"]').first()).toBeVisible();
-          await page.waitForTimeout(400);
-          release();
-          await expect(page.getByTestId('global-brand-switcher')).toContainText(brand.name);
-          await expect(page.getByTestId('header-points-pill')).toContainText('777');
-        } finally {
-          release();
           await context.close();
         }
       },

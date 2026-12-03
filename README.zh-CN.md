@@ -130,18 +130,18 @@ pnpm dev
 
 ## 常用脚本
 
-| 命令                     | 作用                                                                       |
-| ------------------------ | -------------------------------------------------------------------------- |
-| `pnpm dev`               | 同时启动 `web`、`api`、`worker`                                            |
-| `pnpm build`             | 构建全部 packages、`server` 与 `web`（自动先执行 `prisma generate`）       |
-| `pnpm lint`              | 全仓 ESLint + `prettier --check .`                                         |
-| `pnpm format`            | 使用 Prettier 格式化全仓代码与文档                                         |
-| `pnpm typecheck`         | 全仓 `tsc --noEmit`（含 `e2e/tsconfig.json`）                              |
-| `pnpm test`              | 全仓 Vitest 单元测试（默认不连接 DB / Redis）                              |
-| `E2E_V2=1 pnpm test:e2e` | 全量 Playwright 端到端测试（含 `e2e/v2/`，需 PG + Redis + 已迁移与已构建） |
-| `pnpm db:validate`       | 校验 Prisma schema                                                         |
-| `pnpm db:migrate`        | 应用已提交的 Prisma 迁移（`migrate deploy`）                               |
-| `pnpm db:seed`           | 写入可重复执行的种子数据                                                   |
+| 命令               | 作用                                                                 |
+| ------------------ | -------------------------------------------------------------------- |
+| `pnpm dev`         | 同时启动 `web`、`api`、`worker`                                      |
+| `pnpm build`       | 构建全部 packages、`server` 与 `web`（自动先执行 `prisma generate`） |
+| `pnpm lint`        | 全仓 ESLint + `prettier --check .`                                   |
+| `pnpm format`      | 使用 Prettier 格式化全仓代码与文档                                   |
+| `pnpm typecheck`   | 全仓 `tsc --noEmit`（含 `e2e/tsconfig.json`）                        |
+| `pnpm test`        | 全仓 Vitest 单元测试（默认不连接 DB / Redis）                        |
+| `pnpm test:e2e`    | 全量 Playwright 端到端测试（需 PG + Redis + 已迁移与已构建）         |
+| `pnpm db:validate` | 校验 Prisma schema                                                   |
+| `pnpm db:migrate`  | 应用已提交的 Prisma 迁移（`migrate deploy`）                         |
+| `pnpm db:seed`     | 写入可重复执行的种子数据                                             |
 
 按进程单独启动后端：
 
@@ -155,7 +155,7 @@ pnpm --filter @geomix/server dev:worker
 每次 Push 与 Pull Request 都会触发 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 的两项必过门禁：
 
 1. **`lint, typecheck, test`**：安装依赖、生成 Prisma Client 并执行 `pnpm lint`、`pnpm typecheck`、`pnpm test`。
-2. **`playwright e2e`**（[`e2e.yml`](.github/workflows/e2e.yml)）：拉起 PostgreSQL 16（`pgvector`）与 Redis 7 容器，执行迁移、种子、快速构建（`NEXT_E2E_FAST_BUILD=1`）并以确定性假适配器运行全量 Playwright 端到端测试（`E2E_V2=1`）。
+2. **`playwright e2e`**（[`e2e.yml`](.github/workflows/e2e.yml)）：拉起 PostgreSQL 16（`pgvector`）与 Redis 7 容器，执行迁移、种子、快速构建（`NEXT_E2E_FAST_BUILD=1`）并以确定性假适配器运行全量 Playwright 端到端测试。
 
 本地按需运行数据库 / Redis 集成测试：
 
