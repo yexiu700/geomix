@@ -14,6 +14,7 @@ import {
   extractSourceHeadingsFromHtml,
   filterRelevantFanOutQueries,
   isHowToTroubleshootPrompt,
+  isNoAiOverviewObservation,
   isNoiseCitationUrl,
   isNonCounterableCitationUrl,
   readProductLineMarketCompetitors,
@@ -163,10 +164,11 @@ export function clusterVisibilityRunCandidates(input: {
 }): AutoBriefCandidate[] {
   const maxCandidates = Math.max(1, Math.min(10, input.maxCandidates ?? MAX_AUTO_BRIEFS_PER_RUN));
   const fallbackCompetitors = input.fallbackCompetitors ?? [];
-  if (input.observations.length === 0) return [];
+  const effectiveObservations = input.observations.filter((obs) => !isNoAiOverviewObservation(obs));
+  if (effectiveObservations.length === 0) return [];
 
   const groups = new Map<string, BriefSignalObservation[]>();
-  for (const obs of input.observations) {
+  for (const obs of effectiveObservations) {
     const key = normalizePromptKey(obs.promptText);
     const list = groups.get(key) ?? [];
     list.push(obs);

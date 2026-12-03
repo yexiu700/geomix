@@ -199,6 +199,14 @@ export class GeoDeliveryService {
             recommendedChannels: true,
           },
         },
+        publishRecords: {
+          select: {
+            publishedUrl: true,
+            publishedAt: true,
+          },
+          orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
+          take: 1,
+        },
       },
     });
 
@@ -225,6 +233,8 @@ export class GeoDeliveryService {
       ? article.brief.matchedFactIds
       : scopedFacts.map((f) => f.id);
     const brandFactTexts = scopedFacts.map((f) => `${f.title} ${f.content}`);
+    const brandFactTitles = scopedFacts.map((f) => f.title);
+    const latestPub = article.publishRecords?.[0] ?? null;
     const articleProductLine =
       (
         article as {
@@ -262,6 +272,12 @@ export class GeoDeliveryService {
       targetFanOuts: filteredFanOuts,
       matchedFactIds,
       brandFactTexts,
+      brandFactTitles,
+      publishedAt: latestPub?.publishedAt ?? article.createdAt,
+      updatedAt: article.updatedAt,
+      publishedUrl: latestPub?.publishedUrl ?? null,
+      slug: (article as { slug?: string | null }).slug ?? null,
+      metaDescription: (article as { metaDescription?: string | null }).metaDescription ?? null,
       complianceFlags: normalizeComplianceFlags(article.complianceFlags),
     });
 

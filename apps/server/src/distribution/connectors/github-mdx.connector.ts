@@ -250,6 +250,7 @@ export function buildGitHubMdxDocument(
   const lines: string[] = [
     '---',
     `title: ${JSON.stringify(payload.title)}`,
+    ...(payload.seoTitle?.trim() ? [`seoTitle: ${JSON.stringify(payload.seoTitle.trim())}`] : []),
     `slug: ${JSON.stringify(slug)}`,
   ];
 

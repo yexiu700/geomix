@@ -127,7 +127,7 @@ describe('BrandFactIndexRunner', () => {
   });
 
   it('retrieves vector chunks when READY and falls back cleanly to direct facts when NONE or embedding fails', async () => {
-    const queryRaw = vi.fn(async () => [
+    const queryRaw = vi.fn(async (..._args: unknown[]) => [
       {
         factId: 'fact_2',
         slot: 'CREDENTIALS',
@@ -154,7 +154,7 @@ describe('BrandFactIndexRunner', () => {
               id: 'fact_2',
               slot: 'CREDENTIALS',
               title: '权威资质',
-              content: 'ISO9001 与红点奖认证',
+              content: `ISO9001 与红点奖认证 ${'认证细节 '.repeat(1500)}`,
               indexStatus: 'READY',
               updatedAt: new Date(),
             },
@@ -162,7 +162,7 @@ describe('BrandFactIndexRunner', () => {
               id: 'fact_1',
               slot: 'PRODUCT_SPECS',
               title: '核心参数',
-              content: '满载噪音 28dB，待机功耗 14W',
+              content: `满载噪音 28dB，待机功耗 14W ${'参数明细 '.repeat(1500)}`,
               indexStatus: 'READY',
               updatedAt: new Date(),
             },
@@ -303,13 +303,13 @@ describe('BrandFactIndexRunner', () => {
     expect(directHits.map((h) => h.factId)).toEqual(['fact_lineA_case', 'fact_general_specs']);
     expect(directHits.some((h) => h.content.includes('LINEB_SECRET'))).toBe(false);
 
-    // 2. Vector pgvector path: SQL includes productLineId filter + boost, defensive JS filter strips Line B, Line A sorted first
+    // 2. Vector pgvector path (> 14,000 chars): SQL includes productLineId filter + boost, defensive JS filter strips Line B, Line A sorted first
     findMany.mockResolvedValueOnce([
       {
         id: 'fact_general_cred',
         slot: 'CREDENTIALS',
         title: 'Brand Cert',
-        content: 'General ISO9001 cert',
+        content: `General ISO9001 cert ${'x'.repeat(7500)}`,
         productLineId: null,
         indexStatus: 'READY',
         updatedAt: now,
@@ -318,7 +318,7 @@ describe('BrandFactIndexRunner', () => {
         id: 'fact_lineA_doc',
         slot: 'EXTRA_DOC',
         title: 'Line A Doc',
-        content: 'Line A solar inverter efficiency 95%',
+        content: `Line A solar inverter efficiency 95% ${'y'.repeat(7500)}`,
         productLineId: 'pl_lineA',
         indexStatus: 'READY',
         updatedAt: now,
@@ -404,5 +404,135 @@ describe('BrandFactIndexRunner', () => {
     expect(totalInjected).toBe(6000);
     expect(snippets.every((s) => s.content.length >= 800)).toBe(true);
     expect(snippets.every((s) => s.source === 'direct')).toBe(true);
+  });
+
+  it('injects all facts directly when total <= 14,000 chars (never dropping PRODUCT_SPECS) and guarantees PRODUCT_SPECS + DIFFERENTIATORS when > 14,000 chars (#480)', async () => {
+    const now = new Date();
+    const queryRaw = vi.fn(async (..._args: unknown[]) => [
+      {
+        factId: 'f_extra',
+        slot: 'EXTRA_DOC',
+        title: 'Extended Manual',
+        seq: 0,
+        content: 'Extended manual excerpt.',
+        distance: 0.05,
+      },
+    ]);
+    const findMany = vi.fn(async () => [
+      {
+        id: 'f_extra',
+        slot: 'EXTRA_DOC',
+        title: 'Extended Manual',
+        content: 'E'.repeat(2000),
+        sourceUrl: null,
+        productLineId: null,
+        indexStatus: 'READY',
+        updatedAt: now,
+      },
+      {
+        id: 'f_specs',
+        slot: 'PRODUCT_SPECS',
+        title: 'Model Specs & Pricing',
+        content: `Model P10 Pro $199, 64GB, 350 nits ${'S'.repeat(2400)}`,
+        sourceUrl: 'https://brand.example/p10',
+        productLineId: null,
+        indexStatus: 'READY',
+        updatedAt: now,
+      },
+      {
+        id: 'f_diff',
+        slot: 'DIFFERENTIATORS',
+        title: 'Core Differentiators',
+        content: `Zero subscription offline playback ${'D'.repeat(2000)}`,
+        sourceUrl: null,
+        productLineId: null,
+        indexStatus: 'READY',
+        updatedAt: now,
+      },
+    ]);
+
+    const prisma = {
+      base: {
+        brandFact: { findMany },
+        $queryRaw: queryRaw,
+      },
+    } as unknown as PrismaService;
+    const embedding = {
+      embed: vi.fn(async () => ({
+        provider: 'fake',
+        model: 'fake-bge-m3',
+        fake: true,
+        dimensions: DB_EMBEDDING_DIMENSIONS,
+        vectors: [fakeEmbedding('digital photo frame specs')],
+        note: '',
+      })),
+    } as unknown as EmbeddingService;
+
+    const runner = new BrandFactIndexRunner(prisma, embedding);
+
+    // 1. <= 14,000 chars: full direct injection in slot priority order, zero $queryRaw calls
+    const mediumHits = await runner.retrieveRelevantBrandFacts(
+      'tenant_1',
+      'brand_1',
+      'digital photo frame',
+      5,
+    );
+    expect(queryRaw).not.toHaveBeenCalled();
+    expect(mediumHits.map((h) => h.slot)).toEqual([
+      'PRODUCT_SPECS',
+      'DIFFERENTIATORS',
+      'EXTRA_DOC',
+    ]);
+    expect(mediumHits[0]?.content).toContain('$199');
+    expect(mediumHits[0]?.sourceUrl).toBe('https://brand.example/p10');
+
+    // 2. > 14,000 chars: Top-K vector path guarantees PRODUCT_SPECS & DIFFERENTIATORS even if $queryRaw only returned EXTRA_DOC
+    findMany.mockResolvedValueOnce([
+      {
+        id: 'f_extra',
+        slot: 'EXTRA_DOC',
+        title: 'Extended Manual',
+        content: 'E'.repeat(9000),
+        sourceUrl: null,
+        productLineId: null,
+        indexStatus: 'READY',
+        updatedAt: now,
+      },
+      {
+        id: 'f_specs',
+        slot: 'PRODUCT_SPECS',
+        title: 'Model Specs & Pricing',
+        content: `Model P10 Pro $199, 64GB, 350 nits ${'S'.repeat(3500)}`,
+        sourceUrl: 'https://brand.example/p10',
+        productLineId: null,
+        indexStatus: 'READY',
+        updatedAt: now,
+      },
+      {
+        id: 'f_diff',
+        slot: 'DIFFERENTIATORS',
+        title: 'Core Differentiators',
+        content: `Zero subscription offline playback ${'D'.repeat(2500)}`,
+        sourceUrl: null,
+        productLineId: null,
+        indexStatus: 'READY',
+        updatedAt: now,
+      },
+    ]);
+
+    const largeHits = await runner.retrieveRelevantBrandFacts(
+      'tenant_1',
+      'brand_1',
+      'digital photo frame $199 offline',
+      5,
+    );
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    const largeSql =
+      (queryRaw.mock.calls[0]?.[0] as TemplateStringsArray | undefined)?.join(' ') ?? '';
+    expect(largeSql).toContain('PRODUCT_SPECS');
+    expect(largeSql).toContain('DIFFERENTIATORS');
+    expect(largeHits.map((h) => h.slot)).toEqual(['PRODUCT_SPECS', 'DIFFERENTIATORS', 'EXTRA_DOC']);
+    expect(largeHits[0]?.content).toContain('$199');
+    expect(largeHits[1]?.content).toContain('Zero subscription');
   });
 });

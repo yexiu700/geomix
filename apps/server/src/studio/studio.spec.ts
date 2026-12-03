@@ -1628,5 +1628,109 @@ describe('StudioGenerationService & GeoBatchRunner unit tests', () => {
         expect(prepared.sourceCitationUrl).toBe('https://competitor.example/mac');
       }
     });
+
+    it('injects #481 editorial redlines, verified owned URLs whitelist, brand media slots, strips CJK outline intent in GLOBAL, and returns native SEO metadata', async () => {
+      const { buildGeoWriteMessages } = await import('./studio-generation.service');
+      const messages = buildGeoWriteMessages({
+        tenantId: 't1',
+        articleId: 'ga_seo_1',
+        brand: { id: 'b1', name: 'AuraFrame', category: 'Digital Photo Frame' },
+        market: {
+          id: 'm1',
+          market: 'GLOBAL',
+          locale: 'en-US',
+          region: 'US',
+          localBrandName: 'AuraFrame',
+          localCategory: 'Digital Photo Frame',
+          aliases: [],
+          ownedDomains: ['https://auraframe.example/home'],
+          competitors: ['CloudFrame X2'],
+        },
+        recipe: 'COMPARISON_MATRIX',
+        targetFormat: 'GLOBAL_AUTHORITY_GUIDE',
+        targetLocale: 'en-US',
+        targetPrompt: 'Best digital photo frame for grandparents 2026',
+        outlineH2: [
+          { heading: 'Model Comparison Table', intent: '对比各型号与地区价格及核验日期' },
+        ],
+        targetFanOuts: ['64GB offline storage'],
+        factSnippets: [
+          {
+            factId: 'f1',
+            slot: 'PRODUCT_SPECS',
+            title: 'AuraFrame Specs',
+            content:
+              'See https://auraframe.example/products/p10-pro and https://thirdparty.example/blog for specs.',
+            sourceUrl: 'https://auraframe.example/compare',
+            source: 'direct',
+          },
+        ],
+        matchedFactIds: ['f1'],
+        brandMediaAssets: [
+          {
+            id: 'med_1',
+            title: 'P10 Pro Walnut Desk Shot',
+            url: 'https://cdn.auraframe.example/p10-desk.jpg',
+            origin: 'PRODUCT_UPLOAD',
+          },
+        ],
+        reservationShadow: true,
+        onDelta: () => undefined,
+      });
+
+      const sys = messages[0]!.content;
+      const usr = messages[1]!.content;
+      expect(sys).toContain('Zero Internal Fact-Title Leakage');
+      expect(sys).toContain('No dated price available');
+      expect(sys).toContain('<= 60 characters');
+      expect(sys).toContain('Official Website Internal Links');
+      expect(sys).toContain('Visual Asset Slots');
+
+      // Chinese outline intent stripped for GLOBAL
+      expect(usr).not.toContain('对比各型号与地区价格');
+      // Only owned domain URLs appear in whitelist
+      expect(usr).toContain('Allowed Official Website URLs (Whitelist)');
+      const whitelistSection =
+        usr.split('Allowed Official Website URLs (Whitelist):')[1]?.split('\n\n')[0] ?? '';
+      expect(whitelistSection).toContain('https://auraframe.example/products/p10-pro');
+      expect(whitelistSection).toContain('https://auraframe.example/compare');
+      expect(whitelistSection).not.toContain('https://thirdparty.example/blog');
+      // Brand media assets surfaced
+      expect(usr).toContain('Available Brand Media Assets');
+      expect(usr).toContain('P10 Pro Walnut Desk Shot');
+
+      const llm = LlmService.fromEnv({ LLM_PROVIDERS: '{}' });
+      const gen = new StudioGenerationService(llm, new ComplianceService(), makeFactRunner([]));
+      const res = await gen.generateArticle({
+        tenantId: 't1',
+        articleId: 'ga_seo_gen_1',
+        brand: { id: 'b1', name: 'AstraVault', category: 'Home NAS' },
+        market: {
+          id: 'm1',
+          market: 'GLOBAL',
+          locale: 'en-US',
+          region: 'US',
+          localBrandName: 'AstraVault',
+          localCategory: 'Home NAS',
+          aliases: [],
+          ownedDomains: ['astravault.example.com'],
+          competitors: [],
+        },
+        recipe: 'AUTHORITY_GUIDE',
+        targetFormat: 'GLOBAL_AUTHORITY_GUIDE',
+        targetPrompt: 'Best 4-bay quiet home NAS 2026',
+        outlineH2: [],
+        targetFanOuts: ['18.5dB noise'],
+        factSnippets: [],
+        matchedFactIds: [],
+        reservationShadow: true,
+      });
+      expect(res.seoTitle.length).toBeGreaterThan(5);
+      expect(res.seoTitle.length).toBeLessThanOrEqual(60);
+      expect(res.metaDescription.length).toBeGreaterThan(20);
+      expect(res.metaDescription.length).toBeLessThanOrEqual(155);
+      expect(res.slug).toMatch(/^[a-z0-9-]+$/);
+      expect(res.slug.length).toBeLessThanOrEqual(56);
+    });
   });
 });

@@ -344,6 +344,16 @@ export const PREFLIGHT_CODE_LABELS: Record<
       title: 'No Verified Fact Cards Linked',
       summary: 'Attach verified brand fact cards before publishing.',
     },
+    EMPTY_DISCLAIMER_TABLE: {
+      title: 'Unverified Disclaimer Cells in Table',
+      summary:
+        'Detected a comparison table dominated by empty disclaimer cells (such as "Not verified" or "N/A"); remove unverified rows or fill verified figures.',
+    },
+    INTERNAL_FACT_TITLE_LEAK: {
+      title: 'Internal Fact Card Title Leaked',
+      summary:
+        'Internal knowledge-card labels or prompt markers appeared verbatim in the body text; rewrite into natural editorial prose.',
+    },
     MISSING_META_DESCRIPTION: {
       title: 'Missing Meta Description',
       summary: 'L1 storefront connectors require a concise meta description.',
@@ -385,6 +395,15 @@ export const PREFLIGHT_CODE_LABELS: Record<
     MISSING_FACT_CARDS: {
       title: '未绑定品牌事实卡',
       summary: '建议至少关联 1 条已核验的品牌事实卡以防 AI 幻觉。',
+    },
+    EMPTY_DISCLAIMER_TABLE: {
+      title: '对比表存在大面积空免责占位',
+      summary:
+        '对比表中出现过多「未核验 / 暂无数据 / N/A」单元格，建议删去无数据列或补全已核验参数。',
+    },
+    INTERNAL_FACT_TITLE_LEAK: {
+      title: '正文泄露内部事实卡标题',
+      summary: '正文中直接出现了内部事实卡标签或提示词标记，请改写为面向读者的自然表述。',
     },
     MISSING_META_DESCRIPTION: {
       title: '缺少 Meta Description',

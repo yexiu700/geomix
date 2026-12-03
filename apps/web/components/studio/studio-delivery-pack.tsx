@@ -1,10 +1,12 @@
 'use client';
 
 import {
+  buildArticleSeoMetadata,
   buildCrawlerChecklist,
   buildGeoSchemaJsonLd,
   buildLlmsTxtSnippet,
   evaluateDistributionPreflight,
+  formatMarkdownWithFrontmatter,
   htmlToExportMarkdown,
   markdownToSanitizedHtml,
   sanitizeRichArticleHtml,
@@ -14,7 +16,7 @@ import {
   type GeoEvaluationResult,
   type GeoMarket,
 } from '@geomix/shared';
-import { Button } from 'antd';
+import { Button, Checkbox } from 'antd';
 import type { JSX, ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { GatewayApiError } from '../../lib/envelope';
@@ -22,6 +24,7 @@ import { copyTextToClipboard, exportArticleFile } from '../../lib/studio';
 import { triggerBlobDownload } from '../../lib/ux-foundation';
 import { useUxFeedback } from '../crud/ux-feedback';
 import { Explain, StatusBadge } from '../ui';
+import { StudioSeoMetaCard, type StudioSeoMetaPatch } from './studio-seo-meta-card';
 
 export type StudioDeliveryPackProps = {
   activeMarket: GeoMarket;
@@ -30,6 +33,7 @@ export type StudioDeliveryPackProps = {
   localCategory?: string | null;
   ownedDomains?: readonly string[];
   brandNames?: readonly string[];
+  brandFactTitles?: readonly string[];
   matchedFactCount?: number;
   readOnly?: boolean;
   article: GeoArticleRecord | null;
@@ -37,6 +41,7 @@ export type StudioDeliveryPackProps = {
   linkedBriefChannels?: readonly GeoBriefChannelRecommendation[];
   streaming: boolean;
   onOpenDistributionDrawer?: () => void;
+  onSaveSeoMeta?: (patch: StudioSeoMetaPatch) => Promise<void>;
 };
 
 const JSON_TOKEN_RE =
@@ -82,14 +87,18 @@ export function StudioDeliveryPack({
   localCategory,
   ownedDomains,
   brandNames,
+  brandFactTitles,
   matchedFactCount,
+  readOnly = false,
   article,
   evaluation,
   linkedBriefChannels: _linkedBriefChannels,
   streaming,
+  onSaveSeoMeta,
 }: StudioDeliveryPackProps): JSX.Element {
   const feedback = useUxFeedback();
   const [downloadingDocx, setDownloadingDocx] = useState(false);
+  const [includeFrontmatter, setIncludeFrontmatter] = useState(false);
   const [showJsonLdPreview, setShowJsonLdPreview] = useState(activeMarket === 'GLOBAL');
   const downloadingDocxRef = useRef(false);
   const exportCtrlRef = useRef<AbortController | null>(null);
@@ -119,12 +128,15 @@ export function StudioDeliveryPack({
     }
     return buildGeoSchemaJsonLd({
       market: activeMarket,
+      locale: article.targetLocale ?? undefined,
       localBrandName: localBrandName || 'Brand',
       category,
       localCategory,
       title: article.title,
       targetPrompt: article.targetPrompt,
       contentMarkdown: article.contentMarkdown,
+      publishedAt: article.createdAt,
+      updatedAt: article.updatedAt,
     });
   }, [activeMarket, article, category, evaluation?.schemaJsonLd, localBrandName, localCategory]);
 
@@ -151,6 +163,8 @@ export function StudioDeliveryPack({
       title: article.title,
       targetPrompt: article.targetPrompt,
       contentMarkdown: article.contentMarkdown,
+      slug: article.slug ?? null,
+      metaDescription: article.metaDescription ?? null,
     });
   }, [
     activeMarket,
@@ -176,12 +190,13 @@ export function StudioDeliveryPack({
             title: article.title,
             contentMarkdown: article.contentMarkdown,
             brandNames,
+            brandFactTitles,
             complianceFlags: article.complianceFlags,
             geoScore: evaluation?.geoScore ?? article.geoScore,
             matchedFactCount,
           })
         : null,
-    [activeMarket, article, brandNames, evaluation?.geoScore, matchedFactCount],
+    [activeMarket, article, brandFactTitles, brandNames, evaluation?.geoScore, matchedFactCount],
   );
 
   const runWithPlaceholderGuard = (actionLabel: string, proceed: () => void): void => {
@@ -216,16 +231,43 @@ export function StudioDeliveryPack({
   const handleCopyMarkdown = () => {
     if (!article) return;
     runWithPlaceholderGuard('复制 Markdown', () => {
-      const text = htmlToExportMarkdown({
+      const baseText = htmlToExportMarkdown({
         id: article.id,
         title: article.title,
         contentHtml: article.contentHtml,
         contentText: '',
         contentMarkdown: article.contentMarkdown,
       });
+      const text = includeFrontmatter
+        ? (() => {
+            const resolvedSeo = buildArticleSeoMetadata({
+              market: activeMarket,
+              locale: article.targetLocale ?? undefined,
+              brandName: localBrandName,
+              title: article.title,
+              targetPrompt: article.targetPrompt,
+              contentMarkdown: article.contentMarkdown,
+              seoTitle: article.seoTitle,
+              metaDescription: article.metaDescription,
+              slug: article.slug,
+            });
+            return formatMarkdownWithFrontmatter(baseText, {
+              title: article.title,
+              seoTitle: article.seoTitle?.trim() || resolvedSeo.seoTitle,
+              metaDescription: article.metaDescription?.trim() || resolvedSeo.metaDescription,
+              slug: article.slug?.trim() || resolvedSeo.slug,
+              locale: article.targetLocale ?? null,
+            });
+          })()
+        : baseText;
       void copyTextToClipboard(text).then((okCopy) => {
-        if (okCopy) feedback.notifySuccess('已复制纯净 Markdown');
-        else feedback.notifyError('复制失败，请检查浏览器剪贴板权限');
+        if (okCopy) {
+          feedback.notifySuccess(
+            includeFrontmatter ? '已复制含 Frontmatter 的 Markdown' : '已复制纯净 Markdown',
+          );
+        } else {
+          feedback.notifyError('复制失败，请检查浏览器剪贴板权限');
+        }
       });
     });
   };
@@ -421,7 +463,25 @@ export function StudioDeliveryPack({
             >
               下载 Word
             </Button>
+            <Checkbox
+              className="gm-studio-frontmatter-toggle"
+              data-testid="delivery-md-frontmatter-toggle"
+              checked={includeFrontmatter}
+              disabled={streaming}
+              onChange={(e) => setIncludeFrontmatter(e.target.checked)}
+            >
+              含 Frontmatter
+            </Checkbox>
           </div>
+
+          <StudioSeoMetaCard
+            activeMarket={activeMarket}
+            article={article}
+            localBrandName={localBrandName}
+            readOnly={readOnly}
+            streaming={streaming}
+            onSaveSeoMeta={onSaveSeoMeta}
+          />
 
           {activeMarket === 'CN' ? (
             jsonLdBlock

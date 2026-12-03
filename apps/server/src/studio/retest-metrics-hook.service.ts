@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import {
   computeDifferenceInDifferences,
   computeWilsonInterval,
+  isNoAiOverviewObservation,
   isNoiseCitationUrl,
   normalizeVisibilityDomain,
   recomputeRunMetrics,
@@ -23,6 +24,7 @@ import { normalizeRetestMetricSnapshot } from './studio.mapper';
 export type RetestObservationLike = {
   id: string;
   runId?: string;
+  engine?: string | null;
   status: string;
   promptText: string;
   answerText: string | null;
@@ -30,6 +32,7 @@ export type RetestObservationLike = {
   brandPosition: number | null;
   brandSentiment: string | null;
   competitorHits: unknown;
+  rawMetaJson?: unknown;
   citations: ReadonlyArray<{ url: string; domain: string; sourceKind: string }>;
   createdAt?: Date;
 };
@@ -107,7 +110,9 @@ function computeRetestSnapshotDetail(
   brandMarket: RetestBrandMarketLike,
   publishedUrl?: string | null,
 ): GeoRetestMetricsSnapshot | null {
-  const completed = observations.filter((obs) => obs.status === 'SUCCESS');
+  const completed = observations.filter(
+    (obs) => obs.status === 'SUCCESS' && !isNoAiOverviewObservation(obs),
+  );
   if (completed.length === 0) return null;
 
   const ownedDomains = (brandMarket.ownedDomains ?? [])
@@ -121,6 +126,7 @@ function computeRetestSnapshotDetail(
   };
 
   const metrics = recomputeRunMetrics(completed, profile);
+  if (metrics.completedChecks === 0) return null;
   const publishedCanonical = publishedUrl ? canonicalizeUrlForMatch(publishedUrl) : null;
   const publishedHost = extractPublishedHost(publishedUrl);
   const publishedIsOwnedDomain = Boolean(
@@ -159,7 +165,7 @@ function computeRetestSnapshotDetail(
     }
   }
 
-  const wilson = computeWilsonInterval(metrics.mentionedChecks, completed.length);
+  const wilson = computeWilsonInterval(metrics.mentionedChecks, metrics.completedChecks);
 
   return {
     mentionRate: Number.isFinite(metrics.visibilityPct) ? metrics.visibilityPct : 0,
@@ -169,7 +175,7 @@ function computeRetestSnapshotDetail(
         : null,
     sentiment: pickDominantSentiment(metrics.sentimentSummary),
     citationHit,
-    sampleCount: completed.length,
+    sampleCount: metrics.completedChecks,
     hitCount: metrics.mentionedChecks,
     wilson,
     confidenceLevel: wilson.confidenceLevel,
@@ -221,7 +227,9 @@ export function partitionRetestObservations(params: {
   controlObservations: RetestObservationLike[];
   controlPrompts: string[];
 } {
-  const completed = params.observations.filter((obs) => obs.status === 'SUCCESS');
+  const completed = params.observations.filter(
+    (obs) => obs.status === 'SUCCESS' && !isNoAiOverviewObservation(obs),
+  );
   if (!params.includeControlPrompts) {
     return {
       targetObservations: completed,
@@ -289,7 +297,9 @@ export function computeControlMetricsSnapshot(params: {
   treatmentBaselineMentionRate: number | null;
   treatmentCurrentMentionRate: number | null;
 }): GeoRetestControlMetricsSnapshot | null {
-  const controlObs = params.controlObservations.filter((obs) => obs.status === 'SUCCESS');
+  const controlObs = params.controlObservations.filter(
+    (obs) => obs.status === 'SUCCESS' && !isNoAiOverviewObservation(obs),
+  );
   if (controlObs.length === 0) {
     return null;
   }
@@ -299,7 +309,9 @@ export function computeControlMetricsSnapshot(params: {
     return null;
   }
 
-  const baselineObs = params.baselineControlObservations.filter((obs) => obs.status === 'SUCCESS');
+  const baselineObs = params.baselineControlObservations.filter(
+    (obs) => obs.status === 'SUCCESS' && !isNoAiOverviewObservation(obs),
+  );
   const baselineDetail =
     baselineObs.length > 0
       ? computeRetestSnapshotDetail(baselineObs, params.brandMarket, null)

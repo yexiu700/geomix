@@ -16,10 +16,13 @@ import { Button, Progress, Tag, Tooltip } from 'antd';
 import type { JSX, ReactNode } from 'react';
 import { useMemo } from 'react';
 import { Explain, StatusBadge } from '../ui';
+import { StudioSeoMetaCard, type StudioSeoMetaPatch } from './studio-seo-meta-card';
 
 export type StudioRightPaneProps = {
   activeMarket: GeoMarket;
   article: GeoArticleRecord | null;
+  localBrandName?: string;
+  draftTitle?: string;
   streaming?: boolean;
   prewriteExpanded?: boolean;
   brandFacts: readonly BrandFactRecord[];
@@ -31,6 +34,7 @@ export type StudioRightPaneProps = {
   draftMarkdown?: string;
   aiTasteReport?: AiTasteReport | null;
   onOpenHumanize?: () => void;
+  onSaveSeoMeta?: (patch: StudioSeoMetaPatch) => Promise<void>;
   readOnly: boolean;
   evaluatorSlot?: ReactNode;
 };
@@ -45,6 +49,8 @@ function readScoreDetail(raw: Record<string, unknown> | undefined): GeoScoreDeta
 export function StudioRightPane({
   activeMarket,
   article,
+  localBrandName,
+  draftTitle,
   streaming = false,
   prewriteExpanded = false,
   brandFacts,
@@ -56,6 +62,7 @@ export function StudioRightPane({
   draftMarkdown,
   aiTasteReport,
   onOpenHumanize,
+  onSaveSeoMeta,
   readOnly,
   evaluatorSlot,
 }: StudioRightPaneProps): JSX.Element {
@@ -296,6 +303,19 @@ export function StudioRightPane({
               </div>
             ) : null}
           </div>
+
+          {article ? (
+            <StudioSeoMetaCard
+              activeMarket={activeMarket}
+              article={article}
+              localBrandName={localBrandName}
+              draftTitle={draftTitle}
+              draftMarkdown={effectiveMarkdown}
+              readOnly={readOnly}
+              streaming={streaming}
+              onSaveSeoMeta={onSaveSeoMeta}
+            />
+          ) : null}
         </div>
       </div>
 

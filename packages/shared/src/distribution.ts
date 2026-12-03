@@ -1,7 +1,12 @@
 import { z } from 'zod';
 import { GEO_MARKETS, containsCjk, type GeoMarket } from './brands';
 import { scanCnAdLawWarnings, type GeoComplianceFlag } from './compliance';
-import { extractEmptyMarkdownLinks, extractMissingFactSlots } from './geo-studio';
+import {
+  detectLeakedBrandFactTitles,
+  extractEmptyDisclaimerTableCells,
+  extractEmptyMarkdownLinks,
+  extractMissingFactSlots,
+} from './geo-studio';
 import {
   SUPPORTED_LOCALE_CODES,
   detectLocaleLeakage,
@@ -603,6 +608,8 @@ export const PREFLIGHT_ITEM_CODES = [
   'CN_AD_LAW_WARNING',
   'LOW_GEO_SCORE',
   'MISSING_FACT_CARDS',
+  'EMPTY_DISCLAIMER_TABLE',
+  'INTERNAL_FACT_TITLE_LEAK',
   'MISSING_META_DESCRIPTION',
   'MISSING_SLUG',
 ] as const;
@@ -883,6 +890,7 @@ export type EvaluateDistributionPreflightInput = {
   contentMarkdown: string;
   variantHtml?: string | null;
   brandNames?: readonly string[];
+  brandFactTitles?: readonly string[];
   complianceFlags?: readonly GeoComplianceFlag[];
   geoScore?: number | null;
   matchedFactCount?: number | null;
@@ -1556,6 +1564,30 @@ export function evaluateDistributionPreflight(
       code: 'MISSING_FACT_CARDS',
       severity: 'warning',
       message: '当前稿件未关联品牌事实卡，建议先补充官方参数或案例事实以提升 AI 引用可信度',
+    });
+  }
+
+  // 5.5 Soft Warnings: Empty disclaimer tables & internal fact-title leaks (#480)
+  const emptyDisclaimerCells = extractEmptyDisclaimerTableCells(input.contentMarkdown ?? '');
+  if (emptyDisclaimerCells.length >= 3) {
+    warnings.push({
+      code: 'EMPTY_DISCLAIMER_TABLE',
+      severity: 'warning',
+      message: `检测到对比表存在 ${emptyDisclaimerCells.length} 处空洞免责单元格，建议替换为有决策价值的可核验维度`,
+      details: emptyDisclaimerCells.slice(0, 10),
+    });
+  }
+
+  const leakedFactTitles = detectLeakedBrandFactTitles(
+    input.contentMarkdown ?? '',
+    input.brandFactTitles,
+  );
+  if (leakedFactTitles.length > 0) {
+    warnings.push({
+      code: 'INTERNAL_FACT_TITLE_LEAK',
+      severity: 'warning',
+      message: '正文检测到疑似内部事实卡标题或内部核验口径泄露，建议改写为自然面向读者的表达',
+      details: leakedFactTitles.slice(0, 10),
     });
   }
 

@@ -294,7 +294,7 @@ export function assertValidLlmsTxt(
   expect(text.length, 'llms.txt snippet must not be empty').toBeGreaterThan(10);
   expect(text, 'llms.txt must contain an H1 `# ` heading').toMatch(/^#\s+\S+/m);
   expect(text, 'llms.txt must contain at least one Markdown list link').toMatch(
-    /-\s+\[[^\]]+\]\(https?:\/\/[^\s)]+\)/,
+    /-\s+\[[^\]]+\]\((?:https?:\/\/[^\s)]+|<YOUR_PUBLISHED_URL>)\)/,
   );
   if (expectedBrandOrDomain) {
     expect(text.toLowerCase(), `llms.txt expected to mention "${expectedBrandOrDomain}"`).toContain(

@@ -1164,6 +1164,7 @@ export function PublishWorkspace(): JSX.Element {
     onlineRetestEngineKeys.includes(key),
   );
   const retestEstimatedPoints = validRetestCheckedEngines.length * VISIBILITY_DEFAULT_UNIT_POINTS;
+  const brandFactTitles = useMemo(() => brandFacts.map((f) => f.title), [brandFacts]);
 
   if (state.brandsLoading) {
     return (
@@ -1224,6 +1225,23 @@ export function PublishWorkspace(): JSX.Element {
     (linkedBrief?.matchedFactIds?.length ?? 0) > 0
       ? linkedBrief!.matchedFactIds!.length
       : brandFacts.length;
+
+  const handleSaveSeoMeta = async (patch: {
+    seoTitle: string;
+    metaDescription: string;
+    slug: string;
+  }): Promise<void> => {
+    if (!activeArticle || readOnly) return;
+    const updated = await updateArticle(activeArticle.id, {
+      seoTitle: patch.seoTitle || null,
+      metaDescription: patch.metaDescription || null,
+      slug: patch.slug || null,
+    });
+    setActiveArticle((prev) => (prev && prev.id === updated.id ? { ...prev, ...updated } : prev));
+    setArticles((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+    invalidateFreshness('articles');
+    feedback.notifySuccess('SEO 元信息已保存');
+  };
 
   const renderQueue = (inDrawer: boolean) => (
     <PublishArticleQueue
@@ -1466,12 +1484,14 @@ export function PublishWorkspace(): JSX.Element {
             localCategory={activeBrandMarket.localCategory}
             ownedDomains={activeBrandMarket.ownedDomains}
             brandNames={brandNames}
+            brandFactTitles={brandFactTitles}
             matchedFactCount={matchedFactCount}
             readOnly={readOnly}
             article={activeArticle}
             evaluation={null}
             linkedBriefChannels={linkedBrief?.recommendedChannels}
             streaming={false}
+            onSaveSeoMeta={handleSaveSeoMeta}
           />
         </div>
       </Modal>

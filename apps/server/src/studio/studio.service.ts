@@ -5,6 +5,7 @@ import {
   AUTH_ERROR,
   BILLING_ERROR,
   GEO_BRIEF_SOURCES,
+  buildArticleSeoMetadata,
   decodeBasicHtmlEntities,
   defaultTargetFormatForMarket,
   evaluateGeoArticle,
@@ -17,6 +18,7 @@ import {
   resolveEffectiveLocale,
   resolveProductLineLocalName,
   sanitizeRichArticleHtml,
+  slugifyAtWordBoundary,
   stripHtmlToText,
   targetFormatsForMarket,
   wholeWordPattern,
@@ -133,6 +135,7 @@ export type PreparedStudioStream =
       targetFanOuts: string[];
       factSnippets: RetrievedBrandFactSnippet[];
       matchedFactIds: string[];
+      brandMediaAssets?: Array<{ id: string; title: string; url: string; origin?: string }>;
       customToneNote: string | null;
       customForbiddenWords: string[];
       recipeOverride: string | null;
@@ -269,6 +272,8 @@ export class StudioService {
 
     const checkParts = [
       input.title ?? '',
+      input.seoTitle ?? '',
+      input.metaDescription ?? '',
       input.contentMarkdown ?? '',
       sanitizedHtmlInput?.contentText ?? '',
       ...imgAltTexts,
@@ -293,6 +298,10 @@ export class StudioService {
     let nextTitle = existing.title;
     let nextMarkdown = existing.contentMarkdown;
     let nextFlags = normalizeComplianceFlags(existing.complianceFlags);
+    let nextSeoTitle = (existing as { seoTitle?: string | null }).seoTitle ?? null;
+    let nextMetaDescription =
+      (existing as { metaDescription?: string | null }).metaDescription ?? null;
+    let nextSlug = (existing as { slug?: string | null }).slug ?? null;
 
     if (input.title !== undefined) {
       const titleScan = this.compliance.scan(input.title, { market, customForbiddenWords });
@@ -301,6 +310,43 @@ export class StudioService {
         effectiveLocale,
       );
       data.title = nextTitle;
+    }
+
+    if (input.seoTitle !== undefined) {
+      if (input.seoTitle === null || !input.seoTitle.trim()) {
+        nextSeoTitle = null;
+        data.seoTitle = null;
+      } else {
+        const seoScan = this.compliance.scan(input.seoTitle, { market, customForbiddenWords });
+        nextSeoTitle = normalizeLatinFullwidthPunctuation(
+          seoScan.text.trim() || input.seoTitle.trim(),
+          effectiveLocale,
+        ).slice(0, 120);
+        data.seoTitle = nextSeoTitle;
+      }
+    }
+
+    if (input.metaDescription !== undefined) {
+      if (input.metaDescription === null || !input.metaDescription.trim()) {
+        nextMetaDescription = null;
+        data.metaDescription = null;
+      } else {
+        const metaScan = this.compliance.scan(input.metaDescription, {
+          market,
+          customForbiddenWords,
+        });
+        nextMetaDescription = normalizeLatinFullwidthPunctuation(
+          metaScan.text.trim() || input.metaDescription.trim(),
+          effectiveLocale,
+        ).slice(0, 320);
+        data.metaDescription = nextMetaDescription;
+      }
+    }
+
+    if (input.slug !== undefined) {
+      nextSlug =
+        input.slug === null || !input.slug.trim() ? null : slugifyAtWordBoundary(input.slug, 56);
+      data.slug = nextSlug;
     }
 
     if (input.outlineJson !== undefined) {
@@ -336,7 +382,11 @@ export class StudioService {
       shouldRecomputeEval = true;
     }
 
-    if (input.title !== undefined) {
+    if (
+      input.title !== undefined ||
+      input.metaDescription !== undefined ||
+      input.slug !== undefined
+    ) {
       shouldRecomputeEval = true;
     }
 
@@ -349,7 +399,7 @@ export class StudioService {
               OR: [{ productLineId: null }, { productLineId: existingProductLineId }],
             }
           : { brandId: existing.brandId },
-        select: { id: true, content: true, productLineId: true },
+        select: { id: true, title: true, content: true, productLineId: true },
       });
       const brandFacts = existingProductLineId
         ? rawBrandFacts.filter(
@@ -375,6 +425,32 @@ export class StudioService {
           category: effectiveCategory,
         },
       );
+      if (
+        (nextSeoTitle === null && input.seoTitle === undefined) ||
+        (nextMetaDescription === null && input.metaDescription === undefined) ||
+        (nextSlug === null && input.slug === undefined)
+      ) {
+        const autoSeo = buildArticleSeoMetadata({
+          market,
+          locale: effectiveLocale,
+          brandName: existing.brandMarket.localBrandName,
+          title: nextTitle,
+          targetPrompt: existing.targetPrompt,
+          contentMarkdown: nextMarkdown,
+        });
+        if (nextSeoTitle === null && input.seoTitle === undefined) {
+          nextSeoTitle = autoSeo.seoTitle;
+          data.seoTitle = nextSeoTitle;
+        }
+        if (nextMetaDescription === null && input.metaDescription === undefined) {
+          nextMetaDescription = autoSeo.metaDescription;
+          data.metaDescription = nextMetaDescription;
+        }
+        if (nextSlug === null && input.slug === undefined) {
+          nextSlug = autoSeo.slug;
+          data.slug = nextSlug;
+        }
+      }
       const evaluation = evaluateGeoArticle({
         market,
         locale: effectiveLocale,
@@ -391,6 +467,11 @@ export class StudioService {
           ? existing.brief.matchedFactIds
           : brandFacts.map((f) => f.id),
         brandFactTexts: brandFacts.map((f) => f.content),
+        brandFactTitles: brandFacts.map((f) => f.title),
+        publishedAt: existing.createdAt,
+        updatedAt: new Date(),
+        slug: nextSlug,
+        metaDescription: nextMetaDescription,
         complianceFlags: nextFlags,
       });
       data.geoScore = evaluation.geoScore;
@@ -665,6 +746,15 @@ export class StudioService {
         allowedProductLineIds,
       );
       const matchedFactIds = [...new Set(factSnippets.map((f) => f.factId))];
+      const brandMediaAssets =
+        typeof this.prisma.scoped.brandMediaAsset?.findMany === 'function'
+          ? await this.prisma.scoped.brandMediaAsset.findMany({
+              where: { brandId: resolved.brand.id },
+              select: { id: true, title: true, url: true, origin: true },
+              orderBy: { createdAt: 'desc' },
+              take: 8,
+            })
+          : [];
 
       const reservation = await this.billing.reserve({
         tenantId: auth.tenantId,
@@ -746,6 +836,7 @@ export class StudioService {
         targetFanOuts,
         factSnippets,
         matchedFactIds,
+        brandMediaAssets,
         customToneNote: effectiveToneNote,
         customForbiddenWords,
         recipeOverride: typeof overrideRaw === 'string' ? overrideRaw : null,
@@ -897,6 +988,7 @@ export class StudioService {
         targetFanOuts: prepared.targetFanOuts,
         factSnippets: prepared.factSnippets,
         matchedFactIds: prepared.matchedFactIds,
+        brandMediaAssets: prepared.brandMediaAssets,
         customToneNote: prepared.customToneNote,
         customForbiddenWords: prepared.customForbiddenWords,
         recipeOverride: prepared.recipeOverride,
@@ -931,6 +1023,9 @@ export class StudioService {
           targetFormat: prepared.targetFormat,
           targetLocale: prepared.targetLocale,
           title: generated.title,
+          seoTitle: generated.seoTitle,
+          metaDescription: generated.metaDescription,
+          slug: generated.slug,
           targetPrompt: prepared.targetPrompt,
           outlineJson: prepared.outlineH2 as unknown as Prisma.InputJsonValue,
           contentMarkdown: generated.contentMarkdown,

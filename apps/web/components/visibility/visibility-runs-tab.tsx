@@ -16,6 +16,7 @@ import {
   VISIBILITY_DEFAULT_UNIT_POINTS,
   VISIBILITY_TASK_STATUS_LABELS,
   formatShanghaiDateTime,
+  isNoAiOverviewObservation,
   readProductLineMarketSeedPrompts,
   sanitizeEntityTitleSegment,
 } from '@geomix/shared';
@@ -224,8 +225,9 @@ export function VisibilityRunsTab(props: VisibilityRunsTabProps): JSX.Element {
     const all = activeRunDetail?.observations ?? [];
     return all.filter((obs) => {
       if (obsEngineFilter && obs.engine !== obsEngineFilter) return false;
-      if (obsMentionFilter === 'mentioned' && !obs.brandMentioned) return false;
-      if (obsMentionFilter === 'unmentioned' && obs.brandMentioned) return false;
+      const isNoAio = isNoAiOverviewObservation(obs);
+      if (obsMentionFilter === 'mentioned' && (!obs.brandMentioned || isNoAio)) return false;
+      if (obsMentionFilter === 'unmentioned' && (obs.brandMentioned || isNoAio)) return false;
       if (obsSentimentFilter && obs.brandSentiment !== obsSentimentFilter) return false;
       return true;
     });

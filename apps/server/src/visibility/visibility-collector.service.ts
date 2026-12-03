@@ -109,22 +109,30 @@ const llmCollectorJsonSchema = z.object({
   fanOutQueries: z.array(z.string().max(300)).max(30).default([]),
 });
 
-const remoteScraperResponseSchema = z.object({
-  answerText: z.string().min(1).max(200_000),
-  citations: z
-    .array(
-      z.object({
-        url: z.string().min(1).max(2048),
-        title: z.string().max(300).optional(),
-        snippet: z.string().max(1000).optional(),
-        position: z.number().int().positive().optional(),
-      }),
-    )
-    .max(100)
-    .default([]),
-  fanOutQueries: z.array(z.string().max(300)).max(50).default([]),
-  rawMeta: z.record(z.unknown()).optional(),
-});
+const remoteScraperResponseSchema = z
+  .object({
+    answerText: z.string().max(200_000),
+    citations: z
+      .array(
+        z.object({
+          url: z.string().min(1).max(2048),
+          title: z.string().max(300).optional(),
+          snippet: z.string().max(1000).optional(),
+          position: z.number().int().positive().optional(),
+        }),
+      )
+      .max(100)
+      .default([]),
+    fanOutQueries: z.array(z.string().max(300)).max(50).default([]),
+    rawMeta: z.record(z.unknown()).optional(),
+  })
+  .refine(
+    (data) => data.answerText.trim().length > 0 || data.rawMeta?.aiOverviewTriggered === false,
+    {
+      message: 'answerText must be non-empty unless aiOverviewTriggered is false',
+      path: ['answerText'],
+    },
+  );
 
 const REMOTE_ENGINE_UNAVAILABLE_CODES = new Set([
   'ENGINE_NOT_CONFIGURED',
@@ -1135,7 +1143,12 @@ export class VisibilityCollectorService {
       throw new ProviderError(PROVIDER_KIND.CONTRACT, '远端采集服务响应结构不符合契约', 'schema');
     }
 
-    const answerText = cleanCollectedAnswerText(parsed.data.answerText);
+    const cleanedAnswerText = cleanCollectedAnswerText(parsed.data.answerText);
+    const answerText =
+      cleanedAnswerText ||
+      (parsed.data.rawMeta?.aiOverviewTriggered === false
+        ? '[NO_AI_OVERVIEW] 该查询未触发 Google AI Overview。'
+        : '');
     const shoppingCards = extractShoppingCardsFromCitations(parsed.data.citations);
     const citations = normalizeCollectedCitations(parsed.data.citations);
     assertLiveSearchIntegrity(answerText, citations);

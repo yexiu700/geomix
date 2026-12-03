@@ -23,6 +23,7 @@ import type {
 } from '@geomix/shared';
 import {
   BRAND_MAX_COMPETITORS,
+  isNoAiOverviewObservation,
   isNonCounterableCitationUrl,
   readProductLineMarketCompetitors,
   sanitizeEntityTitleSegment,
@@ -1944,6 +1945,11 @@ export function VisibilityWorkspace(): JSX.Element {
           error={overviewError}
           selectedEngine={selectedEngine}
           marketEngines={activeMarketEngines}
+          productLines={state.productLinesBrandId === activeBrandId ? state.productLines : []}
+          activeProductLineId={activeProductLineId}
+          onSelectProductLine={(lineId) =>
+            useWorkspaceStore.getState().setActiveProductLine(lineId)
+          }
           onSelectEngine={handleSelectEngine}
           onInspectRuns={(engine) => {
             setObsEngineFilter(engine ?? '');
@@ -2101,12 +2107,15 @@ export function VisibilityWorkspace(): JSX.Element {
           onAddDiscoveredCompetitor={readOnly ? undefined : handleAddDiscoveredCompetitor}
           renderObservationAction={(obs) => {
             const notSuccess = obs.status !== 'SUCCESS';
+            const isNoAiOverview = isNoAiOverviewObservation(obs);
             const emptyAnswer = !obs.answerText?.trim();
             const unavailableReason = notSuccess
               ? '该条观测未采集成功，无法基于其生成写作意见'
-              : emptyAnswer
-                ? '该条观测暂无有效 AI 回答正文，无法生成写作意见'
-                : null;
+              : isNoAiOverview
+                ? '该问句未触发 Google AI Overview，无需生成缺失写作意见'
+                : emptyAnswer
+                  ? '该条观测暂无有效 AI 回答正文，无法生成写作意见'
+                  : null;
             const disabled = readOnly || generatingBriefKey !== null || unavailableReason !== null;
             const btn = (
               <Button

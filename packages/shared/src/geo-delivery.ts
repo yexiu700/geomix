@@ -9,11 +9,15 @@ import {
 } from './brands';
 import { findCnLingeringSuperlatives, type GeoComplianceFlag } from './compliance';
 import {
+  detectLeakedBrandFactTitles,
+  extractEmptyDisclaimerTableCells,
   extractEmptyMarkdownLinks,
   extractMissingFactSlots,
   markdownToSanitizedHtml,
+  slugifyAtWordBoundary,
   stripHtmlTagsLinear,
   stripHtmlToText,
+  truncateAtWordBoundary,
   type GeoArticleStatus,
   type GeoRecipe,
   type GeoTargetFormat,
@@ -3276,6 +3280,22 @@ export type EvaluateGeoArticleInput = {
   targetFanOuts?: readonly string[];
   matchedFactIds?: readonly string[];
   brandFactTexts?: readonly string[];
+  brandFactTitles?: readonly string[];
+  publishedAt?: string | Date | null;
+  updatedAt?: string | Date | null;
+  publishedUrl?: string | null;
+  slug?: string | null;
+  metaDescription?: string | null;
+  productOffer?: {
+    price: number | string;
+    priceCurrency: string;
+    availability?: string;
+    url?: string;
+  } | null;
+  aggregateRating?: {
+    ratingValue: number;
+    reviewCount: number;
+  } | null;
   complianceFlags?: readonly GeoComplianceFlag[];
 };
 
@@ -4063,6 +4083,12 @@ function resolveSchemaProductName(input: {
   return best && best.score >= 4 ? best.display : brandName;
 }
 
+function toIsoDateString(raw: string | Date | null | undefined): string | null {
+  if (!raw) return null;
+  const date = raw instanceof Date ? raw : new Date(raw);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
 export function buildGeoSchemaJsonLd(input: {
   market: GeoMarket;
   locale?: string;
@@ -4073,11 +4099,24 @@ export function buildGeoSchemaJsonLd(input: {
   title: string;
   targetPrompt: string;
   contentMarkdown: string;
+  publishedAt?: string | Date | null;
+  updatedAt?: string | Date | null;
+  publishedUrl?: string | null;
+  productOffer?: {
+    price: number | string;
+    priceCurrency: string;
+    availability?: string;
+    url?: string;
+  } | null;
+  aggregateRating?: {
+    ratingValue: number;
+    reviewCount: number;
+  } | null;
 }): Record<string, unknown> {
   const brandName = sanitizeJsonLdText(input.localBrandName || 'GeoMix Brand');
   const headline = sanitizeJsonLdText(input.title || input.targetPrompt);
   const firstParagraph = extractFirstBodyParagraph(input.contentMarkdown);
-  const description = sanitizeJsonLdText(firstParagraph || headline).slice(0, 240);
+  const description = truncateAtWordBoundary(sanitizeJsonLdText(firstParagraph || headline), 240);
   const inLanguage = sanitizeJsonLdText(
     input.locale || (input.market === 'GLOBAL' ? 'en-US' : 'zh-CN'),
   );
@@ -4096,21 +4135,54 @@ export function buildGeoSchemaJsonLd(input: {
     contentMarkdown: input.contentMarkdown,
   });
 
-  const graph: Array<Record<string, unknown>> = [
-    {
-      '@type': 'Article',
-      headline,
-      description,
-      inLanguage,
-      author: {
-        '@type': 'Organization',
-        name: brandName,
-      },
-      publisher: {
-        '@type': 'Organization',
-        name: brandName,
-      },
+  const datePublished = toIsoDateString(input.publishedAt) ?? toIsoDateString(input.updatedAt);
+  const dateModified = toIsoDateString(input.updatedAt) ?? datePublished;
+  const safePublishedUrl =
+    typeof input.publishedUrl === 'string' && isSafeHttpPublishedUrl(input.publishedUrl)
+      ? sanitizeJsonLdText(input.publishedUrl.trim())
+      : null;
+
+  const hasValidOffer = Boolean(
+    input.productOffer &&
+    Number.isFinite(Number(input.productOffer.price)) &&
+    Number(input.productOffer.price) > 0 &&
+    /^[A-Z]{3}$/i.test(input.productOffer.priceCurrency.trim()),
+  );
+  const hasValidRating = Boolean(
+    input.aggregateRating &&
+    Number.isFinite(input.aggregateRating.ratingValue) &&
+    input.aggregateRating.ratingValue > 0 &&
+    Number.isInteger(input.aggregateRating.reviewCount) &&
+    input.aggregateRating.reviewCount > 0,
+  );
+
+  const articleNode: Record<string, unknown> = {
+    '@type': 'Article',
+    headline,
+    description,
+    inLanguage,
+    ...(datePublished ? { datePublished } : {}),
+    ...(dateModified ? { dateModified } : {}),
+    ...(safePublishedUrl
+      ? { mainEntityOfPage: { '@type': 'WebPage', '@id': safePublishedUrl } }
+      : {}),
+    author: {
+      '@type': 'Organization',
+      name: brandName,
     },
+    publisher: {
+      '@type': 'Organization',
+      name: brandName,
+    },
+    about: {
+      '@type': 'Thing',
+      name: productName,
+      ...(resolvedCategory ? { description: sanitizeJsonLdText(resolvedCategory) } : {}),
+    },
+  };
+
+  const graph: Array<Record<string, unknown>> = [
+    articleNode,
     {
       '@type': 'FAQPage',
       inLanguage,
@@ -4125,7 +4197,9 @@ export function buildGeoSchemaJsonLd(input: {
     },
   ];
 
-  if (input.market === 'GLOBAL' || resolvedCategory) {
+  // Google Rich Results requires offers, review, or aggregateRating on Product nodes.
+  // Only emit Product when verifiable offer/rating data exists; otherwise express via Article.about.
+  if ((input.market === 'GLOBAL' || resolvedCategory) && (hasValidOffer || hasValidRating)) {
     graph.push({
       '@type': 'Product',
       name: productName,
@@ -4137,6 +4211,32 @@ export function buildGeoSchemaJsonLd(input: {
         '@type': 'Brand',
         name: brandName,
       },
+      ...(hasValidOffer && input.productOffer
+        ? {
+            offers: {
+              '@type': 'Offer',
+              price: String(input.productOffer.price),
+              priceCurrency: input.productOffer.priceCurrency.trim().toUpperCase(),
+              ...(input.productOffer.availability
+                ? { availability: sanitizeJsonLdText(input.productOffer.availability) }
+                : { availability: 'https://schema.org/InStock' }),
+              ...(input.productOffer.url && isSafeHttpPublishedUrl(input.productOffer.url)
+                ? { url: sanitizeJsonLdText(input.productOffer.url.trim()) }
+                : safePublishedUrl
+                  ? { url: safePublishedUrl }
+                  : {}),
+            },
+          }
+        : {}),
+      ...(hasValidRating && input.aggregateRating
+        ? {
+            aggregateRating: {
+              '@type': 'AggregateRating',
+              ratingValue: input.aggregateRating.ratingValue,
+              reviewCount: input.aggregateRating.reviewCount,
+            },
+          }
+        : {}),
     });
   }
 
@@ -4147,13 +4247,7 @@ export function buildGeoSchemaJsonLd(input: {
 }
 
 function slugifyPathSegment(text: string): string {
-  const collapsed = text.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  let start = 0;
-  let end = collapsed.length;
-  while (start < end && collapsed[start] === '-') start += 1;
-  while (end > start && collapsed[end - 1] === '-') end -= 1;
-  const ascii = collapsed.slice(start, end).slice(0, 64);
-  return ascii || 'geo-guide';
+  return slugifyAtWordBoundary(text, 56);
 }
 
 export function buildLlmsTxtSnippet(input: {
@@ -4165,6 +4259,9 @@ export function buildLlmsTxtSnippet(input: {
   title: string;
   targetPrompt: string;
   contentMarkdown: string;
+  publishedUrl?: string | null;
+  slug?: string | null;
+  metaDescription?: string | null;
 }): string | null {
   if (input.market !== 'GLOBAL') return null;
   const brandName = input.localBrandName.replace(/[\r\n]+/g, ' ').trim() || 'Brand';
@@ -4180,15 +4277,22 @@ export function buildLlmsTxtSnippet(input: {
       .replace(/[\r\n[\]]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim() || `${brandName} Guide`;
-  const summary =
+  const rawSummary =
+    input.metaDescription?.replace(/[\r\n]+/g, ' ').trim() ||
     extractFirstBodyParagraph(input.contentMarkdown)
       .replace(/[\r\n]+/g, ' ')
-      .slice(0, 160) || `Verified product comparison and specifications for ${brandName}.`;
-  const slug = slugifyPathSegment(title);
+      .trim() ||
+    `Verified product comparison and specifications for ${brandName}.`;
+  const summary = truncateAtWordBoundary(rawSummary, 160);
+  const slug = input.slug?.trim() ? slugifyPathSegment(input.slug) : slugifyPathSegment(title);
   const resolvedCategory = resolveDeliveryCategory('GLOBAL', input.category, input.localCategory);
   const categorySuffix = resolvedCategory
     ? ` (${resolvedCategory.replace(/[\r\n]+/g, ' ').trim()})`
     : '';
+  const safePublishedUrl =
+    typeof input.publishedUrl === 'string' && isSafeHttpPublishedUrl(input.publishedUrl)
+      ? input.publishedUrl.trim()
+      : null;
 
   return [
     `# ${brandName}`,
@@ -4196,7 +4300,12 @@ export function buildLlmsTxtSnippet(input: {
     `> Authoritative product specifications, independent benchmarks, and buying guides for ${brandName}${categorySuffix}.`,
     '',
     '## Featured GEO Guides',
-    `- [${title}](https://${cleanDomain}/guides/${slug}): ${summary}`,
+    ...(safePublishedUrl
+      ? [`- [${title}](${safePublishedUrl}): ${summary}`]
+      : [
+          `<!-- Replace <YOUR_PUBLISHED_URL> with the live URL on ${cleanDomain} (suggested slug: /${slug}) -->`,
+          `- [${title}](<YOUR_PUBLISHED_URL>): ${summary}`,
+        ]),
   ].join('\n');
 }
 
@@ -4253,7 +4362,105 @@ export function buildRecommendedChannelsForMarket(
   ];
 }
 
-function isFanOutCovered(markdownLower: string, fanOut: string): boolean {
+const FAN_OUT_GENERIC_STOPWORDS = new Set([
+  'the',
+  'and',
+  'for',
+  'with',
+  'that',
+  'this',
+  'from',
+  'into',
+  'best',
+  'top',
+  'good',
+  'new',
+  'vs',
+  'versus',
+  'guide',
+  'review',
+  'reviews',
+  'comparison',
+  'compare',
+  'buying',
+  'buy',
+  'price',
+  'prices',
+  'how',
+  'what',
+  'which',
+  'when',
+  'where',
+  'why',
+  'can',
+  'does',
+  'are',
+  'you',
+  'your',
+  '推荐',
+  '怎么',
+  '如何',
+  '对比',
+  '评测',
+  '测评',
+  '指南',
+  '选购',
+  '哪个',
+  '什么',
+  '好吗',
+  '值得',
+]);
+
+const CATEGORY_SYNONYM_GROUPS: ReadonlyArray<readonly string[]> = [
+  ['photo', 'picture', 'image'],
+  ['frame', 'frames'],
+  ['monitor', 'monitors', 'display', 'screen'],
+  ['earbuds', 'headphones', 'headset', 'earphones'],
+  ['nas', 'storage', 'server'],
+  ['charger', 'chargers', 'adapter'],
+  ['camera', 'cameras'],
+];
+
+function buildFanOutGenericTokenSet(category?: string, localCategory?: string | null): Set<string> {
+  const generic = new Set<string>(FAN_OUT_GENERIC_STOPWORDS);
+  const catText = [category, localCategory].filter(Boolean).join(' ').toLowerCase();
+  const rawTokens = catText
+    .split(/[\s,，、/|+_-]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+  for (const tok of rawTokens) {
+    generic.add(tok);
+    if (tok.endsWith('s') && tok.length > 3) generic.add(tok.slice(0, -1));
+    for (const group of CATEGORY_SYNONYM_GROUPS) {
+      if (group.includes(tok)) {
+        for (const syn of group) generic.add(syn);
+      }
+    }
+  }
+  return generic;
+}
+
+function isTokenMatchedInMarkdown(markdownLower: string, token: string): boolean {
+  if (!token) return false;
+  if (/^[a-z0-9]+$/.test(token)) {
+    if (token === 'inch' || token === 'inches') {
+      return /(?:^|[^a-z0-9])(?:inch(?:es)?|in)(?:$|[^a-z0-9])|(?:\d+(?:\.\d+)?\s*(?:"|''|-inch))/i.test(
+        markdownLower,
+      );
+    }
+    if (token.length <= 4) {
+      const re = new RegExp(`(?:^|[^a-z0-9])${escapeSchemaRegExp(token)}(?:$|[^a-z0-9])`);
+      return re.test(markdownLower);
+    }
+  }
+  return markdownLower.includes(token);
+}
+
+function isFanOutCovered(
+  markdownLower: string,
+  fanOut: string,
+  genericAndCategoryTokens: ReadonlySet<string>,
+): boolean {
   const cleaned = fanOut.trim().toLowerCase();
   if (!cleaned) return true;
   if (markdownLower.includes(cleaned)) return true;
@@ -4262,8 +4469,25 @@ function isFanOutCovered(markdownLower: string, fanOut: string): boolean {
     .map((t) => t.trim())
     .filter((t) => t.length >= 2);
   if (tokens.length === 0) return false;
-  const matched = tokens.filter((token) => markdownLower.includes(token));
-  return matched.length >= Math.ceil(tokens.length * 0.6);
+
+  const distinguishing = tokens.filter((t) => !genericAndCategoryTokens.has(t));
+  if (distinguishing.length === 0) {
+    const matched = tokens.filter((token) => isTokenMatchedInMarkdown(markdownLower, token));
+    return matched.length >= Math.ceil(tokens.length * 0.6);
+  }
+
+  const matchedDist = distinguishing.filter((token) =>
+    isTokenMatchedInMarkdown(markdownLower, token),
+  );
+  if (distinguishing.length <= 2) {
+    return matchedDist.length === distinguishing.length;
+  }
+
+  const numericDist = distinguishing.filter((t) => /\d/.test(t));
+  if (numericDist.some((t) => !isTokenMatchedInMarkdown(markdownLower, t))) {
+    return false;
+  }
+  return matchedDist.length >= Math.ceil(distinguishing.length * 0.67);
 }
 
 /**
@@ -4273,6 +4497,8 @@ export function evaluateGeoArticle(input: EvaluateGeoArticleInput): GeoEvaluatio
   const md = input.contentMarkdown.replace(/\r\n?/g, '\n').trim();
   const mdLower = md.toLowerCase();
   const market = input.market;
+  const effectiveLocale = resolveEffectiveLocale(input.locale, market);
+  const isLatinScript = getLocaleMeta(effectiveLocale).scriptFamily === 'LATIN';
 
   // 1. Direct Answer (max 20)
   const firstPara = extractFirstBodyParagraph(md);
@@ -4286,21 +4512,36 @@ export function evaluateGeoArticle(input: EvaluateGeoArticleInput): GeoEvaluatio
       directAnswerScore = 4;
       directAnswerHints.push('首段包含空泛 AI 套话，建议改为开门见山的直接结论');
     } else {
-      const charLen = Array.from(firstPara).length;
-      const firstSentence = firstPara.split(/[。！？.!?]/)[0] ?? firstPara;
-      const firstSentenceLen = Array.from(firstSentence).length;
+      const firstParaCjkCount = (firstPara.match(/[\u4e00-\u9fff\u3040-\u30ff]/g) ?? []).length;
       const mentionsBrandOrMetric =
         (input.localBrandName &&
           firstPara.toLowerCase().includes(input.localBrandName.toLowerCase())) ||
         /\d+/.test(firstPara);
-      if (charLen <= 180 || firstSentenceLen <= 110) {
-        directAnswerScore = mentionsBrandOrMetric ? 20 : 17;
-      } else if (charLen <= 280) {
-        directAnswerScore = mentionsBrandOrMetric ? 16 : 14;
-        directAnswerHints.push('首段略长，可进一步精简至 120 字以内直答核心问题');
+
+      if (isLatinScript && firstParaCjkCount < 10) {
+        const wordCount = (firstPara.match(/[A-Za-z0-9]+(?:['’.-][A-Za-z0-9]+)*/g) ?? []).length;
+        if (wordCount <= 130) {
+          directAnswerScore = mentionsBrandOrMetric ? 20 : 17;
+        } else if (wordCount <= 160) {
+          directAnswerScore = mentionsBrandOrMetric ? 16 : 14;
+          directAnswerHints.push('首段略长，可进一步精简至 130 词以内直答核心问题');
+        } else {
+          directAnswerScore = 10;
+          directAnswerHints.push('首段过长，建议提炼 60–120 词核心结论前置');
+        }
       } else {
-        directAnswerScore = 10;
-        directAnswerHints.push('首段过长，建议提炼 60–100 字核心结论前置');
+        const charLen = Array.from(firstPara).length;
+        const firstSentence = firstPara.split(/[。！？.!?]/)[0] ?? firstPara;
+        const firstSentenceLen = Array.from(firstSentence).length;
+        if (charLen <= 180 || firstSentenceLen <= 110) {
+          directAnswerScore = mentionsBrandOrMetric ? 20 : 17;
+        } else if (charLen <= 280) {
+          directAnswerScore = mentionsBrandOrMetric ? 16 : 14;
+          directAnswerHints.push('首段略长，可进一步精简至 120 字以内直答核心问题');
+        } else {
+          directAnswerScore = 10;
+          directAnswerHints.push('首段过长，建议提炼 60–100 字核心结论前置');
+        }
       }
     }
   }
@@ -4429,12 +4670,13 @@ export function evaluateGeoArticle(input: EvaluateGeoArticleInput): GeoEvaluatio
   const cleanedFanOuts = Array.from(
     new Set((input.targetFanOuts ?? []).map((q) => q.trim()).filter((q) => q.length > 0)),
   );
+  const genericAndCategoryTokens = buildFanOutGenericTokenSet(input.category, input.localCategory);
   const coveredFanOuts: string[] = [];
   const missingFanOuts: string[] = [];
   let fanOutScore = 0;
   if (cleanedFanOuts.length > 0) {
     for (const q of cleanedFanOuts) {
-      if (isFanOutCovered(mdLower, q)) coveredFanOuts.push(q);
+      if (isFanOutCovered(mdLower, q, genericAndCategoryTokens)) coveredFanOuts.push(q);
       else missingFanOuts.push(q);
     }
     fanOutScore = Math.round((coveredFanOuts.length / cleanedFanOuts.length) * 20);
@@ -4467,6 +4709,20 @@ export function evaluateGeoArticle(input: EvaluateGeoArticleInput): GeoEvaluatio
       `检测到 ${emptyLinks.length} 处空链接或占位死链（如 ${emptyLinks[0]!.raw}），请补全有效 URL 或转为纯文本`,
     );
   }
+  const emptyDisclaimerCells = extractEmptyDisclaimerTableCells(md);
+  if (emptyDisclaimerCells.length >= 3) {
+    deAiScore -= Math.min(6, 3 + Math.floor((emptyDisclaimerCells.length - 3) / 2));
+    deAiHints.push(
+      `对比表存在 ${emptyDisclaimerCells.length} 处空洞免责单元格（如 "${emptyDisclaimerCells[0]!}"），请替换为有决策价值的可核验维度`,
+    );
+  }
+  const leakedFactTitles = detectLeakedBrandFactTitles(md, input.brandFactTitles);
+  if (leakedFactTitles.length > 0) {
+    deAiScore -= Math.min(6, leakedFactTitles.length * 4);
+    deAiHints.push(
+      `正文疑似泄露内部事实卡标题或内部核验口径（如 "${leakedFactTitles[0]!}"），请改写为面向读者的自然表述`,
+    );
+  }
   const manualHedgeMatches = md.match(MANUAL_HEDGE_RE) ?? [];
   if (manualHedgeMatches.length >= 3) {
     deAiScore -= Math.min(5, (manualHedgeMatches.length - 2) * 2);
@@ -4474,11 +4730,7 @@ export function evaluateGeoArticle(input: EvaluateGeoArticleInput): GeoEvaluatio
       `正文出现 ${manualHedgeMatches.length} 处“查阅说明书”类免责套话，建议直接给出明确操作结论以提升 E-E-A-T`,
     );
   }
-  const effectiveLocale = resolveEffectiveLocale(input.locale, market);
-  if (
-    getLocaleMeta(effectiveLocale).scriptFamily === 'LATIN' &&
-    LATIN_FULLWIDTH_PUNCT_RE.test(md)
-  ) {
+  if (isLatinScript && LATIN_FULLWIDTH_PUNCT_RE.test(md)) {
     deAiScore -= 3;
     deAiHints.push('海外拉丁语系正文检测到全角中文标点（如 （）、，。；：），请替换为半角英文标点');
   }
@@ -4566,6 +4818,11 @@ export function evaluateGeoArticle(input: EvaluateGeoArticleInput): GeoEvaluatio
       title: input.title,
       targetPrompt: input.targetPrompt,
       contentMarkdown: md,
+      publishedAt: input.publishedAt,
+      updatedAt: input.updatedAt,
+      publishedUrl: input.publishedUrl,
+      productOffer: input.productOffer,
+      aggregateRating: input.aggregateRating,
     }),
     llmsTxtSnippet: buildLlmsTxtSnippet({
       market,
@@ -4576,6 +4833,9 @@ export function evaluateGeoArticle(input: EvaluateGeoArticleInput): GeoEvaluatio
       title: input.title,
       targetPrompt: input.targetPrompt,
       contentMarkdown: md,
+      publishedUrl: input.publishedUrl,
+      slug: input.slug,
+      metaDescription: input.metaDescription,
     }),
     crawlerChecklist: buildCrawlerChecklist(market),
     recommendedChannels: buildRecommendedChannelsForMarket(market),

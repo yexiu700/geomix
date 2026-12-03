@@ -5192,6 +5192,88 @@ input:not([class*='ant-']):hover {
   color: var(--gm-fg-2);
 }
 
+.gm-sov-fill--other {
+  background: var(--gm-fg-4);
+}
+
+.gm-vis-sov-scope-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.gm-vis-sov-cross-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--gm-radius-sm);
+  background: color-mix(in srgb, var(--gm-warning) 8%, transparent);
+  color: var(--gm-fg-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.gm-vis-sov-line-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gm-vis-sov-line-pill {
+  appearance: none;
+  border: none;
+  border-radius: var(--gm-radius-pill);
+  padding: 3px 10px;
+  background: var(--gm-surface-2);
+  color: var(--gm-fg-2);
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gm-vis-sov-line-pill:hover {
+  background: var(--gm-bg-hover);
+  color: var(--gm-fg-1);
+}
+
+.gm-vis-sov-line-pill--active {
+  background: var(--gm-selected-bg);
+  color: var(--gm-fg-1);
+  font-weight: 600;
+}
+
+.gm-vis-sov-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+
+.gm-run-ws-notice-neutral {
+  background: var(--gm-surface-2);
+  color: var(--gm-fg-2);
+}
+
+.gm-run-ws-item-tag {
+  margin-left: auto;
+}
+
+.gm-run-ws-muted {
+  color: var(--gm-fg-3);
+}
+
+.gm-brief-obs-pill-neutral {
+  background: var(--gm-surface-2);
+  color: var(--gm-fg-2);
+}
+
 .gm-vis-sentiment-box {
   display: flex;
   flex-direction: column;
@@ -7621,8 +7703,46 @@ input:not([class*='ant-']):hover {
 .gm-studio-export-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+.gm-studio-frontmatter-toggle {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-2);
+}
+
+.gm-studio-seo-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gm-studio-seo-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.gm-studio-seo-field-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gm-studio-seo-field-label {
+  font-size: var(--gm-fs-xs);
+  font-weight: 500;
+  color: var(--gm-fg-2);
+}
+
+.gm-studio-seo-counter {
+  margin-left: auto;
+  font-size: var(--gm-fs-2xs);
+  color: var(--gm-fg-3);
 }
 
 .gm-studio-code-pre {

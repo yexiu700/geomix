@@ -11,6 +11,7 @@ import {
   formatCollectorDisplayLabel,
   formatJudgeModelDisplayLabel,
   formatShanghaiDateTime,
+  isNoAiOverviewObservation,
   isSimulatedCollectorKind,
   isVisibilitySentiment,
   wholeWordPattern,
@@ -284,8 +285,15 @@ export function RunWorkspace({
     return base;
   }, [configuredCompetitors, selectedObs]);
 
+  const selectedObsIsNoAiOverview = selectedObs ? isNoAiOverviewObservation(selectedObs) : false;
+
   const selectedObsRelevance = useMemo(() => {
-    if (!selectedObs || selectedObs.status !== 'SUCCESS' || !selectedObs.answerText) {
+    if (
+      !selectedObs ||
+      selectedObs.status !== 'SUCCESS' ||
+      !selectedObs.answerText ||
+      isNoAiOverviewObservation(selectedObs)
+    ) {
       return { relevant: true, reason: null as string | null };
     }
     if (selectedObs.topicRelevant === false) {
@@ -515,12 +523,15 @@ export function RunWorkspace({
           ) : (
             filteredObservations.map((obs) => {
               const isSelected = selectedObs?.id === obs.id;
-              const hasCompHit = obs.competitorHits.some((c) => c.mentioned);
-              const dotCls = obs.brandMentioned
-                ? 'gm-run-ws-dot gm-run-ws-dot-cited'
-                : hasCompHit
-                  ? 'gm-run-ws-dot gm-run-ws-dot-comp'
-                  : 'gm-run-ws-dot gm-run-ws-dot-absent';
+              const isNoAiOverview = isNoAiOverviewObservation(obs);
+              const hasCompHit = !isNoAiOverview && obs.competitorHits.some((c) => c.mentioned);
+              const dotCls = isNoAiOverview
+                ? 'gm-run-ws-dot gm-run-ws-dot-absent'
+                : obs.brandMentioned
+                  ? 'gm-run-ws-dot gm-run-ws-dot-cited'
+                  : hasCompHit
+                    ? 'gm-run-ws-dot gm-run-ws-dot-comp'
+                    : 'gm-run-ws-dot gm-run-ws-dot-absent';
 
               return (
                 <div
@@ -551,6 +562,10 @@ export function RunWorkspace({
                     {obs.status !== 'SUCCESS' ? (
                       <span style={{ marginLeft: 'auto' }}>
                         <StatusPill kind="item" status={obs.status} />
+                      </span>
+                    ) : isNoAiOverview ? (
+                      <span className="gm-run-ws-item-tag">
+                        <SignalPill tone="absent">未触发 AI Overview</SignalPill>
                       </span>
                     ) : null}
                   </div>
@@ -584,6 +599,11 @@ export function RunWorkspace({
               <div className="gm-run-ws-meta-row">
                 <EngineChip engine={selectedObs.engine} />
                 <StatusPill kind="item" status={selectedObs.status} />
+                {selectedObsIsNoAiOverview ? (
+                  <span data-testid="obs-no-ai-overview-pill">
+                    <SignalPill tone="absent">未触发 AI Overview</SignalPill>
+                  </span>
+                ) : null}
                 {selectedObsIsSimulated ? (
                   <SignalPill tone="warning">模拟演示数据</SignalPill>
                 ) : null}
@@ -606,6 +626,20 @@ export function RunWorkspace({
                 ) : null}
               </div>
 
+              {selectedObsIsNoAiOverview ? (
+                <div
+                  className="gm-run-ws-notice gm-run-ws-notice-neutral"
+                  role="status"
+                  data-testid="obs-no-ai-overview-notice"
+                >
+                  <strong>未触发 AI Overview（不计入缺失）</strong>
+                  <span>
+                    该问句在 Google 搜索结果中未展示 AI
+                    Overview，已自动排除出提及率与缺口统计；建议换用偏科普或指南类问句再测。
+                  </span>
+                </div>
+              ) : null}
+
               {!selectedObsRelevance.relevant ? (
                 <div className="gm-run-ws-notice gm-run-ws-notice-warn" role="alert">
                   <strong>主题相关性预警：</strong>
@@ -622,7 +656,11 @@ export function RunWorkspace({
               <div className="gm-run-ws-section">
                 <div className="gm-run-ws-section-label">品牌证据段落</div>
                 <div className="gm-run-ws-evidence">
-                  {selectedObsRelevance.relevant && selectedObs.brandPassage ? (
+                  {selectedObsIsNoAiOverview ? (
+                    <span className="gm-run-ws-muted">
+                      本次查询未触发 Google AI Overview，未执行品牌提及判别且不计入品牌缺失
+                    </span>
+                  ) : selectedObsRelevance.relevant && selectedObs.brandPassage ? (
                     selectedObs.brandPassage
                   ) : (
                     <span style={{ color: 'var(--gm-fg-3)' }}>
@@ -636,6 +674,7 @@ export function RunWorkspace({
 
               {/* 4. Competitor Hits (mentioned only, with explicit empty & domain-only clarity) */}
               {(() => {
+                if (selectedObsIsNoAiOverview) return null;
                 const mentionedComps = selectedObs.competitorHits.filter((c) => c.mentioned);
                 const showSection =
                   mentionedComps.length > 0 ||

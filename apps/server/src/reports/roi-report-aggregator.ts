@@ -11,6 +11,7 @@ import {
   computeWilsonInterval,
   defaultDistributionModeForProvider,
   differenceInDifferencesSchema,
+  isNoAiOverviewObservation,
   isNoiseCitationUrl,
   isRetiredVisibilityEngine,
   isSimulatedCollectorKind,
@@ -212,6 +213,7 @@ export type RoiReportObservationInput = {
   answerText: string | null;
   brandMentioned: boolean;
   brandPosition: number | null;
+  rawMetaJson?: Prisma.JsonValue | null;
   checkedAt?: Date | null;
   createdAt: Date;
   citations: ReadonlyArray<{
@@ -584,7 +586,8 @@ export function buildGeoRoiReportSummary(
   const observations = input.observations.filter(
     (obs) =>
       (obs.status === undefined || obs.status === 'SUCCESS') &&
-      !isRetiredVisibilityEngine(obs.engine.trim()),
+      !isRetiredVisibilityEngine(obs.engine.trim()) &&
+      !isNoAiOverviewObservation(obs),
   );
 
   // ==================== 1. Overview & 2. By Engine ====================

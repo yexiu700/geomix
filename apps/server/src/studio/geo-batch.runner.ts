@@ -100,6 +100,15 @@ export class GeoBatchRunner implements GeoBatchHandler {
               select: { unitKey: true },
             })
           : [];
+      const brandMediaAssets =
+        typeof tx.brandMediaAsset?.findMany === 'function'
+          ? await tx.brandMediaAsset.findMany({
+              where: { tenantId, brandId: job.brandId },
+              select: { id: true, title: true, url: true, origin: true },
+              orderBy: { createdAt: 'desc' },
+              take: 8,
+            })
+          : [];
       return {
         job,
         terminal: false as const,
@@ -107,12 +116,13 @@ export class GeoBatchRunner implements GeoBatchHandler {
         existingArticles,
         reservation,
         releasedLogs,
+        brandMediaAssets,
       };
     });
 
     if (!loaded || loaded.terminal) return;
 
-    const { job, pref, existingArticles, reservation, releasedLogs } = loaded;
+    const { job, pref, existingArticles, reservation, releasedLogs, brandMediaAssets } = loaded;
     const market = job.brandMarket.market as GeoMarket;
     const reservationId = job.reservationId;
     const reservationShadow = reservation?.shadow ?? true;
@@ -250,6 +260,7 @@ export class GeoBatchRunner implements GeoBatchHandler {
           targetFanOuts: brief.targetFanOuts,
           factSnippets,
           matchedFactIds,
+          brandMediaAssets,
           customToneNote: pref?.customToneNote ?? null,
           customForbiddenWords: pref?.customForbiddenWords ?? [],
           recipeOverride: typeof overrideRaw === 'string' ? overrideRaw : null,
@@ -279,6 +290,9 @@ export class GeoBatchRunner implements GeoBatchHandler {
               targetFormat,
               targetLocale,
               title: generated.title,
+              seoTitle: generated.seoTitle,
+              metaDescription: generated.metaDescription,
+              slug: generated.slug,
               targetPrompt: brief.targetPrompt,
               outlineJson: outlineH2 as unknown as Prisma.InputJsonValue,
               contentMarkdown: generated.contentMarkdown,
