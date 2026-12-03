@@ -1,13 +1,15 @@
 'use client';
 
 import { SITE_NAME } from '@geomix/shared';
-import { Dropdown, Menu, type MenuProps } from 'antd';
+import { Divider, Dropdown, Menu, Segmented, type MenuProps } from 'antd';
 import Link from 'next/link';
 import { useMemo, type ReactNode } from 'react';
 import type { AccountProfile } from '../../lib/api';
 import { HOME_ROUTE, buildMenu, menuSelection } from '../../lib/routes';
 import { displayName } from '../../lib/shell-copy';
+import type { ThemePreference } from '../../lib/theme';
 import { GeoMixIcon, GeoMixLockup } from '../brand/geomix-logo';
+import { useTheme } from '../theme-provider';
 
 export type SideMenuProps = {
   activePath: string;
@@ -64,6 +66,7 @@ export function SideMenu({
 }: SideMenuProps) {
   const navItems = useMemo(() => buildMenu({ visibilityEnabled }), [visibilityEnabled]);
   const selection = menuSelection(activePath);
+  const { preference, resolvedTheme, setPreference } = useTheme();
 
   if (mobileClosed) return null;
 
@@ -105,7 +108,7 @@ export function SideMenu({
           className="gm-sider-menu"
           mode="inline"
           inlineCollapsed={false}
-          theme="dark"
+          theme={resolvedTheme}
           selectedKeys={[selection.selected]}
           items={menuItems}
           onClick={({ key }) => {
@@ -157,6 +160,32 @@ export function SideMenu({
           <Dropdown
             trigger={['click']}
             placement="topRight"
+            popupRender={(menu) => (
+              <div className="gm-account-dropdown">
+                <div
+                  className="gm-theme-menu-section"
+                  onClick={(event) => event.stopPropagation()}
+                  onKeyDown={(event) => event.stopPropagation()}
+                >
+                  <span className="gm-theme-menu-label">外观</span>
+                  <Segmented
+                    size="small"
+                    block
+                    aria-label="外观"
+                    data-testid="theme-mode-segmented"
+                    value={preference}
+                    onChange={(value) => setPreference(value as ThemePreference)}
+                    options={[
+                      { label: '深色', value: 'dark' },
+                      { label: '浅色', value: 'light' },
+                      { label: '跟随系统', value: 'system' },
+                    ]}
+                  />
+                </div>
+                <Divider className="gm-account-dropdown-divider" />
+                {menu}
+              </div>
+            )}
             menu={{
               items: [
                 { key: 'password', label: '修改密码' },

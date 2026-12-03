@@ -2,6 +2,7 @@ import { SITE_NAME } from '@geomix/shared';
 import type { Metadata } from 'next';
 import { AppProviders } from '../components/providers';
 import { getMarketingSiteUrl } from '../lib/marketing-i18n';
+import { THEME_INIT_SCRIPT } from '../lib/theme';
 import 'antd/dist/reset.css';
 import './globals.css';
 
@@ -16,6 +17,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <link
           rel="preload"
           href="/fonts/inter-latin-wght-normal.woff2"

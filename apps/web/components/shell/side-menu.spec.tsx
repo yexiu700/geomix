@@ -3,6 +3,8 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccountProfile } from '../../lib/api';
+import { THEME_STORAGE_KEY } from '../../lib/theme';
+import { ThemeProvider } from '../theme-provider';
 import { SideMenu } from './side-menu';
 
 const account: AccountProfile = {
@@ -21,6 +23,9 @@ const account: AccountProfile = {
 
 afterEach(async () => {
   cleanup();
+  window.localStorage.removeItem(THEME_STORAGE_KEY);
+  delete document.documentElement.dataset.theme;
+  document.documentElement.style.colorScheme = '';
   await act(async () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   });
@@ -185,5 +190,37 @@ describe('SideMenu (GeoMix flat 5+1 sidebar)', () => {
       />,
     );
     expect(screen.queryByRole('link', { name: '运营后台' })).toBeNull();
+  });
+
+  it('renders 3-way 外观 segmented control in account menu and switches theme & Menu light/dark class (#464)', () => {
+    const { container } = render(
+      <ThemeProvider>
+        <SideMenu
+          activePath="/home"
+          collapsed={false}
+          account={account}
+          onNavigate={vi.fn()}
+          onChangePassword={vi.fn()}
+          onLogout={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(container.querySelector('.ant-menu-dark')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '账号菜单' }));
+    const seg = screen.getByTestId('theme-mode-segmented');
+    expect(seg.textContent).toContain('深色');
+    expect(seg.textContent).toContain('浅色');
+    expect(seg.textContent).toContain('跟随系统');
+
+    fireEvent.click(screen.getByText('浅色'));
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(container.querySelector('.ant-menu-light')).toBeTruthy();
+    expect(container.querySelector('.ant-menu-dark')).toBeNull();
+
+    fireEvent.click(screen.getByText('跟随系统'));
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('system');
   });
 });

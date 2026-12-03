@@ -4,8 +4,9 @@ import { App, ConfigProvider, unstableSetRender } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { GM_ANTD_THEME } from '../lib/design-tokens';
+import { getGmAntdTheme } from '../lib/design-tokens';
 import { UxFeedbackProvider } from './crud/ux-feedback';
+import { ThemeProvider, useTheme } from './theme-provider';
 
 type ContainerWithRoot = (Element | DocumentFragment) & {
   _reactRoot?: ReturnType<typeof createRoot>;
@@ -23,12 +24,25 @@ unstableSetRender((node, container) => {
   };
 });
 
-export function AppProviders({ children }: { children: ReactNode }) {
+function ThemedAntdProviders({ children }: { children: ReactNode }) {
+  const { resolvedTheme } = useTheme();
   return (
-    <ConfigProvider locale={zhCN} theme={GM_ANTD_THEME} button={{ autoInsertSpace: false }}>
+    <ConfigProvider
+      locale={zhCN}
+      theme={getGmAntdTheme(resolvedTheme)}
+      button={{ autoInsertSpace: false }}
+    >
       <App message={{ top: 64 }}>
         <UxFeedbackProvider>{children}</UxFeedbackProvider>
       </App>
     </ConfigProvider>
+  );
+}
+
+export function AppProviders({ children }: { children: ReactNode }) {
+  return (
+    <ThemeProvider>
+      <ThemedAntdProviders>{children}</ThemedAntdProviders>
+    </ThemeProvider>
   );
 }
