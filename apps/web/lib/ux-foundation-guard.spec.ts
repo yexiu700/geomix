@@ -3,6 +3,11 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { GM_ANTD_THEME } from './design-tokens';
+import {
+  listGlobalsCssFiles,
+  listUnimportedStylePartials,
+  readBundledGlobalsCss,
+} from './test-css';
 
 const WEB_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const COMPONENTS_DIR = join(WEB_ROOT, 'components');
@@ -416,7 +421,7 @@ describe('Sonar Ink 2.0 visual-debt ratchet (#390)', () => {
   it('forbids violet/indigo hexes (#5E6AD2, #8B5CF6, #6366F1) in tokens, globals.css, and UI primitives', () => {
     const targetFiles = [
       join(WEB_ROOT, 'lib/design-tokens.ts'),
-      join(WEB_ROOT, 'app/globals.css'),
+      ...listGlobalsCssFiles(),
       ...(existsSync(uiDir) ? collectProductionSourceFiles(uiDir) : []),
     ];
     const violations: string[] = [];
@@ -430,6 +435,10 @@ describe('Sonar Ink 2.0 visual-debt ratchet (#390)', () => {
     }
 
     expect(violations).toEqual([]);
+  });
+
+  it('ensures every CSS partial under app/styles is imported by globals.css', () => {
+    expect(listUnimportedStylePartials()).toEqual([]);
   });
 
   it('enforces zero visual debt inside apps/web/components/ui/**, components/shell/**, and components/brands/**', () => {
@@ -476,7 +485,7 @@ describe('Sonar Ink 2.0 visual-debt ratchet (#390)', () => {
       expect(bytes.length).toBeGreaterThan(20_000);
     }
 
-    const globalsCss = readFileSync(join(WEB_ROOT, 'app/globals.css'), 'utf8');
+    const globalsCss = readBundledGlobalsCss();
     const layoutTsx = readFileSync(join(WEB_ROOT, 'app/layout.tsx'), 'utf8');
     for (const source of [globalsCss, layoutTsx]) {
       expect(source).not.toMatch(/fonts\.googleapis\.com|fonts\.gstatic\.com/i);
@@ -504,7 +513,7 @@ describe('Sonar Ink 2.0 visual-debt ratchet (#390)', () => {
   });
 
   it('locks console globals.css 1px solid borders and inset 1px rings <= 60 (Sonar Ink 2.0 closure #394)', () => {
-    const globalsCss = readFileSync(join(WEB_ROOT, 'app/globals.css'), 'utf8');
+    const globalsCss = readBundledGlobalsCss();
     const stripped = globalsCss.replace(/\/\*[\s\S]*?\*\//g, '');
     const solidBorderCount = (stripped.match(/1px\s+solid/g) ?? []).length;
     const insetBorderRingCount = (stripped.match(/inset\s+0\s+0\s+0\s+1px/g) ?? []).length;
@@ -598,7 +607,7 @@ function splitGlobalsCssBlocks(css: string): {
 
 describe('Theme tokenization & hardcoded-color ratchet (#464)', () => {
   it('forbids raw rgb/rgba and hex color literals in globals.css outside token blocks and @media print', () => {
-    const globalsCss = readFileSync(join(WEB_ROOT, 'app/globals.css'), 'utf8');
+    const globalsCss = readBundledGlobalsCss();
     const { tokenBlocks, printBlocks, otherCss } = splitGlobalsCssBlocks(globalsCss);
 
     expect(tokenBlocks.length).toBeGreaterThanOrEqual(1);

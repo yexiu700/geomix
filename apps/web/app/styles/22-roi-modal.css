@@ -1,0 +1,288 @@
+/* v2.2 Monthly GEO ROI Report Modal */
+.gm-roi-modal-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gm-sp-2);
+}
+
+.gm-roi-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gm-sp-4);
+  min-width: 0;
+}
+
+.gm-roi-card {
+  padding: var(--gm-sp-4);
+  border-radius: var(--gm-radius-md);
+  background: var(--gm-surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gm-sp-3);
+  min-width: 0;
+}
+
+.gm-roi-card-head,
+.gm-roi-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gm-sp-2);
+}
+
+.gm-roi-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gm-sp-3);
+  min-width: 0;
+}
+
+.gm-roi-section-title {
+  font-size: var(--gm-fs-md);
+  color: var(--gm-fg-1);
+}
+
+.gm-roi-muted {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-3);
+}
+
+.gm-roi-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--gm-sp-3);
+  min-width: 0;
+}
+
+.gm-roi-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--gm-sp-3);
+  min-width: 0;
+}
+
+.gm-roi-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gm-sp-1);
+  min-width: 0;
+}
+
+.gm-roi-field-label {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-2);
+}
+
+.gm-roi-date-input,
+.gm-roi-select {
+  width: 100%;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 var(--gm-sp-2);
+  border-radius: var(--gm-radius-sm);
+  background: var(--gm-surface-1);
+  color: var(--gm-fg-1);
+  font-size: var(--gm-fs-sm);
+  border: none;
+  box-shadow: inset 0 0 0 1px var(--gm-line-2);
+}
+
+.gm-roi-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gm-sp-2);
+  min-width: 0;
+}
+
+.gm-roi-item {
+  padding: var(--gm-sp-3);
+  border-radius: var(--gm-radius-md);
+  cursor: pointer;
+  background: var(--gm-surface-1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gm-sp-2);
+  min-width: 0;
+  transition: background-color var(--gm-dur-fast) var(--gm-ease-out);
+}
+
+.gm-roi-item:hover {
+  background: var(--gm-surface-2);
+}
+
+.gm-roi-item--selected {
+  background: var(--gm-selected-bg);
+  box-shadow: inset 0 0 0 1px var(--gm-line-strong);
+}
+
+.gm-roi-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gm-sp-1);
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.gm-roi-item-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gm-sp-2);
+}
+
+.gm-roi-item-title {
+  font-size: var(--gm-fs-sm);
+  font-weight: 600;
+  color: var(--gm-fg-1);
+  overflow-wrap: anywhere;
+}
+
+.gm-roi-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--gm-sp-3);
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-3);
+}
+
+.gm-roi-item-right {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gm-sp-2);
+  align-items: center;
+}
+
+.gm-roi-item-rate {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-sig-cited);
+}
+
+.gm-roi-detail-card {
+  padding: var(--gm-sp-4);
+  border-radius: var(--gm-radius-md);
+  background: var(--gm-surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gm-sp-3);
+  min-width: 0;
+}
+
+.gm-roi-detail-heading {
+  min-width: 0;
+}
+
+.gm-roi-detail-title {
+  font-size: var(--gm-fs-md);
+  font-weight: 600;
+  color: var(--gm-fg-1);
+  overflow-wrap: anywhere;
+}
+
+.gm-roi-detail-sub {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-3);
+  margin-top: 2px;
+}
+
+.gm-roi-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gm-sp-2);
+}
+
+.gm-roi-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--gm-sp-3);
+}
+
+.gm-roi-kpi-tile {
+  padding: var(--gm-sp-3);
+  border-radius: var(--gm-radius-sm);
+  background: var(--gm-surface-1);
+}
+
+.gm-roi-kpi-label {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-3);
+}
+
+.gm-roi-kpi-value {
+  font-size: var(--gm-fs-xl);
+  font-weight: 700;
+  color: var(--gm-fg-1);
+  margin-top: 2px;
+}
+
+.gm-roi-kpi-value--positive {
+  color: var(--gm-sig-cited);
+}
+
+.gm-roi-kpi-value--negative {
+  color: var(--gm-danger);
+}
+
+.gm-roi-kpi-value--neutral {
+  color: var(--gm-fg-2);
+}
+
+.gm-roi-kpi-sub {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-2);
+  margin-top: 2px;
+}
+
+.gm-roi-kpi-badge {
+  margin-top: var(--gm-sp-1);
+}
+
+.gm-roi-kpi-empty {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-3);
+  margin-top: 6px;
+}
+
+.gm-roi-share-box {
+  padding: var(--gm-sp-3);
+  border-radius: var(--gm-radius-sm);
+  background: color-mix(in srgb, var(--gm-sig-cited) 8%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gm-sp-2);
+  min-width: 0;
+}
+
+.gm-roi-share-title {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-sig-cited);
+  font-weight: 600;
+}
+
+.gm-roi-share-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gm-sp-2);
+  min-width: 0;
+}
+
+.gm-roi-share-code {
+  flex: 1 1 280px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: var(--gm-sp-1) var(--gm-sp-2);
+  border-radius: var(--gm-radius-xs);
+  background: var(--gm-surface-0);
+  color: var(--gm-fg-1);
+  font-size: var(--gm-fs-xs);
+}
+
+.gm-roi-share-link {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-phosphor);
+  white-space: nowrap;
+}

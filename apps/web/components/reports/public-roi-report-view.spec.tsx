@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { AUTH_ERROR, type PublicGeoRoiReportDto } from '@geomix/shared';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GatewayApiError } from '../../lib/envelope';
 import * as reportsApi from '../../lib/reports';
+import { extractCssAtRuleBlock, readBundledGlobalsCss } from '../../lib/test-css';
 import { PublicRoiReportView } from './public-roi-report-view';
 
 const CJK_REGEX = /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/;
@@ -403,12 +402,10 @@ describe('PublicRoiReportView (#372 standalone unauthenticated share page)', () 
   });
 
   it('uses Sonar Paper light theme tokens with zero hardcoded hex and preserves table pagination in @media print', async () => {
-    const css = readFileSync(resolve(__dirname, '../../app/globals.css'), 'utf8');
-    const printIdx = css.indexOf('@media print');
-    expect(printIdx).toBeGreaterThan(-1);
-    const nextSectionIdx = css.indexOf('/* === Sonar Ink 2.0 UI Primitives', printIdx);
-    expect(nextSectionIdx).toBeGreaterThan(printIdx);
-    const printBlock = css.slice(printIdx, nextSectionIdx);
+    const css = readBundledGlobalsCss();
+    const printBlock = extractCssAtRuleBlock(css, '@media print');
+    expect(printBlock).not.toBeNull();
+    if (!printBlock) return;
 
     // 1. Unified Sonar Paper light tokens and zero hardcoded Slate/hex literals in @media print
     expect(printBlock).toContain('color-scheme: light;');
