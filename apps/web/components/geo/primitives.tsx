@@ -28,10 +28,12 @@ function ColorPill({
   color,
   children,
   title,
+  dashed = false,
 }: {
   color: string;
   children: ReactNode;
   title?: string;
+  dashed?: boolean;
 }) {
   const style = {
     '--gm-pill-color': color,
@@ -40,7 +42,7 @@ function ColorPill({
     border: `1px solid color-mix(in srgb, ${color} 32%, transparent)`,
   } as CSSProperties;
   return (
-    <span className="gm-pill" title={title} style={style}>
+    <span className={dashed ? 'gm-pill gm-pill--absent' : 'gm-pill'} title={title} style={style}>
       <span className="gm-pill-dot" style={{ background: color }} aria-hidden="true" />
       <span>{children}</span>
     </span>
@@ -112,7 +114,7 @@ export function SignalPill(p: {
   title?: string;
 }): JSX.Element {
   return (
-    <ColorPill color={TONE_COLOR[p.tone]} title={p.title}>
+    <ColorPill color={TONE_COLOR[p.tone]} title={p.title} dashed={p.tone === 'absent'}>
       {p.children}
     </ColorPill>
   );

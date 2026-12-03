@@ -41,6 +41,7 @@ import { matchRoute } from '../../lib/routes';
 import { useWorkspaceStore } from '../../lib/workspace-store';
 import { BrandQuickCreateModal } from '../brands/brand-quick-create-modal';
 import { useUxFeedback } from '../crud/ux-feedback';
+import { useTheme } from '../theme-provider';
 import { Explain } from '../ui';
 import { SideMenu } from './side-menu';
 
@@ -188,6 +189,7 @@ export function ShellFrame({
   children,
 }: ShellFrameProps) {
   const feedback = useUxFeedback();
+  const { resolvedTheme, toggleTheme } = useTheme();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [announcementOpen, setAnnouncementOpen] = useState(false);
@@ -423,7 +425,7 @@ export function ShellFrame({
         collapsed={siderCollapsed}
         collapsedWidth={isMobile ? 0 : 72}
         trigger={null}
-        theme="dark"
+        theme={resolvedTheme}
       >
         <SideMenu
           activePath={activePath}
@@ -802,6 +804,8 @@ export function ShellFrame({
           onOpenCreateBrand={openCreateModal}
           onOpenEnableMarket={openEnableModal}
           onToggleMenu={toggleMenu}
+          resolvedTheme={resolvedTheme}
+          onToggleTheme={toggleTheme}
           onChangePassword={() => setPasswordOpen(true)}
           onLogout={onLogout}
         />

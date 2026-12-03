@@ -105,6 +105,10 @@ describe('geo/primitives', () => {
       expect(pill).not.toBeNull();
       expect(pill!.style.getPropertyValue('--gm-pill-color')).toBe(cssVar);
     }
+
+    render(<SignalPill tone="absent">未提及</SignalPill>);
+    const absentPill = screen.getByText('未提及').closest('.gm-pill');
+    expect(absentPill?.classList.contains('gm-pill--absent')).toBe(true);
   });
 
   it('renders SignalSkeleton variants, SignalEmpty, SignalError, and TruncText', () => {

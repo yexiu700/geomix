@@ -5,6 +5,8 @@ import { Modal } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AccountProfile } from '../../lib/api';
 import { STATIC_ROUTES, isCommandPaletteRoute, matchRoute } from '../../lib/routes';
+import type { ResolvedTheme } from '../../lib/theme';
+import { useTheme } from '../theme-provider';
 
 export type CommandPaletteProps = {
   open: boolean;
@@ -21,6 +23,8 @@ export type CommandPaletteProps = {
   onOpenCreateBrand?: () => void;
   onOpenEnableMarket?: (market: GeoMarket) => void;
   onToggleMenu: () => void;
+  resolvedTheme?: ResolvedTheme;
+  onToggleTheme?: () => void;
   onChangePassword: () => void;
   onLogout: () => void;
 };
@@ -33,6 +37,7 @@ type CommandItem = {
   title: string;
   keywords?: string;
   href?: string;
+  hint?: string;
   execute: () => void;
 };
 
@@ -53,9 +58,14 @@ export function CommandPalette({
   onOpenCreateBrand,
   onOpenEnableMarket,
   onToggleMenu,
+  resolvedTheme,
+  onToggleTheme,
   onChangePassword,
   onLogout,
 }: CommandPaletteProps) {
+  const theme = useTheme();
+  const effectiveResolvedTheme = resolvedTheme ?? theme.resolvedTheme;
+  const handleToggleTheme = onToggleTheme ?? theme.toggleTheme;
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -154,6 +164,14 @@ export function CommandPalette({
 
     const actions: CommandItem[] = [
       {
+        id: 'action:toggle-theme',
+        group: '操作',
+        title: '切换外观',
+        keywords: '外观 主题 深色 浅色 跟随系统 theme dark light system',
+        hint: effectiveResolvedTheme === 'light' ? '切至深色' : '切至浅色',
+        execute: handleToggleTheme,
+      },
+      {
         id: 'action:toggle-menu',
         group: '操作',
         title: '收起/展开菜单',
@@ -178,6 +196,8 @@ export function CommandPalette({
     activeBrandId,
     activeMarket,
     brands,
+    effectiveResolvedTheme,
+    handleToggleTheme,
     onChangePassword,
     onLogout,
     onNavigate,
@@ -329,7 +349,11 @@ export function CommandPalette({
                       }}
                     >
                       <span className="gm-clamp-1">{item.title}</span>
-                      {item.href ? <span className="gm-mono gm-cmd-href">{item.href}</span> : null}
+                      {item.href ? (
+                        <span className="gm-mono gm-cmd-href">{item.href}</span>
+                      ) : item.hint ? (
+                        <span className="gm-cmd-href">{item.hint}</span>
+                      ) : null}
                     </button>
                   );
                 })}

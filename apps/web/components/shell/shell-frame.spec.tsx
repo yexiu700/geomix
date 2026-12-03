@@ -6,6 +6,8 @@ import { useLayoutEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WalletSummary } from '../../lib/account-client';
 import type { AccountProfile } from '../../lib/api';
+import { THEME_STORAGE_KEY } from '../../lib/theme';
+import { ThemeProvider } from '../theme-provider';
 import { ShellFrame } from './shell-frame';
 
 const merchantAccount: AccountProfile = {
@@ -705,5 +707,45 @@ describe('ShellFrame (GeoMix 2.0 minimalist 5-workspace shell)', () => {
       'enable-market-allow-cjk-global-checkbox',
     )) as HTMLInputElement;
     expect(reappeared.checked).toBe(false);
+  });
+
+  it('syncs Sider light/dark theme class with ThemeProvider (#464)', () => {
+    window.localStorage.setItem(THEME_STORAGE_KEY, 'light');
+    try {
+      const { container } = render(
+        <ThemeProvider>
+          <ShellFrame
+            account={merchantAccount}
+            activePath="/home"
+            brands={[]}
+            brandsLoading={false}
+            brandsLoaded={true}
+            brandsError={null}
+            activeBrandId={null}
+            activeMarket="CN"
+            menuCollapsed={false}
+            wallet={walletStub}
+            walletLoading={false}
+            onNavigate={vi.fn()}
+            onSelectBrand={vi.fn()}
+            onSelectMarket={vi.fn()}
+            onCreateBrand={vi.fn()}
+            onEnableMarket={vi.fn()}
+            onToggleMenu={vi.fn()}
+            onLogout={vi.fn()}
+            onChangePassword={vi.fn()}
+          >
+            <div>首页</div>
+          </ShellFrame>
+        </ThemeProvider>,
+      );
+
+      expect(container.querySelector('.ant-layout-sider-light')).toBeTruthy();
+      expect(container.querySelector('.ant-layout-sider-dark')).toBeNull();
+    } finally {
+      window.localStorage.removeItem(THEME_STORAGE_KEY);
+      delete document.documentElement.dataset.theme;
+      document.documentElement.style.colorScheme = '';
+    }
   });
 });

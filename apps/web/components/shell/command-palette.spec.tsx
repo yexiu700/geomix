@@ -200,4 +200,35 @@ describe('CommandPalette (GeoMix 2.0)', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(2);
   });
+
+  it('includes 切换外观 command and invokes onToggleTheme (#464)', () => {
+    const onToggleTheme = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <CommandPalette
+        open={true}
+        onClose={onClose}
+        role="MERCHANT"
+        brands={sampleBrands}
+        activeBrandId="b-1"
+        activeMarket="CN"
+        onNavigate={vi.fn()}
+        onToggleMenu={vi.fn()}
+        resolvedTheme="dark"
+        onToggleTheme={onToggleTheme}
+        onChangePassword={vi.fn()}
+        onLogout={vi.fn()}
+      />,
+    );
+
+    const input = screen.getByRole('textbox', { name: '搜索页面或操作' });
+    fireEvent.change(input, { target: { value: '外观' } });
+    const option = screen.getByRole('option', { name: /切换外观/ });
+    expect(option.textContent).toContain('切至浅色');
+
+    fireEvent.click(option);
+    expect(onToggleTheme).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
