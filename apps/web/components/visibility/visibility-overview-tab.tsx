@@ -10,6 +10,9 @@ import type {
 } from '@geomix/shared';
 import {
   MRR_SCORE_TOOLTIP_ZH,
+  UX_GLOSSARY_TOOLTIPS,
+  UX_LOW_SAMPLE_THRESHOLD,
+  UX_TERMS,
   VISIBILITY_ENGINE_LABELS,
   VISIBILITY_SENTIMENT_LABELS,
   VISIBILITY_SENTIMENTS,
@@ -120,14 +123,28 @@ export function VisibilityOverviewTab({
       ? `#${metrics.avgPosition.toFixed(1)}`
       : '—';
 
+  const isLowSample = completedChecks > 0 && completedChecks < UX_LOW_SAMPLE_THRESHOLD;
+  const lowSampleExplain = `当前有效观测仅 ${completedChecks} 条（不足 ${UX_LOW_SAMPLE_THRESHOLD} 条），结果仅供参考，建议增加问句或引擎复测。`;
+  const mentionPctValue = metrics?.visibilityPct ?? 0;
+  const sovPctValue = metrics?.shareOfVoice.brandSharePct ?? 0;
+
   const kpiItems: KpiStripItem[] = [
     {
       key: 'mention',
       testId: 'visibility-kpi-mention',
       label: '提及率',
       value: completedChecks > 0 ? formatPct(metrics?.visibilityPct) : '—',
-      progressPct: completedChecks > 0 ? (metrics?.visibilityPct ?? 0) : undefined,
+      progressPct: completedChecks > 0 ? mentionPctValue : undefined,
       tone: 'success',
+      badge:
+        isLowSample && mentionPctValue >= 99.95
+          ? {
+              label: UX_TERMS.lowSampleTag,
+              tone: 'warning',
+              explain: lowSampleExplain,
+              testId: 'visibility-kpi-mention-low-sample',
+            }
+          : undefined,
       caption:
         completedChecks > 0
           ? `${metrics?.mentionedChecks ?? 0} / ${completedChecks} · 有效观测`
@@ -138,8 +155,17 @@ export function VisibilityOverviewTab({
       testId: 'visibility-kpi-sov',
       label: '声量',
       value: totalMentions > 0 ? formatPct(metrics?.shareOfVoice.brandSharePct) : '—',
-      progressPct: totalMentions > 0 ? (metrics?.shareOfVoice.brandSharePct ?? 0) : undefined,
+      progressPct: totalMentions > 0 ? sovPctValue : undefined,
       tone: 'active',
+      badge:
+        isLowSample && totalMentions > 0 && sovPctValue >= 99.95
+          ? {
+              label: UX_TERMS.lowSampleTag,
+              tone: 'warning',
+              explain: lowSampleExplain,
+              testId: 'visibility-kpi-sov-low-sample',
+            }
+          : undefined,
       caption:
         totalMentions > 0
           ? `${metrics?.shareOfVoice.brandMentions ?? 0} / ${totalMentions} · 总提及`
@@ -502,7 +528,17 @@ export function VisibilityOverviewTab({
                       {rankProductLineRows.map((row) => (
                         <tr key={row.productLineId ?? '__general__'}>
                           <td className="gm-vis-rank-name">
-                            <TruncText text={row.productLineName} lines={1} />
+                            {row.productLineId === null ? (
+                              <span className="gm-vis-rank-th-inline">
+                                <TruncText text={UX_TERMS.brandGeneral} lines={1} />
+                                <Explain
+                                  text={UX_GLOSSARY_TOOLTIPS.brandGeneral}
+                                  label="品牌通用说明"
+                                />
+                              </span>
+                            ) : (
+                              <TruncText text={row.productLineName} lines={1} />
+                            )}
                           </td>
                           <td className="gm-num gm-vis-rank-num">{formatPct(row.visibilityPct)}</td>
                           <td className="gm-num gm-vis-rank-num gm-vis-rank-top1">

@@ -1120,7 +1120,7 @@ export function buildProductLineBreakdown(
 
   const buckets = new Map<string, LineBucket>();
   const generalKey = '__general__';
-  const generalLabel = market === 'GLOBAL' ? 'Brand-Wide' : '品牌通用';
+  const generalLabel = '品牌通用';
 
   for (const obs of observations) {
     const rawLineId = obs.run?.productLineId ?? null;

@@ -4245,7 +4245,7 @@ export function quoteVisibilityRunPoints(
 
 export function formatVisibilityRunSubmitLabel(totalChecks: number, unitPoints: number): string {
   const quote = quoteVisibilityRunPoints(totalChecks, unitPoints);
-  return `开始监测（${quote.unitPoints}点数/次，共 ${quote.totalChecks} 次检查，预冻 ${quote.totalPoints} 点）`;
+  return `开始监测（${quote.unitPoints}点数/次，共 ${quote.totalChecks} 次检查，冻结 ${quote.totalPoints} 点）`;
 }
 
 // ===================== Profile–Keyword Brand Isolation (#218, #213) =====================

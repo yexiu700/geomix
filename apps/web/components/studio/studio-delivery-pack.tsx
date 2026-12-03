@@ -304,7 +304,8 @@ export function StudioDeliveryPack({
   const jsonLdBlock = (
     <div className="gm-studio-delivery-subblock" data-testid="delivery-jsonld-block">
       <div className="gm-studio-delivery-subhead">
-        <span className="gm-studio-section-label">Schema</span>
+        <span className="gm-studio-section-label">JSON-LD</span>
+        <Explain text="粘贴到网页源码里，帮助 AI 引擎直接读懂文章结构与产品参数。" />
         <StatusBadge tone="success">已校验</StatusBadge>
       </div>
 
@@ -345,6 +346,7 @@ export function StudioDeliveryPack({
         <div className="gm-studio-delivery-subblock" data-testid="delivery-llmstxt-block">
           <div className="gm-studio-delivery-subhead">
             <span className="gm-studio-section-label">llms.txt</span>
+            <Explain text="放到官网根目录的索引文件，告诉 AI 爬虫重点抓取哪些官方权威页面。" />
             <Button
               size="small"
               data-testid="delivery-copy-llmstxt"
@@ -360,7 +362,7 @@ export function StudioDeliveryPack({
         <div className="gm-studio-delivery-subblock" data-testid="delivery-crawler-checklist">
           <div className="gm-studio-delivery-subhead">
             <span className="gm-studio-section-label">爬虫清单</span>
-            <Explain text="AI 爬虫放行检查清单（robots.txt）：确保 GPTBot 与 PerplexityBot 等主流 AI 检索爬虫未被屏蔽。" />
+            <Explain text="网站 robots.txt 放行清单：确保 GPTBot 与 PerplexityBot 等主流 AI 爬虫未被屏蔽，可正常读取官网内容。" />
           </div>
           <div className="gm-studio-crawler-list">
             {crawlerChecklist.map((item) => (
@@ -383,7 +385,10 @@ export function StudioDeliveryPack({
     <div className="gm-studio-delivery-pack" data-testid="studio-delivery-pack">
       <div className="gm-studio-delivery-subhead">
         <span className="gm-studio-section-label">导出交付</span>
-        <Explain text="生成或选择成稿后即可一键导出 MD / HTML / .docx 与 Schema。" />
+        <Explain text="生成或选择成稿后即可一键导出 MD / HTML / .docx 与技术配置文件。" />
+      </div>
+      <div className="gm-studio-item-meta" data-testid="delivery-tech-handoff-hint">
+        技术配置（可一键复制转交开发）
       </div>
 
       {!article ? (

@@ -183,9 +183,9 @@ describe('PublishAttributionSummary (Y33 migrated from /home)', () => {
       />,
     );
 
-    expect(screen.getByTestId('publish-did-net-lift').textContent).toContain('DiD 净增益 +30.0pp');
+    expect(screen.getByTestId('publish-did-net-lift').textContent).toContain('真实提升 +30.0pp');
     expect(screen.getByTestId('publish-wilson-summary').textContent).toContain(
-      'Wilson 95% CI [39.7%, 89.2%]',
+      '可信区间 [39.7%, 89.2%]',
     );
 
     const budgetBoard = screen.getByTestId('publish-retest-budget-board');

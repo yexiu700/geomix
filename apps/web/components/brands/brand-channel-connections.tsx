@@ -396,7 +396,7 @@ export function BrandChannelConnections({
       }
       description={
         activeMarket === 'CN'
-          ? '当前市场专属连接，凭据加密存储且永不回传明文；支持微信公众号草稿箱（不自动群发）、WordPress、Webhook 等官方 L1 渠道连接。'
+          ? '当前市场专属连接，凭据加密存储且永不回传明文；支持微信公众号草稿箱（不自动群发）、WordPress、Webhook 等官网直发渠道连接。'
           : '当前市场专属连接，凭据加密存储且永不回传明文；支持 Shopify（OAuth / Custom Token）、WordPress、Webflow、Ghost、Dev.to、Hashnode、GitHub MDX 与通用签名 Webhook。'
       }
       actions={

@@ -15,6 +15,7 @@ import type { BrandsService } from '../brands/brands.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import {
   BriefsAutoGeneratorService,
+  buildBriefSynthesisMessages,
   clusterVisibilityRunCandidates,
 } from './briefs-auto-generator.service';
 import {
@@ -1923,5 +1924,69 @@ describe('BriefsAutoGeneratorService & briefs.mapper unit tests', () => {
     );
     expect(llmNonOwnedText).not.toContain('manuals.plus');
     expect(llmNonOwnedText).not.toContain('us.ktcplay.com');
+  });
+
+  it('never leaks raw internal enum codes (AUTO_GAP / TIER_1 / MISSING_FAQ) into brief LLM prompt messages (#463)', () => {
+    const baseCtx: BriefSynthesisContext = {
+      market: 'GLOBAL',
+      brandName: '声界',
+      localBrandName: 'SoundEdge',
+      category: 'Smart Home',
+      sourceType: 'AUTO_GAP',
+      priorityScore: 95,
+      targetPrompt: 'Best family wall calendar 2026',
+      sourceRunId: 'run_463',
+      sourceObservationIds: ['obs_463'],
+      sourceCitationUrl: null,
+      competitorFocus: ['Skylight'],
+      targetFanOuts: ['wall calendar comparison'],
+      observations: [],
+      citations: [],
+      matchedFacts: [],
+      presentFactSlots: new Set(),
+    };
+
+    const autoGapMessages = buildBriefSynthesisMessages(baseCtx, false);
+    const autoGapAll = autoGapMessages.map((m) => m.content).join('\n');
+    expect(autoGapAll).toContain('竞品霸榜缺口');
+    expect(autoGapAll).not.toContain('AUTO_GAP');
+    expect(autoGapAll).not.toContain('NEAR_MISS_BOOST');
+    expect(autoGapAll).not.toContain('LOW_RANK');
+    expect(autoGapAll).not.toContain('FANOUT_CLUSTER');
+
+    const nearMissMessages = buildBriefSynthesisMessages(
+      {
+        ...baseCtx,
+        sourceType: 'NEAR_MISS_BOOST',
+        nearMiss: {
+          tier: 'OPENED_NOT_CITED',
+          diagnosis: {
+            fetched: true,
+            fetchStatus: 'OK',
+            pageTitle: 'SoundEdge Calendar',
+            hasDirectAnswer: false,
+            hasComparisonTable: false,
+            hasFaqSection: false,
+            hasStructuredJsonLd: false,
+            jsonLdTypes: [],
+            brandMentionedOnPage: true,
+            coveredFactCount: 1,
+            totalFactCount: 3,
+            missingGaps: ['MISSING_DIRECT_ANSWER', 'MISSING_FAQ_OR_SCHEMA'],
+            existingHeadings: ['Overview'],
+            extractedExcerpt: 'SoundEdge wall calendar overview.',
+          },
+        },
+      },
+      false,
+    );
+    const nearMissText = nearMissMessages.map((m) => m.content).join('\n');
+    expect(nearMissText).toContain('差一步被引用补强');
+    expect(nearMissText).toContain('AI 点开未引用');
+    expect(nearMissText).toContain('首段直答缺失');
+    expect(nearMissText).not.toContain('OPENED_NOT_CITED');
+    expect(nearMissText).not.toContain('MISSING_FAQ_OR_SCHEMA');
+    expect(nearMissText).not.toContain('MISSING_DIRECT_ANSWER');
+    expect(nearMissText).not.toContain('NEAR_MISS_BOOST');
   });
 });

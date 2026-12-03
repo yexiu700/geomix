@@ -1630,7 +1630,7 @@ export function PublishWorkspace(): JSX.Element {
           )}
 
           <div className="gm-studio-text-secondary">
-            预计预冻 <strong className="gm-num">{retestEstimatedPoints}</strong> 点（
+            预计冻结 <strong className="gm-num">{retestEstimatedPoints}</strong> 点（
             <span className="gm-num">{validRetestCheckedEngines.length}</span> 引擎 ×{' '}
             <span className="gm-num">{VISIBILITY_DEFAULT_UNIT_POINTS}</span> 点/次）
           </div>

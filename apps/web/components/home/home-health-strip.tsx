@@ -1,6 +1,11 @@
 'use client';
 
-import type { ActionHomeResponse, GeoMarket } from '@geomix/shared';
+import {
+  UX_LOW_SAMPLE_THRESHOLD,
+  UX_TERMS,
+  type ActionHomeResponse,
+  type GeoMarket,
+} from '@geomix/shared';
 import type { JSX } from 'react';
 import { formatPct } from '../../lib/design-tokens';
 import { Explain, KpiStrip, StatusBadge, type KpiStripItem } from '../ui';
@@ -42,6 +47,8 @@ export function HomeHealthStrip({ activeMarket, health }: HomeHealthStripProps):
   const hasTop1 = typeof health.top1RatePct === 'number' && Number.isFinite(health.top1RatePct);
   const top1Pct = hasTop1 ? health.top1RatePct! : 0;
   const hasAvgPosition = health.avgPosition !== null && Number.isFinite(health.avgPosition);
+  const isLowSample = completedChecks > 0 && completedChecks < UX_LOW_SAMPLE_THRESHOLD;
+  const lowSampleExplain = `当前有效观测仅 ${completedChecks} 条（不足 ${UX_LOW_SAMPLE_THRESHOLD} 条），结果仅供参考，建议增加问句或引擎复测。`;
 
   const items: KpiStripItem[] = [
     {
@@ -51,6 +58,15 @@ export function HomeHealthStrip({ activeMarket, health }: HomeHealthStripProps):
       value: formatPct(mentionPct),
       progressPct: mentionPct,
       tone: 'accent',
+      badge:
+        isLowSample && mentionPct >= 99.95
+          ? {
+              label: UX_TERMS.lowSampleTag,
+              tone: 'warning',
+              explain: lowSampleExplain,
+              testId: 'home-kpi-mention-low-sample',
+            }
+          : undefined,
       caption: `近 ${health.days} 天 · ${engineScopeLabel}`,
     },
     {
@@ -60,6 +76,15 @@ export function HomeHealthStrip({ activeMarket, health }: HomeHealthStripProps):
       value: formatPct(sovPct),
       progressPct: sovPct,
       tone: 'active',
+      badge:
+        isLowSample && sovPct >= 99.95
+          ? {
+              label: UX_TERMS.lowSampleTag,
+              tone: 'warning',
+              explain: lowSampleExplain,
+              testId: 'home-kpi-sov-low-sample',
+            }
+          : undefined,
       caption: '本品牌 vs 竞品总声量',
     },
     {

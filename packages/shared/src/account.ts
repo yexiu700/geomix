@@ -241,7 +241,7 @@ export function buildRightsCards(input: RightsInput): RightsCard[] {
     ratio('QUESTION', '写作意见'),
     {
       key: 'INCLUDED',
-      label: '已收录',
+      label: 'AI 提及',
       text: String(input.included),
       used: String(input.included),
     },

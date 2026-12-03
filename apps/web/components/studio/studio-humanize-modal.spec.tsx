@@ -90,6 +90,7 @@ describe('Studio AI-Taste & Humanizer UI', () => {
     );
 
     expect(screen.getByTestId('geo-score-value').textContent).toBe('88');
+    expect(screen.getByTestId('geo-score-status-badge').textContent).toBe('待补全');
     expect(screen.getByTestId('studio-naturalness-card')).toBeTruthy();
     expect(screen.getByTestId('studio-naturalness-score').textContent).toBe(
       String(expectedAi.naturalness),
@@ -98,8 +99,8 @@ describe('Studio AI-Taste & Humanizer UI', () => {
 
     rerender(
       <StudioRightPane
-        activeMarket="CN"
-        article={article}
+        activeMarket="GLOBAL"
+        article={{ ...article, market: 'GLOBAL', targetLocale: 'en-US' }}
         draftMarkdown={cleanDraft}
         brandFacts={[]}
         matchedFactIds={[]}
@@ -109,6 +110,9 @@ describe('Studio AI-Taste & Humanizer UI', () => {
     );
 
     expect(screen.getByTestId('geo-score-value').textContent).toBe('88');
+    expect(screen.getByTestId('geo-score-status-badge').textContent).toBe('就绪');
+    expect(document.body.textContent).toContain('海外合规');
+    expect(document.body.textContent).not.toContain('FTC 客观轨');
     expect(screen.getByTestId('studio-naturalness-score').textContent).toBe(
       String(expectedClean.naturalness),
     );

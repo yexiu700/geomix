@@ -1034,7 +1034,7 @@ describe('StudioDistributionDrawer (M6A #354)', () => {
     await waitFor(() => {
       expect(onPublishRecordsSynced).toHaveBeenCalledWith(GLOBAL_ARTICLE.id);
       expect(notifySuccessMock).toHaveBeenCalledWith(
-        '已上线发布，已自动同步至发布记录并排期 T+7/14/30 复测',
+        '已上线发布，已自动同步至发布记录并开启定时复测',
       );
       expect(notifyErrorMock).toHaveBeenCalledWith('HTTP 401 Invalid WordPress App Password');
       expect(capturedPollingEnabled).toBe(false);

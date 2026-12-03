@@ -2,6 +2,8 @@
 
 import {
   RETEST_SCHEDULE_STATUS_LABELS,
+  UX_GLOSSARY_TOOLTIPS,
+  UX_TERMS,
   formatShanghaiDate,
   type ActionHomeResponse,
   type ConfidenceLevel,
@@ -97,7 +99,8 @@ function renderCitationCell(row: DistributionChannelAttributionItem): JSX.Elemen
         {wilson ? (
           <div className="gm-home-dist-wilson" data-testid={`channel-wilson-ci-${row.channel}`}>
             <span className="gm-num gm-home-nowrap">
-              95% CI [{(wilson.lower * 100).toFixed(1)}%, {(wilson.upper * 100).toFixed(1)}%]
+              {UX_TERMS.confidenceInterval} [{(wilson.lower * 100).toFixed(1)}%,{' '}
+              {(wilson.upper * 100).toFixed(1)}%]
             </span>
             <StatusBadge
               tone={CONFIDENCE_TONE[wilson.confidenceLevel]}
@@ -349,8 +352,9 @@ export function PublishAttributionSummary({
                     data-testid="publish-did-net-lift"
                     className={`gm-num gm-home-did-lift gm-home-did-lift--${didSummary.direction.toLowerCase()}`}
                   >
-                    DiD 净增益 {formatDidPp(didSummary.netLift)}
+                    {UX_TERMS.netLift} {formatDidPp(didSummary.netLift)}
                   </span>
+                  <Explain text={UX_GLOSSARY_TOOLTIPS.netLift} label="真实提升说明" />
                   <span className="gm-num gm-home-did-meta">
                     处理组 Δ {formatDidPp(didSummary.treatmentDelta)} · 对照组 Δ{' '}
                     {formatDidPp(didSummary.controlDelta)}（{didSummary.count} 次对照复测）
@@ -360,10 +364,11 @@ export function PublishAttributionSummary({
               {latestCompletedWilson ? (
                 <span className="gm-home-did-wilson" data-testid="publish-wilson-summary">
                   <span className="gm-num gm-home-did-meta">
-                    Wilson 95% CI [{(latestCompletedWilson.lower * 100).toFixed(1)}%,{' '}
-                    {(latestCompletedWilson.upper * 100).toFixed(1)}%]（n=
+                    {UX_TERMS.confidenceInterval} [{(latestCompletedWilson.lower * 100).toFixed(1)}
+                    %, {(latestCompletedWilson.upper * 100).toFixed(1)}%]（n=
                     {latestCompletedWilson.trials}）
                   </span>
+                  <Explain text={UX_GLOSSARY_TOOLTIPS.confidenceInterval} label="可信区间说明" />
                   <StatusBadge
                     tone={CONFIDENCE_TONE[latestCompletedWilson.confidenceLevel]}
                     label={CONFIDENCE_LABELS[latestCompletedWilson.confidenceLevel]}
@@ -371,7 +376,7 @@ export function PublishAttributionSummary({
                 </span>
               ) : null}
               {hasLowSampleWarning ? (
-                <Explain text="当前样本量较少（n<5），建议在复测中开启 3× 采样以收窄置信区间。" />
+                <Explain text="当前样本量较少（n<5），建议在复测中开启 3× 采样以收窄可信区间。" />
               ) : null}
             </div>
           </div>

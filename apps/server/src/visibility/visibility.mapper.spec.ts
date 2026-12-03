@@ -1054,5 +1054,41 @@ describe('visibility.mapper', () => {
       expect(presented.citations[0]?.domain).toBe('auroranas.example.com');
       expect(presented.citations[0]?.sourceKind).toBe('OWNED');
     });
+
+    it('labels unassigned productLineId=null observations as 品牌通用 even on GLOBAL market (#463)', () => {
+      const now = new Date('2026-11-20T08:00:00.000Z');
+      const obs: OverviewObservationRow = {
+        id: 'obs_global_general',
+        brandMarketId: 'bm_global',
+        engine: 'chatgpt',
+        status: 'SUCCESS',
+        promptText: 'Best quiet 4-bay NAS 2026',
+        answerText: 'AuroraNAS offers whisper-quiet home storage.',
+        brandMentioned: true,
+        brandPosition: 1,
+        brandSentiment: 'positive',
+        competitorHits: [],
+        checkedAt: now,
+        createdAt: now,
+        citations: [],
+        run: { productLineId: null },
+      };
+
+      const rows = buildProductLineBreakdown(
+        [obs],
+        [{ id: 'pl_nas', name: '4-Bay NAS', localNamesJson: { GLOBAL: '4-Bay NAS' } }],
+        'GLOBAL',
+        {
+          localBrandName: 'AuroraNAS',
+          aliases: [],
+          competitors: [],
+        },
+      );
+
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.productLineId).toBeNull();
+      expect(rows[0]?.productLineName).toBe('品牌通用');
+      expect(rows[0]?.productLineName).not.toBe('Brand-Wide');
+    });
   });
 });

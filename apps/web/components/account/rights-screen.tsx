@@ -1,5 +1,6 @@
 'use client';
 
+import { UX_GLOSSARY_TOOLTIPS } from '@geomix/shared';
 import { Alert, Button, Typography } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccountApiError, httpRights, type RightsView } from '../../lib/account-client';
@@ -83,7 +84,12 @@ export function RightsScreen({
         <div className="gm-rights">
           {(view?.cards ?? []).map((card) => (
             <article key={card.key} className="gm-right-card" aria-label={card.label}>
-              <div className="label">{card.label}</div>
+              <div className="label gm-studio-explain-row">
+                <span>{card.label}</span>
+                {card.key === 'INCLUDED' ? (
+                  <Explain text={UX_GLOSSARY_TOOLTIPS.aiMentions} label="AI 提及说明" />
+                ) : null}
+              </div>
               <div className="value">{card.text}</div>
             </article>
           ))}

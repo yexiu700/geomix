@@ -706,7 +706,7 @@ describe('visibility Zod schemas and query parsers', () => {
       unitPoints: 2,
       totalPoints: 12,
     });
-    expect(formatVisibilityRunSubmitLabel(6, 2)).toContain('预冻 12 点');
+    expect(formatVisibilityRunSubmitLabel(6, 2)).toContain('冻结 12 点');
 
     expect(parseVisibilityRunListQuery({ page: '2', pageSize: '50', status: 'RUNNING' })).toEqual({
       page: 2,

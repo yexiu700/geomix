@@ -184,7 +184,7 @@ describe('GeoMix /account 3-tab screens & cold-load zero-flicker (PR8 Y36-Y39)',
     expect(await screen.findByText('管理员充值')).toBeTruthy();
     expect(screen.getByText('+500')).toBeTruthy();
     expect(screen.getByText('0（原价 10）')).toBeTruthy();
-    expect(screen.getByText('解冻 2 点')).toBeTruthy();
+    expect(screen.getByText('退回 2 点')).toBeTruthy();
     expect(screen.getByText('1,400 点')).toBeTruthy();
     expect(screen.getByText('免费体验期')).toBeTruthy();
     expect(screen.getByText('2026-11-16 10:00:00')).toBeTruthy();

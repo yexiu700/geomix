@@ -561,7 +561,7 @@ export function VisibilityWorkspace(): JSX.Element {
         setOpportunities(res);
       } catch (err) {
         if (ctrl.signal.aborted || isAbortError(err) || seq !== contextSeqRef.current) return;
-        setOpportunitiesError(extractErrorMessage(err, '加载搜索拆解词与缺口失败'));
+        setOpportunitiesError(extractErrorMessage(err, '加载追问词与缺口失败'));
       } finally {
         if (!ctrl.signal.aborted && seq === contextSeqRef.current) {
           setOpportunitiesLoading(false);
@@ -603,7 +603,7 @@ export function VisibilityWorkspace(): JSX.Element {
         setNearMiss(res);
       } catch (err) {
         if (ctrl.signal.aborted || isAbortError(err) || seq !== contextSeqRef.current) return;
-        setNearMissError(extractErrorMessage(err, '加载差一步被引用（Near-Miss）机会失败'));
+        setNearMissError(extractErrorMessage(err, '加载候补机会失败'));
       } finally {
         if (!ctrl.signal.aborted && seq === contextSeqRef.current) {
           setNearMissLoading(false);

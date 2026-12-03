@@ -381,14 +381,16 @@ export function PointsScreen({
               width: 136,
               render: (_value, row) => {
                 const isPreholdRelease =
-                  row.delta === 0 && row.listPrice > 0 && row.title.includes('退还预扣');
+                  row.delta === 0 &&
+                  row.listPrice > 0 &&
+                  (row.title.includes('退还预扣') || row.title.includes('退回'));
                 if (isPreholdRelease) {
                   return (
                     <span className="gm-num gm-studio-explain-row">
-                      <span>{`解冻 ${row.listPrice} 点`}</span>
+                      <span>{`退回 ${row.listPrice} 点`}</span>
                       <Explain
-                        text={`原预扣 ${row.listPrice} 点未结算，已自动释放冻结额度，账户总余额不变。`}
-                        label="解冻说明"
+                        text={`原冻结 ${row.listPrice} 点未产生实扣，已自动退回冻结额度，账户总余额不变。`}
+                        label="退回说明"
                       />
                     </span>
                   );

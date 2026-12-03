@@ -151,7 +151,7 @@ describe('HomeDistributionSummary (Y33 compact strip)', () => {
     expect(text).toContain('异常 1');
     expect(screen.getByTestId('home-retest-budget-summary').textContent).toContain('预算 60/60 点');
     expect(text).toContain('达上限 (2)');
-    expect(screen.getByTestId('home-did-compact').textContent).toContain('DiD +30.0pp');
+    expect(screen.getByTestId('home-did-compact').textContent).toContain('真实提升 +30.0pp');
     expect(text).not.toContain('NaN');
     expect(screen.queryByTestId('home-upcoming-retests')).toBeNull();
     expect(screen.queryByTestId('home-channel-attribution')).toBeNull();

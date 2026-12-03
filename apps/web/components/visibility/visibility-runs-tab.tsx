@@ -558,8 +558,8 @@ export function VisibilityRunsTab(props: VisibilityRunsTabProps): JSX.Element {
             <Explain
               text={
                 estimatedPoints > 0
-                  ? `预计预冻 ${estimatedPoints} 点（${promptCount} 问 × ${checkedCount} 引擎 × ${unitPrice} 点/次；超时或未上线项自动全额退还）`
-                  : `按有效观测计费：${unitPrice} 点/次（未触发观测不扣费；超时或未上线项自动全额退还）`
+                  ? `预计冻结 ${estimatedPoints} 点（${promptCount} 问 × ${checkedCount} 引擎 × ${unitPrice} 点/次；超时或未上线项自动全额退回）`
+                  : `按有效观测计费：${unitPrice} 点/次（未触发观测不扣费；超时或未上线项自动全额退回）`
               }
             />
           </div>

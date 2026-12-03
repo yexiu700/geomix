@@ -69,7 +69,7 @@ export function HomeDistributionSummary({
     didValues.length > 0 ? didValues.reduce((sum, v) => sum + v, 0) / didValues.length : null;
   const didLabel =
     avgDidLift !== null && Number.isFinite(avgDidLift)
-      ? `DiD ${avgDidLift > 0 ? '+' : ''}${(avgDidLift * 100).toFixed(1)}pp`
+      ? `真实提升 ${avgDidLift > 0 ? '+' : ''}${(avgDidLift * 100).toFixed(1)}pp`
       : null;
 
   if (
@@ -91,7 +91,7 @@ export function HomeDistributionSummary({
       <div className="gm-home-did-main">
         <span className="gm-home-did-title">分发追踪</span>
         <Explain
-          text="完整 DiD 归因、月度复测预算、待执行复测计划与渠道归因表已收纳至发布中心追踪页。"
+          text="完整真实提升归因、月度复测预算、待执行复测计划与渠道归因表已收纳至发布中心追踪页。"
           label="分发追踪说明"
         />
         <div className="gm-home-did-meta">

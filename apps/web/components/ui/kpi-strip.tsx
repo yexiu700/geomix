@@ -3,9 +3,16 @@
 import type { KeyboardEvent, ReactNode } from 'react';
 import { shouldCollapseToExplain } from '../../lib/copy-length';
 import { Explain } from './explain';
-import type { StatusTone } from './status-badge';
+import { StatusBadge, type StatusTone } from './status-badge';
 
 export type KpiStripTone = StatusTone | 'accent';
+
+export type KpiStripItemBadge = {
+  label: string;
+  tone?: StatusTone;
+  explain?: string;
+  testId?: string;
+};
 
 export type KpiStripItem = {
   key: string;
@@ -15,6 +22,7 @@ export type KpiStripItem = {
   subtext?: ReactNode;
   progressPct?: number | null;
   tone?: KpiStripTone;
+  badge?: KpiStripItemBadge;
   testId?: string;
   onClick?: () => void;
 };
@@ -129,6 +137,17 @@ export function KpiStrip({
           >
             <div className="gm-ui-kpi-label-row">
               <span className="gm-ui-kpi-label">{item.label}</span>
+              {item.badge ? (
+                <StatusBadge
+                  tone={item.badge.tone ?? 'warning'}
+                  size="sm"
+                  label={item.badge.label}
+                  data-testid={item.badge.testId}
+                />
+              ) : null}
+              {item.badge?.explain ? (
+                <Explain text={item.badge.explain} label={`${item.badge.label}说明`} />
+              ) : null}
               {collapseCaption ? <Explain text={caption} /> : null}
             </div>
             <span className={valueClasses}>{displayValue}</span>

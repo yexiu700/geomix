@@ -447,7 +447,7 @@ export function GeoBriefDrawer({
 
               {brief.targetFanOuts.length > 0 ? (
                 <div className="gm-brief-chip-group">
-                  <span className="gm-brief-meta-label">目标搜索拆解词：</span>
+                  <span className="gm-brief-meta-label">目标追问词：</span>
                   {brief.targetFanOuts.map((term) => (
                     <Tag key={term}>{term}</Tag>
                   ))}

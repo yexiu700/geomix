@@ -5,6 +5,7 @@ import {
   BRAND_FACT_FULL_INJECT_MAX,
   BRAND_FACT_SLOT_LABELS,
   BRAND_TRUTH_CHECKBOX_LABEL,
+  UX_GLOSSARY_TOOLTIPS,
   formatShanghaiDateTime,
   requiresBrandFactVectorIndex,
   resolveProductLineDisplayLabel,
@@ -471,7 +472,10 @@ export function BrandFactsSection({
           ) : needsVectorIndex && anyReady ? (
             <StatusBadge tone="success" label={FACT_INDEX_STATUS_SHORT.READY} />
           ) : (
-            <StatusBadge tone="success" label={FACT_INDEX_STATUS_SHORT.NONE} />
+            <>
+              <StatusBadge tone="success" label={FACT_INDEX_STATUS_SHORT.NONE} />
+              <Explain text={UX_GLOSSARY_TOOLTIPS.fullTextFactInject} label="全文直用说明" />
+            </>
           )}
         </span>
       }
@@ -518,7 +522,7 @@ export function BrandFactsSection({
                   </span>
                 </div>
                 <p className="gm-brand-fact-index-banner-fallback">
-                  写作安全降级中：系统已按槽位优先级保底截断直注（上限{' '}
+                  写作安全降级中：系统已按槽位优先级保底截断并全文直用（上限{' '}
                   {BRAND_FACT_FULL_INJECT_MAX.toLocaleString()}{' '}
                   字），写作任务不会跳过品牌事实或中断。
                 </p>
