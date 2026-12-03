@@ -48,7 +48,6 @@ export const PRISMA_BASE_ALLOWLIST: Readonly<Record<string, PrismaBaseAllowance>
   'brands/brands.service.ts': { category: 'billing', direct: 0, txOrRaw: 1 },
   'briefs/briefs-auto-generator.service.ts': { category: 'worker', direct: 1, txOrRaw: 1 },
   'common/test-db.ts': { category: 'test-support', direct: 5, txOrRaw: 0 },
-  'dashboard/dashboard.service.ts': { category: 'merchant-debt', direct: 2, txOrRaw: 0 },
   'distribution/crawl-probe.service.ts': { category: 'worker', direct: 1, txOrRaw: 0 },
   'distribution/public-pr-packet.service.ts': { category: 'public', direct: 1, txOrRaw: 0 },
   'distribution/retest-scheduler.service.ts': { category: 'worker', direct: 2, txOrRaw: 0 },

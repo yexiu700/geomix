@@ -81,7 +81,6 @@ geomix/
 ├─ packages/
 │  ├─ shared/              # @geomix/shared — cross-app contracts, Zod schemas, GEO/billing/queue/time/UX logic
 │  ├─ db/                  # @geomix/db — Prisma schema (31 models), 14 migrations, idempotent seed & tenant scope
-│  ├─ prompts/             # @geomix/prompts — retained standalone v1 prompt package (no runtime downstream deps)
 │  └─ config/              # @geomix/config — shared ESLint & TypeScript configs
 ├─ e2e/                    # Playwright full-stack E2E suite (baseline + e2e/v2 4-tier & Tier 5 adversarial)
 ├─ scripts/                # Staging deploy, backup, restore & root env loader scripts

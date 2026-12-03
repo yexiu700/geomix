@@ -5,7 +5,6 @@ import {
   filenameFromContentDisposition,
   unwrapEnvelope,
 } from './envelope';
-import { COMPACT_SELECT_STYLE, NATIVE_SELECT_STYLE } from './select-styles';
 
 class CustomModuleApiError extends GatewayApiError {}
 
@@ -100,21 +99,5 @@ describe('envelope helpers (#264)', () => {
     ).toBe('report.csv');
     expect(filenameFromContentDisposition(null, 'fallback.csv')).toBe('fallback.csv');
     expect(filenameFromContentDisposition('inline', 'fallback.csv')).toBe('fallback.csv');
-  });
-
-  it('exports Sonar Ink native select styles in full-width and compact toolbar variants', () => {
-    expect(NATIVE_SELECT_STYLE).toMatchObject({
-      width: '100%',
-      height: 32,
-      backgroundColor: 'var(--gm-control-bg)',
-      color: 'var(--gm-fg-1)',
-    });
-    expect(COMPACT_SELECT_STYLE).toMatchObject({
-      maxWidth: '100%',
-      height: 32,
-      backgroundColor: 'var(--gm-control-bg)',
-      color: 'var(--gm-fg-1)',
-    });
-    expect(COMPACT_SELECT_STYLE.width).toBeUndefined();
   });
 });

@@ -17,7 +17,7 @@ body:
         - API Server (apps/server)
         - Worker / Queue (BullMQ)
         - Database / Migrations (packages/db)
-        - Shared / Prompts (packages/shared, packages/prompts)
+        - Shared (packages/shared)
         - E2E / CI / Deployment
     validations:
       required: true

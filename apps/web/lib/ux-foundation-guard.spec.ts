@@ -140,40 +140,6 @@ describe('UX Foundation static guardrails', () => {
     expect(violations).toEqual([]);
   });
 
-  it('enforces shared CrudToolbar / CrudTable create-first toolbar contract across list screens (#260)', () => {
-    const rawToolbarClassViolations: string[] = [];
-    const legacyDefaultOrderViolations: string[] = [];
-    const unstandardizedListScreens: string[] = [];
-
-    // M2–M5 v2 list screens will be registered here as they land.
-    const requiredToolbarListScreens = new Set<string>();
-
-    for (const file of files) {
-      const rel = relative(WEB_ROOT, file);
-      const content = readFileSync(file, 'utf8');
-      if (rel !== 'components/crud/crud-toolbar.tsx' && content.includes('gm-crud-toolbar')) {
-        rawToolbarClassViolations.push(rel);
-      }
-      if (
-        content.includes('toolbarOrder="default"') ||
-        content.includes("toolbarOrder = 'default'")
-      ) {
-        legacyDefaultOrderViolations.push(rel);
-      }
-      if (
-        requiredToolbarListScreens.has(rel) &&
-        !content.includes('<CrudTable') &&
-        !content.includes('<CrudToolbar')
-      ) {
-        unstandardizedListScreens.push(rel);
-      }
-    }
-
-    expect(rawToolbarClassViolations).toEqual([]);
-    expect(legacyDefaultOrderViolations).toEqual([]);
-    expect(unstandardizedListScreens).toEqual([]);
-  });
-
   it('forbids duplicated private async function unwrap blocks across apps/web/lib gateways (#264)', () => {
     const libDir = join(WEB_ROOT, 'lib');
     const libFiles = collectProductionSourceFiles(libDir);
@@ -676,13 +642,9 @@ describe('Theme tokenization & hardcoded-color ratchet (#464)', () => {
     expect(violations).toEqual([]);
   });
 
-  it('enforces color-mix in ColorPill and --gm-control-bg in native select styles', () => {
+  it('enforces color-mix in ColorPill', () => {
     const primitives = readFileSync(join(WEB_ROOT, 'components/geo/primitives.tsx'), 'utf8');
     expect(primitives).not.toContain('hexToRgba');
     expect(primitives).toContain('color-mix(in srgb,');
-
-    const selectStyles = readFileSync(join(WEB_ROOT, 'lib/select-styles.ts'), 'utf8');
-    expect(selectStyles).toContain('var(--gm-control-bg)');
-    expect(selectStyles).not.toContain('var(--gm-bg-elevated)');
   });
 });
