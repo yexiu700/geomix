@@ -583,4 +583,93 @@ describe('geo-studio v2 contracts and extracted markdown helpers', () => {
     expect(extractUnreplacedVisualSlots(`${'[Visual Slot '.repeat(30_000)}]`)).toHaveLength(1);
     expect(Date.now() - start).toBeLessThan(1000);
   });
+
+  it('preserves numeric aspect-ratio colons in seoTitle/truncation and prevents dangling preposition meta descriptions (#493)', async () => {
+    const { buildArticleSeoMetadata, truncateAtWordBoundary } = await import('./geo-studio');
+
+    // 1a. Ratio colons (3:2 / 16:10) are not split as subtitle delimiters
+    const ratioSeo = buildArticleSeoMetadata({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      brandName: 'BrandA',
+      title: 'Choosing a 2K Photo Frame for 3:2 Photos: BrandA Pro vs. BrandB',
+      contentMarkdown:
+        'BrandA Pro uses a 2K 3:2 display with 64GB local storage so DSLR photos fit without awkward cropping.',
+    });
+    expect(ratioSeo.seoTitle).toBe('Choosing a 2K Photo Frame for 3:2 Photos');
+    expect(ratioSeo.seoTitle.length).toBeLessThanOrEqual(60);
+
+    const dualRatioSeo = buildArticleSeoMetadata({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      brandName: 'BrandA',
+      title: '16:10 vs 3:2 Portable Monitor Guide: Color Accuracy and Brightness Benchmarks',
+      contentMarkdown:
+        'Compare 16:10 and 3:2 portable displays for photo editing and coding workflows.',
+    });
+    expect(dualRatioSeo.seoTitle).toBe('16:10 vs 3:2 Portable Monitor Guide');
+
+    // Digit on the left of a subtitle colon (e.g. "X100: Full Review") still splits cleanly
+    const digitLeftColonSeo = buildArticleSeoMetadata({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      brandName: 'BrandA',
+      title: 'Best Portable Monitor BrandA X100: Full Review and Benchmark Comparison',
+      contentMarkdown:
+        'BrandA X100 pairs a 15.6-inch matte IPS panel with dual USB-C ports and 350 nits brightness.',
+    });
+    expect(digitLeftColonSeo.seoTitle).toBe('Best Portable Monitor BrandA X100');
+
+    // truncateAtWordBoundary never slices 3:2 in half and loop-strips dangling stopwords
+    expect(truncateAtWordBoundary('Choosing a 2K Photo Frame for 3:2 Photos', 33)).toBe(
+      'Choosing a 2K Photo Frame for 3:2',
+    );
+    expect(truncateAtWordBoundary('Choosing a 2K Photo Frame for 3:2 Photos', 32)).toBe(
+      'Choosing a 2K Photo Frame',
+    );
+    expect(truncateAtWordBoundary('Choosing a 2K Photo Frame for 3:2 Photos', 31)).toBe(
+      'Choosing a 2K Photo Frame',
+    );
+    expect(truncateAtWordBoundary('Load photos directly from a USB drive or SD card', 27)).toBe(
+      'Load photos directly',
+    );
+    // Complete sentence / non-truncated strings keep their original ending; never truncates to empty
+    expect(truncateAtWordBoundary('Photos ready to load from.', 100)).toBe(
+      'Photos ready to load from.',
+    );
+    expect(truncateAtWordBoundary('the to', 4)).toBe('the');
+
+    // 1b. Long single first sentence without clause boundary truncates mid-clause with ellipsis (no dangling preposition + period)
+    const noClauseLongFirstSentence =
+      'BrandA Digital Photo Frame combines a crisp anti-glare IPS panel with 64GB internal storage and automatic dual-band Wi-Fi sync and the option to load photos from external USB drives.';
+    const noClauseSeo = buildArticleSeoMetadata({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      brandName: 'BrandA',
+      title: 'BrandB Alternatives Without a Monthly Subscription Plan Today',
+      contentMarkdown: noClauseLongFirstSentence,
+    });
+    expect(noClauseSeo.seoTitle.length).toBeLessThanOrEqual(60);
+    expect(/\b(?:without|a|an|the|for|from|to|of)$/i.test(noClauseSeo.seoTitle)).toBe(false);
+    expect(noClauseSeo.metaDescription.length).toBeLessThanOrEqual(155);
+    expect(noClauseSeo.metaDescription.endsWith('…')).toBe(true);
+    expect(noClauseSeo.metaDescription.endsWith('from.')).toBe(false);
+    expect(/\b(?:from|for|to|of|with|a|an|the)…$/i.test(noClauseSeo.metaDescription)).toBe(false);
+
+    // 1b. Long single first sentence WITH a clause boundary rolls back cleanly to the clause boundary
+    const withClauseLongFirstSentence =
+      'BrandA Smart Calendar pairs a 15.6-inch matte touchscreen with instant family sharing, Google and iCloud sync, and shared chore tracking with no monthly or annual fee for meal planning across every household device.';
+    const withClauseSeo = buildArticleSeoMetadata({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      brandName: 'BrandA',
+      title: 'BrandA Smart Calendar Review',
+      contentMarkdown: withClauseLongFirstSentence,
+    });
+    expect(withClauseSeo.metaDescription.length).toBeLessThanOrEqual(155);
+    expect(withClauseSeo.metaDescription).toBe(
+      'BrandA Smart Calendar pairs a 15.6-inch matte touchscreen with instant family sharing, Google and iCloud sync.',
+    );
+    expect(withClauseSeo.metaDescription).not.toContain('for meal.');
+  });
 });

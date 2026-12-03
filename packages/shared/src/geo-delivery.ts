@@ -3371,13 +3371,28 @@ export function serializeJsonLdSafe(schema: Record<string, unknown>): string {
 function extractFirstBodyParagraph(markdown: string): string {
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
   const buf: string[] = [];
+  let inFence = false;
+  let fenceChar = '';
   for (const raw of lines) {
     const line = raw.trim();
+    if (!inFence && (line.startsWith('```') || line.startsWith('~~~'))) {
+      if (buf.length > 0) break;
+      inFence = true;
+      fenceChar = line.slice(0, 3);
+      continue;
+    }
+    if (inFence) {
+      if (line.startsWith(fenceChar)) {
+        inFence = false;
+        fenceChar = '';
+      }
+      continue;
+    }
     if (!line) {
       if (buf.length > 0) break;
       continue;
     }
-    if (line.startsWith('#') || line.startsWith('|') || line.startsWith('```')) {
+    if (line.startsWith('#') || line.startsWith('|') || line.startsWith('>') || /^!\[/.test(line)) {
       if (buf.length > 0) break;
       continue;
     }
@@ -3385,7 +3400,15 @@ function extractFirstBodyParagraph(markdown: string): string {
       if (buf.length > 0) break;
       continue;
     }
-    buf.push(line.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/\*([^*]+)\*/g, '$1'));
+    const cleanedLine = line
+      .replace(/!?\[([^\[\]\n]*)\]\([^()\n]*\)/g, '$1')
+      .replace(/__([^_\n]+)__/g, '$1')
+      .replace(/[*`~]+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleanedLine) {
+      buf.push(cleanedLine);
+    }
   }
   return buf.join(' ').trim();
 }
@@ -3952,11 +3975,15 @@ function extractModelPhraseFromTail(tail: string): string | null {
     const lower = tok.toLowerCase();
     if (lower === 'vs' || lower === 'versus' || lower === 'and' || lower === 'or') break;
     if (SCHEMA_PURE_SPEC_TOKEN_RE.test(lower)) break;
+    const isNumericSeriesTok = /^\d{1,4}[A-Za-z+]?$/.test(tok) && !/^20\d{2}$/.test(tok);
+    const alreadyHasModelCodeOrSeries = picked.some(
+      (t) => isStrongModelCodeToken(t) || (/^\d{1,4}[A-Za-z+]?$/.test(t) && !/^20\d{2}$/.test(t)),
+    );
     if (
       isStrongModelCodeToken(tok) ||
-      isProperProductWord(tok) ||
       SCHEMA_MODEL_MODIFIER_RE.test(tok) ||
-      (/^\d{1,4}[A-Za-z+]?$/.test(tok) && !/^20\d{2}$/.test(tok))
+      isNumericSeriesTok ||
+      (!alreadyHasModelCodeOrSeries && isProperProductWord(tok))
     ) {
       picked.push(tok);
     } else {
@@ -4395,9 +4422,36 @@ const FAN_OUT_GENERIC_STOPWORDS = new Set([
   'why',
   'can',
   'does',
+  'did',
   'are',
   'you',
   'your',
+  'is',
+  'it',
+  'do',
+  'my',
+  'to',
+  'of',
+  'in',
+  'on',
+  'or',
+  'an',
+  'be',
+  'by',
+  'at',
+  'as',
+  'if',
+  'so',
+  'up',
+  'no',
+  'we',
+  'should',
+  'would',
+  'could',
+  'will',
+  'get',
+  'getting',
+  'make',
   '推荐',
   '怎么',
   '如何',
@@ -4412,6 +4466,18 @@ const FAN_OUT_GENERIC_STOPWORDS = new Set([
   '值得',
 ]);
 
+const FAN_OUT_SPLIT_RE = /[\s,，、/|+_\-?？!！;；：()（）[\]【】《》<>]+/;
+const FAN_OUT_EDGE_PUNCT_RE = /^[.:'"“”‘’`~·•。]+|[.:'"“”‘’`~·•。]+$/g;
+const FAN_OUT_PURE_YEAR_RE = /^20\d{2}$/;
+
+function tokenizeFanOutText(text: string): string[] {
+  return text
+    .toLowerCase()
+    .split(FAN_OUT_SPLIT_RE)
+    .map((t) => t.replace(FAN_OUT_EDGE_PUNCT_RE, '').trim())
+    .filter((t) => t.length >= 2);
+}
+
 const CATEGORY_SYNONYM_GROUPS: ReadonlyArray<readonly string[]> = [
   ['photo', 'picture', 'image'],
   ['frame', 'frames'],
@@ -4424,11 +4490,8 @@ const CATEGORY_SYNONYM_GROUPS: ReadonlyArray<readonly string[]> = [
 
 function buildFanOutGenericTokenSet(category?: string, localCategory?: string | null): Set<string> {
   const generic = new Set<string>(FAN_OUT_GENERIC_STOPWORDS);
-  const catText = [category, localCategory].filter(Boolean).join(' ').toLowerCase();
-  const rawTokens = catText
-    .split(/[\s,，、/|+_-]+/)
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 2);
+  const catText = [category, localCategory].filter(Boolean).join(' ');
+  const rawTokens = tokenizeFanOutText(catText);
   for (const tok of rawTokens) {
     generic.add(tok);
     if (tok.endsWith('s') && tok.length > 3) generic.add(tok.slice(0, -1));
@@ -4443,6 +4506,13 @@ function buildFanOutGenericTokenSet(category?: string, localCategory?: string | 
 
 function isTokenMatchedInMarkdown(markdownLower: string, token: string): boolean {
   if (!token) return false;
+  const ratioMatch = /^(\d+)[x×:](\d+)$/.exec(token);
+  if (ratioMatch) {
+    const left = ratioMatch[1]!;
+    const right = ratioMatch[2]!;
+    const re = new RegExp(`(?:^|[^a-z0-9])${left}\\s*[x×:]\\s*${right}(?:$|[^a-z0-9])`);
+    return re.test(markdownLower);
+  }
   if (/^[a-z0-9]+$/.test(token)) {
     if (token === 'inch' || token === 'inches') {
       return /(?:^|[^a-z0-9])(?:inch(?:es)?|in)(?:$|[^a-z0-9])|(?:\d+(?:\.\d+)?\s*(?:"|''|-inch))/i.test(
@@ -4465,16 +4535,19 @@ function isFanOutCovered(
   const cleaned = fanOut.trim().toLowerCase();
   if (!cleaned) return true;
   if (markdownLower.includes(cleaned)) return true;
-  const tokens = cleaned
-    .split(/[\s,，、/|+_-]+/)
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 2);
+  const tokens = tokenizeFanOutText(cleaned);
   if (tokens.length === 0) return false;
 
-  const distinguishing = tokens.filter((t) => !genericAndCategoryTokens.has(t));
+  const distinguishing = tokens.filter(
+    (t) => !genericAndCategoryTokens.has(t) && !FAN_OUT_PURE_YEAR_RE.test(t),
+  );
   if (distinguishing.length === 0) {
-    const matched = tokens.filter((token) => isTokenMatchedInMarkdown(markdownLower, token));
-    return matched.length >= Math.ceil(tokens.length * 0.6);
+    const nonYearTokens = tokens.filter((t) => !FAN_OUT_PURE_YEAR_RE.test(t));
+    const fallbackTokens = nonYearTokens.length > 0 ? nonYearTokens : tokens;
+    const matched = fallbackTokens.filter((token) =>
+      isTokenMatchedInMarkdown(markdownLower, token),
+    );
+    return matched.length >= Math.ceil(fallbackTokens.length * 0.6);
   }
 
   const matchedDist = distinguishing.filter((token) =>
@@ -4484,7 +4557,7 @@ function isFanOutCovered(
     return matchedDist.length === distinguishing.length;
   }
 
-  const numericDist = distinguishing.filter((t) => /\d/.test(t));
+  const numericDist = distinguishing.filter((t) => /\d/.test(t) && !FAN_OUT_PURE_YEAR_RE.test(t));
   if (numericDist.some((t) => !isTokenMatchedInMarkdown(markdownLower, t))) {
     return false;
   }
