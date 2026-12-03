@@ -307,13 +307,13 @@ v2Describe('F6: 60-Second Brand Creation & Dual-Market Identity', { tag: ['@F6',
   );
 
   test(
-    'T2-F06-03 Exceeding 10 competitors or 200-char brand name rejected with 400 / 40001',
+    'T2-F06-03 Exceeding 20 competitors or 200-char brand name rejected with 400 / 40001',
     { tag: ['@tier2', '@F6', '@M2'] },
     async ({}, testInfo) => {
       const tag = uniqueTag(testInfo, 'f06b3');
       const tenant = await provisionTenant({ tag });
 
-      const elevenComps = Array.from({ length: 11 }, (_, idx) => ({
+      const twentyOneComps = Array.from({ length: 21 }, (_, idx) => ({
         name: `Comp-${idx + 1}`,
         aliases: [],
         domains: [`comp${idx + 1}.example`],
@@ -326,7 +326,7 @@ v2Describe('F6: 60-Second Brand Creation & Dual-Market Identity', { tag: ['@F6',
             market: 'CN',
             localBrandName: 'ManyComps',
             ownedDomains: ['many.example'],
-            competitors: elevenComps,
+            competitors: twentyOneComps,
           },
         ],
       });
