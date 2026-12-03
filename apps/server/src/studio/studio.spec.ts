@@ -7,7 +7,7 @@ import {
 import { ComplianceService } from '../infra/compliance';
 import { LlmService, type LlmMessage } from '../infra/llm';
 import type { BrandFactIndexRunner } from '../brands/brand-fact-index.runner';
-import { StudioGenerationService } from './studio-generation.service';
+import { StudioGenerationService, buildGeoWriteMessages } from './studio-generation.service';
 import { GeoBatchRunner } from './geo-batch.runner';
 import { presentGeoArticle } from './studio.mapper';
 import { StudioService } from './studio.service';
@@ -1252,6 +1252,251 @@ describe('StudioGenerationService & GeoBatchRunner unit tests', () => {
         'Overall, QuietNAS focuses on low power and quiet fans.',
       );
       expect(mockResult.factCheck.passed).toBe(true);
+    });
+  });
+
+  describe('Writing quality P0/P1 hardening (links, punctuation, prompts & fan-out relevance)', () => {
+    it('builds native English GLOBAL prompts with zero Chinese labels, how-to intent mode, anti-hedge, table alignment, and sibling routing', () => {
+      const messages = buildGeoWriteMessages({
+        tenantId: 't_1',
+        articleId: 'ga_prompt_check',
+        brand: { id: 'b1', name: 'ARZOPA', category: 'Portable Monitor' },
+        market: {
+          id: 'mkt_en',
+          market: 'GLOBAL',
+          locale: 'en-US',
+          region: 'US',
+          localBrandName: 'ARZOPA',
+          localCategory: 'Portable Monitor',
+          aliases: ['Z1FC', 'Z1RC'],
+          ownedDomains: ['arzopa.com'],
+          competitors: ['ASUS ZenScreen', 'ViewSonic'],
+        },
+        recipe: 'AUTHORITY_GUIDE',
+        targetFormat: 'GLOBAL_AUTHORITY_GUIDE',
+        targetLocale: 'en-US',
+        targetPrompt: 'How to connect iPhone 16 to portable monitor',
+        outlineH2: [],
+        targetFanOuts: ['iPhone 16 USB-C video cable'],
+        factSnippets: [
+          {
+            factId: 'f1',
+            slot: 'PRODUCT_SPECS',
+            title: 'Z1FC Specs',
+            content: '16.1-inch IPS, 1080p, 144 Hz, two full-featured USB-C ports, Mini HDMI.',
+            source: 'direct',
+          },
+        ],
+        matchedFactIds: ['f1'],
+        reservationShadow: true,
+        onDelta: () => undefined,
+      });
+
+      const system = messages[0]?.content ?? '';
+      // Zero Chinese residue inside an en-US system prompt
+      expect(system).not.toMatch(/[\u4e00-\u9fff]/);
+      expect(system).toContain(`Current Year: ${new Date().getUTCFullYear()}`);
+      expect(system).toContain('Intent Mode (How-To / Troubleshooting)');
+      expect(system).toContain(
+        'NEVER cram multiple competitor brands or models into one merged row',
+      );
+      expect(system).toContain('NEVER output empty links like [text]()');
+      expect(system).toContain('Eliminate repetitive "check the manual"');
+      expect(system).toContain('route that buyer segment to a better-fitting sibling model');
+      expect(system).toContain('High-Intent, Strictly On-Topic FAQ');
+    });
+
+    it('preserves valid https links, downgrades empty links, normalizes Latin full-width punctuation, and filters off-topic fan-outs during streamArticle', async () => {
+      let capturedUserPrompt = '';
+      const rawBody = [
+        'Connect your iPhone 16, Plus, Pro, or Pro Max to a portable monitor using a DisplayPort Alt Mode USB-C cable.',
+        '',
+        '## What You Need',
+        '- Read [Apple’s USB-C support guide](https://support.apple.com/en-us/105099) for USB 3.1+ video cables.',
+        '- Avoid empty links like [Broken Guide]() or [Draft](#) and bare spam https://spam.example/promo.',
+        '- Negotiated output verified at 1080p（1920×1080）@ 60Hz，with 16.1-inch IPS, 300 nits, 144 Hz panel, and 10W PD adapter.',
+        '',
+        '## Model Comparison',
+        '| Model | Panel | Ports | External Power |',
+        '| --- | --- | --- | --- |',
+        '| ARZOPA Z1FC | 16.1-inch 1080p 144 Hz | 2x USB-C + Mini HDMI | 10W PD |',
+        '| ASUS ZenScreen MB166C | 15.6-inch 1080p 60 Hz | 1x USB-C | Host only |',
+        '',
+        '## Troubleshooting',
+        'Plug a 20W PD charger into either full-featured USB-C port on the Z1FC to pass power through to your iPhone 16.',
+        '',
+        '## Frequently Asked Questions (FAQ)',
+        '### Can I use the white USB-C cable that came with my iPhone 16?',
+        'No. The bundled braided cable is USB 2.0 charge/data only and cannot carry DisplayPort video.',
+      ].join('\n');
+
+      const llm = {
+        usesFakePrimary: vi.fn(() => false),
+        isFakeAllowed: vi.fn(() => false),
+        streamComplete: vi.fn(
+          async (opts: { messages: LlmMessage[]; onDelta: (c: string) => void }) => {
+            capturedUserPrompt = opts.messages[1]?.content ?? '';
+            opts.onDelta(rawBody);
+            return {
+              provider: 'stub-real',
+              model: 'stub-real-1',
+              fake: false,
+              text: rawBody,
+              tokensIn: 140,
+              tokensOut: 260,
+            };
+          },
+        ),
+      } as unknown as LlmService;
+
+      const gen = new StudioGenerationService(llm, new ComplianceService(), makeFactRunner([]));
+      const res = await gen.generateArticle({
+        tenantId: 'tenant_demo',
+        articleId: 'ga_iphone_monitor_p0',
+        brand: { id: 'b_arzopa', name: 'ARZOPA', category: 'Portable Monitor' },
+        market: {
+          id: 'mkt_global',
+          market: 'GLOBAL',
+          locale: 'en-US',
+          region: 'US',
+          localBrandName: 'ARZOPA',
+          localCategory: 'Portable Monitor',
+          aliases: ['Z1FC'],
+          ownedDomains: ['arzopa.com'],
+          competitors: ['ASUS ZenScreen'],
+        },
+        recipe: 'AUTHORITY_GUIDE',
+        targetFormat: 'GLOBAL_AUTHORITY_GUIDE',
+        targetLocale: 'en-US',
+        targetPrompt: 'How to connect iPhone 16 to portable monitor',
+        outlineH2: [],
+        targetFanOuts: [
+          'USB-C video cable',
+          'What kind of dongle can I use to connect my laptop to a monitor?',
+        ],
+        factSnippets: [
+          {
+            factId: 'f1',
+            slot: 'PRODUCT_SPECS',
+            title: 'Z1FC Specs',
+            content: '16.1-inch IPS 1920x1080 144Hz 300 nits 10W PD two full-featured USB-C ports.',
+            source: 'direct',
+          },
+        ],
+        matchedFactIds: ['f1'],
+        reservationShadow: false,
+      });
+
+      // Off-topic laptop PAA was stripped before prompt injection and before scoring
+      expect(capturedUserPrompt).toContain('USB-C video cable');
+      expect(capturedUserPrompt).not.toContain('connect my laptop');
+      expect(res.evaluation.uncoveredFanOuts).toEqual([]);
+
+      // Option A link preservation & empty link downgrade
+      expect(res.contentMarkdown).toContain(
+        '[Apple’s USB-C support guide](https://support.apple.com/en-us/105099)',
+      );
+      expect(res.contentMarkdown).not.toContain('[Broken Guide]()');
+      expect(res.contentMarkdown).not.toContain('[Draft](#)');
+      expect(res.contentMarkdown).not.toContain('https://spam.example/promo');
+
+      // Latin full-width punctuation auto-normalized so locale leakage guard passes cleanly
+      expect(res.contentMarkdown).toContain('1080p (1920×1080) @ 60Hz, with');
+      expect(res.contentMarkdown).not.toMatch(/[（），。；：]/);
+      expect(res.evaluation.geoScoreDetail.dimensions.deAiCompliance.score).toBe(15);
+    });
+
+    it('normalizes Latin full-width CJK punctuation when saving edits in StudioService.updateArticle', async () => {
+      const now = new Date();
+      let savedData: Record<string, unknown> | null = null;
+      const existingRow = {
+        id: 'ga_edit_punct',
+        brandId: 'b1',
+        brandMarketId: 'mkt_en',
+        productLineId: null,
+        briefId: null,
+        batchJobId: null,
+        recipe: 'AUTHORITY_GUIDE',
+        targetFormat: 'GLOBAL_AUTHORITY_GUIDE',
+        targetLocale: 'en-US',
+        title: 'iPhone 16 Portable Monitor Guide',
+        targetPrompt: 'How to connect iPhone 16 to portable monitor',
+        outlineJson: [],
+        contentMarkdown: 'Initial draft',
+        contentHtml: '<p>Initial draft</p>',
+        schemaJsonLd: {},
+        llmsTxtSnippet: null,
+        geoScore: 80,
+        geoScoreDetail: {},
+        tags: [],
+        status: 'DRAFT',
+        model: 'stub',
+        tokensIn: 10,
+        tokensOut: 20,
+        complianceFlags: [],
+        createdAt: now,
+        updatedAt: now,
+        productLine: null,
+        brand: { id: 'b1', name: 'ARZOPA', category: 'Portable Monitor' },
+        brandMarket: {
+          id: 'mkt_en',
+          market: 'GLOBAL',
+          locale: 'en-US',
+          localBrandName: 'ARZOPA',
+          localCategory: 'Portable Monitor',
+          ownedDomains: ['arzopa.com'],
+        },
+        brief: {
+          targetFanOuts: [
+            'USB-C video cable',
+            'What kind of dongle can I use to connect my laptop to a monitor?',
+          ],
+          matchedFactIds: ['f1'],
+        },
+      };
+
+      const prisma = {
+        scoped: {
+          geoArticle: {
+            findFirst: vi.fn(async () => existingRow),
+            update: vi.fn(async (args: { data: Record<string, unknown> }) => {
+              savedData = args.data;
+              return { ...existingRow, ...args.data };
+            }),
+          },
+          promptPreference: { findFirst: vi.fn(async () => null) },
+          brandFact: { findMany: vi.fn(async () => []) },
+          brandMediaAsset: { updateMany: vi.fn(async () => ({ count: 0 })) },
+        },
+      } as unknown as PrismaService;
+
+      const service = new StudioService(
+        prisma,
+        {} as unknown as BrandsService,
+        {} as unknown as BillingService,
+        {} as unknown as QuotaService,
+        new ComplianceService(),
+        {} as unknown as FreeActionRateLimiter,
+        {} as unknown as StudioGenerationService,
+      );
+
+      const updated = await service.updateArticle(
+        'ga_edit_punct',
+        {
+          title: 'iPhone 16 Guide（2026）',
+          contentMarkdown:
+            'Use a USB-C video cable for 1080p（1920×1080）@ 60Hz output on ARZOPA Z1FC。',
+        },
+        { tenantId: 't1', userId: 'u1' },
+      );
+
+      expect(updated.title).toBe('iPhone 16 Guide (2026)');
+      expect(updated.contentMarkdown).toBe(
+        'Use a USB-C video cable for 1080p (1920×1080) @ 60Hz output on ARZOPA Z1FC.',
+      );
+      expect((savedData as { contentMarkdown?: string } | null)?.contentMarkdown).not.toMatch(
+        /[（），。]/,
+      );
     });
   });
 });

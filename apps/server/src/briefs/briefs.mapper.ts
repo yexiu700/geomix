@@ -15,6 +15,7 @@ import {
   containsCjk,
   defaultRecipeForBriefSource,
   defaultTargetFormatForMarket,
+  filterRelevantFanOutQueries,
   geoOutlineHeadingSchema,
   isNoiseCitationUrl,
   isNonEditorialOutreachDomain,
@@ -23,7 +24,6 @@ import {
   matchesBrandOrCompetitorDomain,
   matchesDomain,
   normalizeCitationUrl,
-  normalizeFanOutQueries,
   normalizeVisibilityDomain,
   recommendBriefTargetFormat,
   recommendChannelsForMarket,
@@ -1758,7 +1758,11 @@ export function buildDeterministicBriefDraft(ctx: BriefSynthesisContext): BriefD
     citationCounts.SOCIAL > 0 && citationCounts.SOCIAL >= citationCounts.AUTHORITY;
   const recommendedRecipe = defaultRecipeForBriefSource(ctx.sourceType);
   const targetFormat = recommendBriefTargetFormat(ctx.market, ctx.sourceType, { socialHeavy });
-  const targetFanOuts = normalizeFanOutQueries(ctx.targetFanOuts).slice(0, 12);
+  const targetFanOuts = filterRelevantFanOutQueries(ctx.targetFanOuts, ctx.targetPrompt, {
+    brandName: ctx.localBrandName || ctx.brandName,
+    competitorNames: ctx.competitorFocus,
+    category: ctx.category,
+  }).slice(0, 12);
   const competitorFocus = dedupeTrimmed(ctx.competitorFocus, 10);
   const matchedFactIds = dedupeTrimmed(
     ctx.matchedFacts.map((f) => f.factId),
@@ -1923,7 +1927,11 @@ export function finalizeRealLlmBriefDraft(
     channels = buildCitationDrivenRecommendedChannels(ctx);
   }
 
-  const targetFanOuts = normalizeFanOutQueries(ctx.targetFanOuts).slice(0, 12);
+  const targetFanOuts = filterRelevantFanOutQueries(ctx.targetFanOuts, ctx.targetPrompt, {
+    brandName: ctx.localBrandName || ctx.brandName,
+    competitorNames: ctx.competitorFocus,
+    category: ctx.category,
+  }).slice(0, 12);
   const competitorFocus = dedupeTrimmed(ctx.competitorFocus, 10);
   const matchedFactIds = dedupeTrimmed(
     ctx.matchedFacts.map((f) => f.factId),

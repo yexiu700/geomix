@@ -1063,4 +1063,51 @@ describe('evaluateDistributionPreflight()', () => {
       '国内科技媒体协作包',
     );
   });
+
+  it('blocks empty/placeholder Markdown & HTML links (EMPTY_MARKDOWN_LINK) and Latin full-width punctuation leaks', () => {
+    const emptyMd = evaluateDistributionPreflight({
+      market: 'GLOBAL',
+      targetLocale: 'en-US',
+      title: 'How to Connect iPhone 16 to a Portable Monitor',
+      contentMarkdown:
+        'See [Apple’s USB-C support guide]() or [ARZOPA Z1RC](#) for 1080p（1920×1080）@ 60Hz output.',
+      geoScore: 86,
+      matchedFactCount: 2,
+    });
+    expect(emptyMd.ok).toBe(false);
+    expect(emptyMd.blockers.map((b) => b.code)).toEqual(
+      expect.arrayContaining(['EMPTY_MARKDOWN_LINK', 'GLOBAL_CJK_LEAK']),
+    );
+    const linkBlocker = emptyMd.blockers.find((b) => b.code === 'EMPTY_MARKDOWN_LINK');
+    expect(linkBlocker?.details?.join(' ')).toContain('[Apple’s USB-C support guide]()');
+    expect(linkBlocker?.details?.join(' ')).toContain('[ARZOPA Z1RC](#)');
+    const punctBlocker = emptyMd.blockers.find((b) => b.code === 'GLOBAL_CJK_LEAK');
+    expect(punctBlocker?.message).toContain('全角中文标点');
+
+    const emptyHtml = evaluateDistributionPreflight({
+      market: 'GLOBAL',
+      targetLocale: 'en-US',
+      title: 'Clean English Guide',
+      contentMarkdown: 'See Apple USB-C support guide for 1080p (1920×1080) @ 60Hz output.',
+      variantHtml: '<p>See <a href="">Apple guide</a> and <a href="#">Z1RC</a>.</p>',
+      geoScore: 88,
+      matchedFactCount: 2,
+    });
+    expect(emptyHtml.ok).toBe(false);
+    expect(emptyHtml.blockers.map((b) => b.code)).toContain('EMPTY_MARKDOWN_LINK');
+
+    const validLinks = evaluateDistributionPreflight({
+      market: 'GLOBAL',
+      targetLocale: 'en-US',
+      title: 'How to Connect iPhone 16 to a Portable Monitor',
+      contentMarkdown:
+        'See [Apple’s USB-C support guide](https://support.apple.com/en-us/105099) for 1080p (1920×1080) @ 60Hz output.',
+      variantHtml:
+        '<p>See <a href="https://support.apple.com/en-us/105099">Apple guide</a> for 1080p output.</p>',
+      geoScore: 88,
+      matchedFactCount: 2,
+    });
+    expect(validLinks.ok).toBe(true);
+    expect(validLinks.blockers).toEqual([]);
+  });
 });

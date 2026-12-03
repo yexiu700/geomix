@@ -10,6 +10,7 @@ import {
   classifyCitationSource,
   compareGeoBriefPriority,
   computeGeoBriefPriorityScore,
+  filterRelevantFanOutQueries,
   isNoiseCitationUrl,
   isNonCounterableCitationUrl,
   normalizeFanOutQueries,
@@ -126,6 +127,8 @@ function collectCompetitorFocus(
 export function clusterVisibilityRunCandidates(input: {
   observations: readonly BriefSignalObservation[];
   fallbackCompetitors?: readonly string[];
+  brandName?: string;
+  category?: string;
   maxCandidates?: number;
 }): AutoBriefCandidate[] {
   const maxCandidates = Math.max(1, Math.min(10, input.maxCandidates ?? MAX_AUTO_BRIEFS_PER_RUN));
@@ -157,7 +160,6 @@ export function clusterVisibilityRunCandidates(input: {
       allFanOuts.push(...obs.fanOutQueries);
     }
 
-    const groupFanOuts = normalizeFanOutQueries(obsList.flatMap((o) => o.fanOutQueries));
     const brandMentionedObs = obsList.filter((o) => o.brandMentioned === true);
     const brandMentionedCount = brandMentionedObs.length;
 
@@ -169,6 +171,15 @@ export function clusterVisibilityRunCandidates(input: {
       }
     }
     const competitorFocus = collectCompetitorFocus(obsList, fallbackCompetitors);
+    const groupFanOuts = filterRelevantFanOutQueries(
+      obsList.flatMap((o) => o.fanOutQueries),
+      targetPrompt,
+      {
+        brandName: input.brandName,
+        competitorNames: competitorFocus,
+        category: input.category,
+      },
+    );
 
     const negativeCount = brandMentionedObs.filter((o) => o.brandSentiment === 'negative').length;
     const mixedCount = brandMentionedObs.filter((o) => o.brandSentiment === 'mixed').length;
@@ -306,6 +317,7 @@ export function clusterVisibilityRunCandidates(input: {
     if (topCounter) {
       const obsList = [...topCounter.obsMap.values()];
       const prompt = obsList[0]!.promptText.trim();
+      const counterCompetitors = collectCompetitorFocus(obsList, fallbackCompetitors);
       candidates.push({
         sourceType: 'CITATION_COUNTER',
         priorityScore: computeGeoBriefPriorityScore({
@@ -318,8 +330,16 @@ export function clusterVisibilityRunCandidates(input: {
         sourceObservationIds: obsList.map((o) => o.id),
         sourceCitationUrl: topCounter.citation.url,
         sourceCitationTitle: topCounter.citation.title,
-        competitorFocus: collectCompetitorFocus(obsList, fallbackCompetitors),
-        targetFanOuts: normalizeFanOutQueries(obsList.flatMap((o) => o.fanOutQueries)).slice(0, 8),
+        competitorFocus: counterCompetitors,
+        targetFanOuts: filterRelevantFanOutQueries(
+          obsList.flatMap((o) => o.fanOutQueries),
+          prompt,
+          {
+            brandName: input.brandName,
+            competitorNames: counterCompetitors,
+            category: input.category,
+          },
+        ).slice(0, 8),
         observations: obsList,
         citations: obsList.flatMap((o) => o.citations),
       });
@@ -334,39 +354,56 @@ export function clusterVisibilityRunCandidates(input: {
       (o) => !coveredPromptKeys.has(normalizePromptKey(o.promptText)),
     );
     const seedObs = uncoveredObs.length > 0 ? uncoveredObs : [...input.observations];
-    candidates.push({
-      sourceType: 'FANOUT_CLUSTER',
-      priorityScore: computeGeoBriefPriorityScore({
-        sourceType: 'FANOUT_CLUSTER',
-        fanOutCount: dedupedRunFanOuts.length,
-      }),
-      targetPrompt: seedObs[0]!.promptText.trim(),
-      sourceObservationIds: seedObs.map((o) => o.id),
-      sourceCitationUrl: null,
-      sourceCitationTitle: null,
-      competitorFocus: collectCompetitorFocus(seedObs, fallbackCompetitors),
-      targetFanOuts: dedupedRunFanOuts.slice(0, 8),
-      observations: seedObs,
-      citations: seedObs.flatMap((o) => o.citations),
+    const seedPrompt = seedObs[0]!.promptText.trim();
+    const seedCompetitors = collectCompetitorFocus(seedObs, fallbackCompetitors);
+    const relevantRunFanOuts = filterRelevantFanOutQueries(dedupedRunFanOuts, seedPrompt, {
+      brandName: input.brandName,
+      competitorNames: seedCompetitors,
+      category: input.category,
     });
+    if (relevantRunFanOuts.length >= 3) {
+      candidates.push({
+        sourceType: 'FANOUT_CLUSTER',
+        priorityScore: computeGeoBriefPriorityScore({
+          sourceType: 'FANOUT_CLUSTER',
+          fanOutCount: relevantRunFanOuts.length,
+        }),
+        targetPrompt: seedPrompt,
+        sourceObservationIds: seedObs.map((o) => o.id),
+        sourceCitationUrl: null,
+        sourceCitationTitle: null,
+        competitorFocus: seedCompetitors,
+        targetFanOuts: relevantRunFanOuts.slice(0, 8),
+        observations: seedObs,
+        citations: seedObs.flatMap((o) => o.citations),
+      });
+    }
   }
 
   // Fallback consolidation brief if all observations were already #1 positive with owned citations
   if (candidates.length === 0) {
     const firstObs = input.observations[0]!;
-    const sourceType: GeoBriefSource = dedupedRunFanOuts.length >= 2 ? 'FANOUT_CLUSTER' : 'MANUAL';
+    const firstPrompt = firstObs.promptText.trim();
+    const fallbackCompFocus = collectCompetitorFocus(input.observations, fallbackCompetitors);
+    const relevantFallbackFanOuts = filterRelevantFanOutQueries(dedupedRunFanOuts, firstPrompt, {
+      brandName: input.brandName,
+      competitorNames: fallbackCompFocus,
+      category: input.category,
+    });
+    const sourceType: GeoBriefSource =
+      relevantFallbackFanOuts.length >= 2 ? 'FANOUT_CLUSTER' : 'MANUAL';
     candidates.push({
       sourceType,
       priorityScore: computeGeoBriefPriorityScore({
         sourceType,
-        fanOutCount: dedupedRunFanOuts.length,
+        fanOutCount: relevantFallbackFanOuts.length,
       }),
-      targetPrompt: firstObs.promptText.trim(),
+      targetPrompt: firstPrompt,
       sourceObservationIds: input.observations.map((o) => o.id),
       sourceCitationUrl: null,
       sourceCitationTitle: null,
-      competitorFocus: collectCompetitorFocus(input.observations, fallbackCompetitors),
-      targetFanOuts: dedupedRunFanOuts.slice(0, 8),
+      competitorFocus: fallbackCompFocus,
+      targetFanOuts: relevantFallbackFanOuts.slice(0, 8),
       observations: [...input.observations],
       citations: input.observations.flatMap((o) => o.citations),
     });
@@ -402,6 +439,7 @@ export function buildBriefSynthesisMessages(
     '- outlineH2 至少包含 3–5 个清晰 H2 小节。',
     '- 若引用源列表为空，请基于回答正文、竞品露出差距与品牌事实卡生成高质量意见，严禁输出空大纲或报错。',
     '- 标题、诊断摘要与大纲中严禁出现系统内部全大写下划线英文枚举代号，请全部使用自然业务表达。',
+    '- 大纲、fanOutRef 与建议议题必须严格贴合目标问题的核心设备与用户意图，自动忽略任何跨设备或跑题追问词（如手机连接教程中不得混入笔记本电脑问题）。',
     '- 严禁将直接竞品品牌、竞品官网域名、OEM 站或说明书/手册聚合站（如 manuals.plus、manualzz.com 等非独立编辑媒体）作为 Independent Review Media / 第三方评测媒体外联建议；遇到竞品域名高引用时应建议在自有官网/博客发布对比反制内容。',
     ...(ctx.sourceType === 'CITATION_COUNTER'
       ? [
@@ -700,6 +738,8 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
       const candidates = clusterVisibilityRunCandidates({
         observations: signalObservations,
         fallbackCompetitors,
+        brandName: run.brandMarket.localBrandName || run.brand.name,
+        category: effectiveCategory,
         maxCandidates: MAX_AUTO_BRIEFS_PER_RUN,
       });
       if (candidates.length === 0) {

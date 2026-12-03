@@ -543,7 +543,7 @@ export function buildAntiAiDirective(options: {
       '1. 严禁大厂顾问黑话（赋能、抓手、闭环、打通、沉淀、矩阵、拉通、底层逻辑、方法论、降本增效）。',
       '2. 严禁“这不仅仅是…更是…”、“一方面…另一方面…”伪平衡、以及“在数字化浪潮下/综上所述/让我们共同迎接”等套话；禁止“首先/其次/最后”机械排比。',
       '3. 严禁标题加 Emoji；列表项禁止千篇一律“**加粗词**：解释”；全文严格限制破折号（——）使用。',
-      '4. 句长要有节奏起伏，交替使用短判断句与含实测数据的长句；明确写出测试/适用条件与劝退人群。',
+      '4. 句长要有节奏起伏；禁止反复“请查阅说明书”类免责废话；给出“不适合谁”时优先承接同品牌更适配的机型。',
       presetLine,
     ].join('\n');
   }
@@ -560,7 +560,7 @@ export function buildAntiAiDirective(options: {
     '1. Ban "not just X, but Y", filler openers ("Here\'s the thing", "Let\'s delve into"), and hype closers ("Let that sink in", "game-changer").',
     '2. Ban AI buzzwords (delve, tapestry, testament to, landscape, pivotal, seamless, realm, beacon, elevate).',
     '3. Keep em-dashes (—) < 1 per 300 words; avoid "**Bold**:" on every bullet or forced triplets.',
-    '4. Vary sentence length and state explicit test limits and who should skip.',
+    '4. Vary sentence length, avoid "check the manual" hedging, and pair skip advice with a fitting sibling model if available.',
     presetLine,
   ].join('\n');
 }

@@ -160,7 +160,10 @@ export function getLocaleMeta(locale: SupportedLocale | string): LocaleMeta {
 }
 
 export type LocaleLeakageReason =
-  'LATIN_CJK_LEAK' | 'JA_SIMPLIFIED_CHINESE_LEAK' | 'JA_MISSING_KANA';
+  | 'LATIN_CJK_LEAK'
+  | 'LATIN_FULLWIDTH_PUNCT_LEAK'
+  | 'JA_SIMPLIFIED_CHINESE_LEAK'
+  | 'JA_MISSING_KANA';
 
 export type LocaleLeakageResult = {
   leaked: boolean;
@@ -171,10 +174,78 @@ export type LocaleLeakageResult = {
 };
 
 const LATIN_FORBIDDEN_CJK_OR_KANA_RE = /[\u3400-\u9fff\uf900-\ufaff\u3040-\u309f\u30a0-\u30ff]+/g;
+const LATIN_FORBIDDEN_FULLWIDTH_PUNCT_RE = /[（），。、；：！？【】《》「」『』［］]+/g;
+const LATIN_FULLWIDTH_NORMALIZE_PROBE_RE = /[（），。、；：！？【】《》「」『』［］～]/;
 const KANJI_CHAR_RE = /[\u3400-\u9fff\uf900-\ufaff]/g;
 const KANJI_RUN_RE = /[\u3400-\u9fff\uf900-\ufaff]+/g;
 const HIRAGANA_CHAR_RE = /[\u3040-\u309f]/g;
 const KANA_CHAR_RE = /[\u3040-\u309f\u30a0-\u30ff]/g;
+
+function normalizeLatinFullwidthLine(line: string): string {
+  if (!LATIN_FULLWIDTH_NORMALIZE_PROBE_RE.test(line)) return line;
+  return line
+    .replace(/([A-Za-z0-9])（/g, '$1 (')
+    .replace(/（/g, '(')
+    .replace(/）(?=[A-Za-z0-9@])/g, ') ')
+    .replace(/）/g, ')')
+    .replace(/[【［]/g, '[')
+    .replace(/[】］]/g, ']')
+    .replace(/[「」『』《》]/g, '"')
+    .replace(/～/g, '~')
+    .replace(/(\d)：(\d)/g, '$1:$2')
+    .replace(/：(?=\/\/)/g, ':')
+    .replace(/：(?=\S)/g, ': ')
+    .replace(/：/g, ':')
+    .replace(/[，、](?=\S)/g, ', ')
+    .replace(/[，、]/g, ',')
+    .replace(/；(?=\S)/g, '; ')
+    .replace(/；/g, ';')
+    .replace(/。(?=[A-Za-z0-9("'])/g, '. ')
+    .replace(/。/g, '.')
+    .replace(/！(?=[A-Za-z0-9("'])/g, '! ')
+    .replace(/！/g, '!')
+    .replace(/？(?=[A-Za-z0-9("'])/g, '? ')
+    .replace(/？/g, '?');
+}
+
+/**
+ * 将拉丁语系（en-* / de-DE / es-ES / fr-FR）文本中误混入的全角中文标点（如 （1920×1080）、，。；：）
+ * 规整为半角 ASCII 标点，自动跳过围栏代码块；zh-CN 与 ja-JP 保持原样不变。
+ */
+export function normalizeLatinFullwidthPunctuation(
+  text: string,
+  targetLocale: SupportedLocale | string,
+): string {
+  if (!text) return text;
+  if (getLocaleMeta(targetLocale).scriptFamily !== 'LATIN') return text;
+  if (!LATIN_FULLWIDTH_NORMALIZE_PROBE_RE.test(text)) return text;
+
+  const lines = text.split('\n');
+  let inFence = false;
+  let fenceChar = '';
+  const out: string[] = [];
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!inFence && (trimmed.startsWith('```') || trimmed.startsWith('~~~'))) {
+      inFence = true;
+      fenceChar = trimmed.slice(0, 3);
+      out.push(rawLine);
+      continue;
+    }
+    if (inFence) {
+      out.push(rawLine);
+      if (trimmed.startsWith(fenceChar)) {
+        inFence = false;
+        fenceChar = '';
+      }
+      continue;
+    }
+    out.push(normalizeLatinFullwidthLine(rawLine));
+  }
+
+  return out.join('\n');
+}
 
 /**
  * 严格与 JIS X 0208（全部日语常用汉字、人名用汉字与 1/2 级汉字）100% 互不相交的大陆简体独有字符集：
@@ -206,7 +277,7 @@ function stripAllowedTerms(text: string, allowedTerms: readonly string[]): strin
 /**
  * 面向多语种内容门禁的语言泄漏检测：
  * - zh-CN：直接放行；
- * - LATIN（en-US / en-GB / de-DE / es-ES / fr-FR）：拦截非品牌专有名词的 CJK 与日文假名；
+ * - LATIN（en-US / en-GB / de-DE / es-ES / fr-FR）：拦截非品牌专有名词的 CJK/假名以及全角中文标点；
  * - JAPANESE（ja-JP）：允许正常日语汉字 + 假名及短汉字标题，仅在出现大陆简体独有字或长段纯汉字零假名时告警。
  */
 export function detectLocaleLeakage(
@@ -236,6 +307,16 @@ export function detectLocaleLeakage(
         scriptFamily: meta.scriptFamily,
         reason: 'LATIN_CJK_LEAK',
         samples: [...new Set(matches)].slice(0, 5),
+      };
+    }
+    const punctMatches = stripped.match(LATIN_FORBIDDEN_FULLWIDTH_PUNCT_RE);
+    if (punctMatches && punctMatches.length > 0) {
+      return {
+        leaked: true,
+        targetLocale: meta.code,
+        scriptFamily: meta.scriptFamily,
+        reason: 'LATIN_FULLWIDTH_PUNCT_LEAK',
+        samples: [...new Set(punctMatches)].slice(0, 5),
       };
     }
     return {
@@ -324,7 +405,7 @@ const LOCALE_WRITING_DIRECTIVES: Record<SupportedLocale, LocaleWritingDirective>
     scriptFamily: 'LATIN',
     complianceNoticeKey: 'GLOBAL_FTC',
     writingLanguageInstruction:
-      'Write 100% in natural American English (en-US). Never leave untranslated non-brand Chinese/CJK characters in titles, body, metadata, or checklists.',
+      'Write 100% in natural American English (en-US) with standard ASCII punctuation. Never leave untranslated non-brand Chinese/CJK characters or full-width CJK punctuation in titles, body, metadata, or checklists.',
     complianceInstruction:
       'Follow US FTC endorsement and substantiation standards: ground comparative claims in verifiable specs, disclose limitations honestly, and avoid unsubstantiated medical/financial guarantees.',
     faqHeading: 'Frequently Asked Questions (FAQ)',
@@ -338,7 +419,7 @@ const LOCALE_WRITING_DIRECTIVES: Record<SupportedLocale, LocaleWritingDirective>
     scriptFamily: 'LATIN',
     complianceNoticeKey: 'GLOBAL_UK_ASA',
     writingLanguageInstruction:
-      'Write 100% in natural British English (en-GB spelling and phrasing such as optimise, colour, centre). Never leave untranslated non-brand CJK characters.',
+      'Write 100% in natural British English (en-GB spelling and phrasing such as optimise, colour, centre) with standard ASCII punctuation. Never leave untranslated non-brand CJK characters or full-width CJK punctuation.',
     complianceInstruction:
       'Follow UK ASA / CAP Code standards: ensure comparative claims are objective, verifiable, and free of misleading superlatives or guaranteed outcome promises.',
     faqHeading: 'Frequently Asked Questions (FAQ)',
@@ -352,7 +433,7 @@ const LOCALE_WRITING_DIRECTIVES: Record<SupportedLocale, LocaleWritingDirective>
     scriptFamily: 'LATIN',
     complianceNoticeKey: 'GLOBAL_EU_UWG',
     writingLanguageInstruction:
-      'Verfassen Sie den gesamten Inhalt zu 100 % in natürlichem, fachlich präzisem Deutsch (de-DE). Verwenden Sie keine unübersetzten CJK-Zeichen außerhalb offizieller Markennamen.',
+      'Verfassen Sie den gesamten Inhalt zu 100 % in natürlichem, fachlich präzisem Deutsch (de-DE) mit Standard-Satzzeichen. Verwenden Sie keine unübersetzten CJK-Zeichen oder Vollbreiten-Interpunktion außerhalb offizieller Markennamen.',
     complianceInstruction:
       'Beachten Sie das deutsche UWG (Gesetz gegen den unlauteren Wettbewerb): Alle Vergleiche müssen sachlich, überprüfbar und frei von irreführenden Spitzenstellungsbehauptungen sein.',
     faqHeading: 'Häufig gestellte Fragen (FAQ)',
@@ -381,7 +462,7 @@ const LOCALE_WRITING_DIRECTIVES: Record<SupportedLocale, LocaleWritingDirective>
     scriptFamily: 'LATIN',
     complianceNoticeKey: 'GLOBAL_EU_ES',
     writingLanguageInstruction:
-      'Redacta el 100 % del contenido en español natural y preciso (es-ES). No dejes caracteres CJK sin traducir fuera de nombres comerciales propios.',
+      'Redacta el 100 % del contenido en español natural y preciso (es-ES) con puntuación estándar. No dejes caracteres CJK sin traducir ni puntuación CJK de ancho completo fuera de nombres comerciales propios.',
     complianceInstruction:
       'Cumple la normativa europea y española de competencia desleal y publicidad veraz: fundamenta cada comparativa en datos verificables y evita garantías infundadas.',
     faqHeading: 'Preguntas frecuentes (FAQ)',
@@ -395,7 +476,7 @@ const LOCALE_WRITING_DIRECTIVES: Record<SupportedLocale, LocaleWritingDirective>
     scriptFamily: 'LATIN',
     complianceNoticeKey: 'GLOBAL_EU_FR',
     writingLanguageInstruction:
-      'Rédigez 100 % du contenu en français naturel et précis (fr-FR). Ne laissez aucun caractère CJK non traduit en dehors des noms de marque officiels.',
+      'Rédigez 100 % du contenu en français naturel et précis (fr-FR) avec une ponctuation standard. Ne laissez aucun caractère CJK non traduit ni aucune ponctuation CJK pleine chasse en dehors des noms de marque officiels.',
     complianceInstruction:
       'Respectez le Code de la consommation français et les règles européennes sur la publicité comparative : appuyez chaque affirmation sur des caractéristiques vérifiées et objectives.',
     faqHeading: 'Questions fréquentes (FAQ)',

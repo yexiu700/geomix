@@ -7,7 +7,9 @@ import {
   decodeBasicHtmlEntities,
   defaultTargetFormatForMarket,
   evaluateGeoArticle,
+  filterRelevantFanOutQueries,
   markdownToSanitizedHtml,
+  normalizeLatinFullwidthPunctuation,
   readProductLineMarketCompetitors,
   replaceComplianceInTextSegments,
   resolveEffectiveCategory,
@@ -276,6 +278,11 @@ export class StudioService {
       });
     }
 
+    const effectiveLocale = resolveEffectiveLocale(
+      existing.targetLocale ?? existing.brandMarket.locale,
+      market,
+    );
+
     const data: Prisma.GeoArticleUpdateInput = {};
     let nextTitle = existing.title;
     let nextMarkdown = existing.contentMarkdown;
@@ -283,7 +290,10 @@ export class StudioService {
 
     if (input.title !== undefined) {
       const titleScan = this.compliance.scan(input.title, { market, customForbiddenWords });
-      nextTitle = titleScan.text.trim() || input.title.trim();
+      nextTitle = normalizeLatinFullwidthPunctuation(
+        titleScan.text.trim() || input.title.trim(),
+        effectiveLocale,
+      );
       data.title = nextTitle;
     }
 
@@ -303,7 +313,7 @@ export class StudioService {
         market,
         customForbiddenWords,
       });
-      nextMarkdown = bodyScan.text;
+      nextMarkdown = normalizeLatinFullwidthPunctuation(bodyScan.text, effectiveLocale);
       nextFlags = bodyScan.geoFlags;
       data.contentMarkdown = nextMarkdown;
       data.contentHtml = markdownToSanitizedHtml(nextMarkdown);
@@ -351,9 +361,17 @@ export class StudioService {
         resolveProductLineLocalName(existingProductLine, market) ||
         existingProductLine?.name ||
         null;
+      const filteredFanOuts = filterRelevantFanOutQueries(
+        existing.brief?.targetFanOuts ?? [],
+        existing.targetPrompt,
+        {
+          brandName: existing.brandMarket.localBrandName,
+          category: effectiveCategory,
+        },
+      );
       const evaluation = evaluateGeoArticle({
         market,
-        locale: existing.targetLocale ?? existing.brandMarket.locale,
+        locale: effectiveLocale,
         localBrandName: existing.brandMarket.localBrandName,
         category: effectiveCategory,
         localCategory: effectiveCategory,
@@ -362,7 +380,7 @@ export class StudioService {
         title: nextTitle,
         targetPrompt: existing.targetPrompt,
         contentMarkdown: nextMarkdown,
-        targetFanOuts: existing.brief?.targetFanOuts ?? [],
+        targetFanOuts: filteredFanOuts,
         matchedFactIds: existing.brief?.matchedFactIds.length
           ? existing.brief.matchedFactIds
           : brandFacts.map((f) => f.id),

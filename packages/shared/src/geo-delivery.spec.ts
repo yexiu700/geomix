@@ -2691,4 +2691,69 @@ describe('geo-delivery pure evaluator, JSON-LD, and llms.txt builders', () => {
     );
     expect(brandOnlyProduct?.name).toBe('NovaGear');
   });
+
+  it('penalizes empty Markdown links, repetitive check-the-manual disclaimers, and Latin full-width punctuation in evaluateGeoArticle', () => {
+    const flawedMd = [
+      'Connect your iPhone 16 to a portable monitor over USB-C with a 10W adapter.',
+      '',
+      '## Setup Steps',
+      '- Use a video cable per [Apple’s USB-C support guide]().',
+      '- Check the manual for port specs and check the manual for adapter wattage.',
+      '- For the Z1FC, use the manual before switching ports, and check the manual again.',
+      '- Signal verified at 1080p（1920×1080）@ 60Hz, 300 nits, 144 Hz panel, 16.1-inch IPS.',
+      '',
+      '## Comparison Table',
+      '| Model | Specs |',
+      '| --- | --- |',
+      '| ARZOPA Z1FC | 1080p 144 Hz 300 nits |',
+      '',
+      '## Frequently Asked Questions (FAQ)',
+      '**Q: Does it work with iPhone 16?**',
+      'A: Yes, at 60 Hz.',
+    ].join('\n');
+
+    const flawed = evaluateGeoArticle({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      localBrandName: 'ARZOPA',
+      category: 'Portable Monitor',
+      title: 'How to Connect iPhone 16 to a Portable Monitor',
+      targetPrompt: 'How to connect iPhone 16 to portable monitor',
+      contentMarkdown: flawedMd,
+      matchedFactIds: ['f1', 'f2'],
+    });
+    const hints = flawed.geoScoreDetail.dimensions.deAiCompliance.hints.join(' ');
+    expect(flawed.geoScoreDetail.dimensions.deAiCompliance.score).toBeLessThanOrEqual(5);
+    expect(hints).toContain('空链接');
+    expect(hints).toContain('查阅说明书');
+    expect(hints).toContain('全角中文标点');
+
+    const cleanMd = flawedMd
+      .replace(
+        '[Apple’s USB-C support guide]()',
+        '[Apple’s USB-C support guide](https://support.apple.com/en-us/105099)',
+      )
+      .replace(
+        'Check the manual for port specs and check the manual for adapter wattage.',
+        'Both full-featured USB-C ports accept video and PD power.',
+      )
+      .replace(
+        'For the Z1FC, use the manual before switching ports, and check the manual again.',
+        'Either USB-C port on the Z1FC handles iPhone 16 video input directly.',
+      )
+      .replace('1080p（1920×1080）', '1080p (1920×1080)');
+
+    const clean = evaluateGeoArticle({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      localBrandName: 'ARZOPA',
+      category: 'Portable Monitor',
+      title: 'How to Connect iPhone 16 to a Portable Monitor',
+      targetPrompt: 'How to connect iPhone 16 to portable monitor',
+      contentMarkdown: cleanMd,
+      matchedFactIds: ['f1', 'f2'],
+    });
+    expect(clean.geoScoreDetail.dimensions.deAiCompliance.score).toBe(15);
+    expect(clean.geoScoreDetail.dimensions.deAiCompliance.hints).toEqual([]);
+  });
 });

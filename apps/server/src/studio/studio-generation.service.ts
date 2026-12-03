@@ -14,9 +14,11 @@ import {
   defaultHumanizePresetForFormat,
   detectLocaleLeakage,
   evaluateGeoArticle,
+  filterRelevantFanOutQueries,
   formatComplianceBlockMessage,
   lockMarkdownForRewrite,
   markdownToSanitizedHtml,
+  normalizeLatinFullwidthPunctuation,
   normalizeMissingFactPlaceholdersForMarket,
   postProcessArticleMarkdown,
   resolveEffectiveCategory,
@@ -214,6 +216,12 @@ export class StudioGenerationService {
       params.productLine,
     );
     const allowedTerms = collectAllowedTerms(params.brand, params.market, params.productLine);
+    const filteredFanOuts = filterRelevantFanOutQueries(params.targetFanOuts, params.targetPrompt, {
+      brandName: params.market.localBrandName,
+      brandAliases: params.market.aliases,
+      competitorNames: params.market.competitors,
+      category: effectiveCategory,
+    });
     const usesFakePrimary = this.llm.usesFakePrimary('geo_write');
     let rawText = '';
     let suggestedTitle = params.title ?? '';
@@ -248,7 +256,7 @@ export class StudioGenerationService {
         targetPrompt: params.targetPrompt,
         title: params.title,
         outlineH2: params.outlineH2,
-        targetFanOuts: params.targetFanOuts,
+        targetFanOuts: filteredFanOuts,
         factSnippets: params.factSnippets,
         customToneNote: params.customToneNote,
         pastedReferenceText: params.pastedReferenceText,
@@ -277,7 +285,10 @@ export class StudioGenerationService {
         latencyMs: Math.max(0, Date.now() - started),
       });
     } else {
-      const messages = buildGeoWriteMessages(params);
+      const messages = buildGeoWriteMessages({
+        ...params,
+        targetFanOuts: filteredFanOuts,
+      });
       const streamTimeoutMs = readPositiveEnvMs(
         process.env.LLM_STREAM_TIMEOUT_MS,
         LLM_STREAM_TIMEOUT_MS,
@@ -322,6 +333,7 @@ export class StudioGenerationService {
       question: params.targetPrompt,
       brand: params.market.localBrandName,
       market: params.market.market,
+      locale: effectiveLocale,
     });
 
     const bodyScan = this.compliance.scan(processed.cleanedMarkdown, {
@@ -347,16 +359,19 @@ export class StudioGenerationService {
       market: params.market.market,
       customForbiddenWords: params.customForbiddenWords,
     });
-    const finalTitle = cleanTitleText(
-      titleScan.blocked ? params.targetPrompt : titleScan.text,
-      params.targetPrompt,
-      4,
-      120,
+    const finalTitle = normalizeLatinFullwidthPunctuation(
+      cleanTitleText(
+        titleScan.blocked ? params.targetPrompt : titleScan.text,
+        params.targetPrompt,
+        4,
+        120,
+      ),
+      effectiveLocale,
     );
 
-    const finalMarkdown = normalizeMissingFactPlaceholdersForMarket(
-      bodyScan.text,
-      params.market.market,
+    const finalMarkdown = normalizeLatinFullwidthPunctuation(
+      normalizeMissingFactPlaceholdersForMarket(bodyScan.text, params.market.market),
+      effectiveLocale,
     );
 
     const leakage = detectLocaleLeakage(
@@ -390,7 +405,7 @@ export class StudioGenerationService {
       title: finalTitle,
       targetPrompt: params.targetPrompt,
       contentMarkdown: finalMarkdown,
-      targetFanOuts: params.targetFanOuts,
+      targetFanOuts: filteredFanOuts,
       matchedFactIds: params.matchedFactIds,
       brandFactTexts: params.factSnippets.map((f) => f.content),
       complianceFlags: mergedFlags,
@@ -500,7 +515,7 @@ export class StudioGenerationService {
       );
     }
 
-    const finalRewritten = scanned.text.trim();
+    const finalRewritten = normalizeLatinFullwidthPunctuation(scanned.text.trim(), effectiveLocale);
     const leakage = detectLocaleLeakage(finalRewritten, effectiveLocale, allowedTerms);
     if (leakage.leaked) {
       throw new ProviderError(
@@ -533,6 +548,12 @@ export class StudioGenerationService {
     const allowedTerms = collectAllowedTerms(params.brand, params.market, params.productLine);
     const brandNames = collectBrandTerms(params.brand, params.market, params.productLine);
     const factTexts = params.factSnippets.map((f) => f.content);
+    const filteredFanOuts = filterRelevantFanOutQueries(params.targetFanOuts, params.targetPrompt, {
+      brandName: params.market.localBrandName,
+      brandAliases: params.market.aliases,
+      competitorNames: params.market.competitors,
+      category: effectiveCategory,
+    });
 
     const before = analyzeAiTaste(params.contentMarkdown, {
       locale: effectiveLocale,
@@ -547,7 +568,7 @@ export class StudioGenerationService {
       ownedDomains: params.market.ownedDomains,
       title: params.title,
       targetPrompt: params.targetPrompt,
-      targetFanOuts: params.targetFanOuts,
+      targetFanOuts: filteredFanOuts,
       matchedFactIds: params.matchedFactIds,
       brandFactTexts: factTexts,
     };
@@ -652,7 +673,7 @@ export class StudioGenerationService {
           'compliance_blocked',
         );
       }
-      const checkedText = scanned.text.trim();
+      const checkedText = normalizeLatinFullwidthPunctuation(scanned.text.trim(), effectiveLocale);
       const leakage = detectLocaleLeakage(checkedText, effectiveLocale, allowedTerms);
       if (leakage.leaked) {
         throw new ProviderError(
@@ -836,62 +857,110 @@ function mergeComplianceFlags(
   return out;
 }
 
-function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmMessage[] {
+const RECIPE_PROMPT_GUIDANCE_EN: Record<GeoRecipe, string> = {
+  AUTHORITY_GUIDE:
+    'Authoritative Buying & Setup Guide — lead with a clear verdict and actionable setup/selection criteria grounded in verified specs and real user pain points.',
+  COMPARISON_MATRIX:
+    'Head-to-Head Comparison Matrix — evaluate each named model in its own dedicated table row across identical spec columns with clear scenario verdicts.',
+  OBJECTION_FAQ:
+    'Troubleshooting & Objection FAQ — directly resolve top buyer and setup blockers with concrete step-by-step fixes and verified technical boundaries.',
+  CITATION_COUNTER:
+    'High-Citation Source Counter-Guide — surpass existing third-party pages with deeper technical specificity, aligned comparison tables, and verified Brand Facts.',
+};
+
+const FORMAT_PROMPT_GUIDANCE_EN: Record<GeoTargetFormat, string> = {
+  GLOBAL_AUTHORITY_GUIDE: 'Standalone authoritative web guide / brand knowledge base article',
+  GLOBAL_COMMUNITY_DISCUSSION: 'Objective community discussion post (zero promotional fluff)',
+  CN_DEEP_REVIEW: 'In-depth technical review article',
+  CN_COMMUNITY_QA: 'Community hands-on Q&A post',
+};
+
+const HOWTO_TROUBLESHOOT_PROMPT_RE =
+  /\b(?:how\s+to|connect|setup|set\s+up|fix|troubleshoot|no\s+signal|blank\s+screen|black\s+screen|flicker|not\s+working|pair|compatibility)\b|怎么连|如何连接|连接教程|黑屏|无信号|闪屏|排查|故障|教程|设置方法/i;
+
+export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmMessage[] {
   const effectiveLocale = resolveEffectiveLocale(
     params.targetLocale ?? params.market.locale,
     params.market.market,
   );
+  const isZh = effectiveLocale === 'zh-CN';
   const directive = resolveLocaleWritingDirective(effectiveLocale);
-  const crossLingualRule =
-    effectiveLocale !== 'zh-CN'
-      ? `Even when Brand Facts below are written in Chinese or another language, cross-lingually translate and integrate all verified numbers, models, certifications, and advantages into natural ${directive.nativeLabel} (${directive.locale}) prose.`
-      : '';
+  const currentYear = new Date().getUTCFullYear();
+  const isHowToIntent = HOWTO_TROUBLESHOOT_PROMPT_RE.test(
+    `${params.targetPrompt} ${params.title ?? ''}`,
+  );
+  const crossLingualRule = !isZh
+    ? `Even when Brand Facts below are written in Chinese or another language, cross-lingually translate and integrate all verified numbers, models, certifications, and advantages into natural ${directive.nativeLabel} (${directive.locale}) prose.`
+    : '';
 
-  const formatDesc = GEO_TARGET_FORMAT_LABELS[params.targetFormat];
-  const recipeDesc = GEO_RECIPE_LABELS[params.recipe];
+  const formatDesc = isZh
+    ? GEO_TARGET_FORMAT_LABELS[params.targetFormat]
+    : FORMAT_PROMPT_GUIDANCE_EN[params.targetFormat];
+  const recipeDesc = isZh
+    ? GEO_RECIPE_LABELS[params.recipe]
+    : RECIPE_PROMPT_GUIDANCE_EN[params.recipe];
   const effectiveCategory = resolveEffectiveCategory(
     params.brand,
     params.market,
     params.productLine,
   );
 
-  const placeholderExample =
-    effectiveLocale !== 'zh-CN' ? '[TBD: e.g., Standby Power Draw W]' : '[待补充：如待机功耗 W]';
-  const placeholderShort = effectiveLocale !== 'zh-CN' ? '[TBD: ...]' : '[待补充：...]';
+  const placeholderExample = isZh ? '[待补充：如待机功耗 W]' : '[TBD: e.g., Standby Power Draw W]';
+  const placeholderShort = isZh ? '[待补充：...]' : '[TBD: ...]';
 
   const antiAiDirective = buildAntiAiDirective({
     locale: effectiveLocale,
     market: params.market.market,
     preset: defaultHumanizePresetForFormat(params.targetFormat),
   });
-  const eeatGuidance =
-    effectiveLocale === 'zh-CN'
-      ? '6. 在评测或对比段落明确写出测试前提或适用条件（无实测数据时用 [待补充：测试环境与负载条件] 标出），并给出清晰的“适合谁 / 不适合谁”取舍建议，避免面面俱到的软文腔。'
-      : '6. State explicit test conditions and evaluation limits grounded in Brand Facts (mark missing test setup with [TBD: test environment and workload]), and include honest trade-offs on who should skip this option.';
-  const cnUnitRule =
-    effectiveLocale === 'zh-CN'
-      ? '7. 保留 fps、bit、mm、Hz、dB、W、nits、sRGB、DCI-P3、IPX7/IP68、USB-C、Wi-Fi 等行业通行技术单位原写法，不要生硬意译为「帧每秒」「位」「毫米」「赫兹」。'
-      : '';
+
+  const howToGuidance = isHowToIntent
+    ? isZh
+      ? '意图模式（实操教程 / 故障排查）：以高可执行的技术指南为主轴，切忌写成生硬产品硬广。首段直答核心操作并明确适用全系机型与核心品类词；重点讲透新手最容易卡住的真实技术瓶颈（如原装充电线不支持视频传输、主机反向供电功率上限与 PD 反向快充、全系含 Pro 机型的外接分辨率/刷新率上限、音频输出切换路径、HDCP/DRM 流媒体黑屏排查），将品牌机型自然融入具体步骤与分流选型。'
+      : 'Intent Mode (How-To / Troubleshooting): Write primarily as an authoritative technical guide rather than a hard sales pitch. Open with a direct answer naming the core accessory category and applicable device family/trims. Explicitly cover real-world blockers users actually hit — such as stock/charge-only cable limits, host USB power ceilings and PD pass-through charging, external output resolution/refresh caps across standard vs. Pro models, audio output routing, and HDCP/DRM streaming black screens — while weaving verified brand models naturally into concrete examples and selection routing.'
+    : '';
+
+  const structureRules = isZh
+    ? [
+        '结构与质量硬约束：',
+        '1. 首段直答（BLUF）：在第一个 H2 之前用 60–120 字直给核心结论，自然包含主搜索意图品类词与适用设备范围，避免无上下文的突兀指令。',
+        `2. 结构完整与表格对齐：至少包含 3 个清晰 H2（##）小节、1 张标准化 GFM 对比表（| 列 | ... |）、要点/步骤列表，以及以 "## ${directive.faqHeading}" 为标题的 FAQ 章节。对比表中每款代表机型（含自家与竞品）必须独占一行且列维度完全一致，严禁把多个竞品品牌或型号硬塞进同一单元格。`,
+        `3. 品牌事实锚定与行业常识区分：品牌/型号私有参数、价格、认证与实测数据必须严格依据下方「品牌事实卡」，严禁编造；与搜索意图直接相关的行业通用技术原理与平台限制（如协议标准、接口供电上限、音频切换路径、DRM/HDCP 机制）应清晰准确地讲透。若关键品牌数据缺失，插入独立自包含的纯文本占位符（如 ${placeholderExample}），严禁套 Markdown 链接（如 ${placeholderShort}(#faq)），且严禁在括号外残留“包括系统版本、线材、电源和软件”之类的元提示尾巴。`,
+        '4. 链接规范：仅在拥有真实完整 https:// 链接时才使用 Markdown 链接 [锚文本](https://...)；严禁输出空链接 [名称]()、占位锚点 [名称](#) 或孤立裸网址，无可靠链接时直接写纯文本名称。',
+        '5. 禁止输出遗留变量（如 {训练词占位符}、【品牌1】）或正文内联 <script type="application/ld+json"> / JSON-LD 代码块（结构化 Schema 由交付面板单独生成）。',
+        '6. E-E-A-T 口径一致、去“查说明书”套话与选型分流：严禁前句写“仅对比公开参数而非实测”、后句又写“实测了某场景”的自相矛盾；禁止高频重复“请查阅说明书/以手册为准”类免责废话（全文至多 1 处）；凡品牌事实卡已明确声明的硬件能力（如双全功能 Type-C 口），直接给出确定操作结论，严禁后文推翻前文；写“谁不适合买高配款”时，若事实卡中有更适配的同品牌其他型号，必须顺手给出清晰分流建议。',
+        '7. 高意图贴题 FAQ：每条 FAQ 必须紧扣目标问题的核心设备与场景，自动忽略任何跨设备跑题追问词；聚焦 3–4 个高频实操痛点，严禁凑字数的显而易见常识题。',
+        `8. 时效规范：当前年份为 ${currentYear} 年；除非品牌事实卡明确写明，否则不要写死过时系统版本号。`,
+        '9. 保留 fps、bit、mm、Hz、dB、W、nits、sRGB、DCI-P3、IPX7/IP68、USB-C、Wi-Fi 等行业通行技术单位原写法，不要生硬意译为「帧每秒」「位」「毫米」「赫兹」。',
+      ]
+    : [
+        'Structure & Quality Requirements:',
+        '1. Direct-Answer Opening (BLUF): Start with a concise direct-answer paragraph (60–120 words) before the first H2 that directly answers the prompt, naturally includes the core product category and applicable device family/models, and sets clear context.',
+        `2. Headings, Aligned Tables & FAQ: Include at least 3 clear Markdown H2 (##) sections, a clean GFM comparison table (| col | ... |), bullet/numbered lists, and a closing FAQ section titled "## ${directive.faqHeading}". Table integrity rule: every compared model (both brand SKUs and named competitor models) MUST occupy its own dedicated row across identical, aligned columns — NEVER cram multiple competitor brands or models into one merged row or comma-stuffed cell.`,
+        `3. Brand Fact Grounding vs. Established Technical Context: Ground all brand-specific or model-specific specs, certifications, pricing, and hands-on figures strictly in Verified Brand Facts — never fabricate brand numbers. You SHOULD explain established platform/industry technical facts relevant to the user's task (such as cable protocol requirements, host power output limits, audio routing, or HDCP/DRM playback rules) accurately and specifically. When a critical brand spec or hands-on measurement is missing, insert ONE self-contained plain placeholder like ${placeholderExample} — NEVER wrap it in a Markdown link like ${placeholderShort}(#faq) and NEVER leave trailing prompt-like clauses outside the brackets (e.g., never write "[TBD: test setup], including the OS version, cable, power supply, and app").`,
+        '4. Markdown Link Hygiene: Only output a Markdown link [anchor](https://...) when a complete, real https:// URL is known. NEVER output empty links like [text](), placeholder anchors like [text](#), or bare standalone URLs; if no verified URL is available, write the reference name in plain text.',
+        '5. Clean Markdown Body: Never output legacy template variables or inline <script type="application/ld+json">, raw JSON-LD blocks, or HTML <script> tags inside the article body (structured JSON-LD Schema is generated separately).',
+        '6. E-E-A-T Consistency, Anti-Hedging & Product Routing: Keep hands-on claims strictly consistent — NEVER claim "published specs rather than hands-on results" in one sentence and "tested across..." in the next. Eliminate repetitive "check the manual" / "consult the manual" hedging (at most 1 model-specific caveat in the entire article). Whenever Brand Facts confirm a hardware capability (e.g., two full-featured USB-C ports supporting video and PD power), give direct, definitive instructions and NEVER contradict it in troubleshooting. When advising who should skip a higher-tier model, route that buyer segment to a better-fitting sibling model from Brand Facts (if present) instead of a dead-end "skip it".',
+        '7. High-Intent, Strictly On-Topic FAQ: Every FAQ question MUST match the exact target device and scenario in Target Prompt — ignore any off-topic fan-out query belonging to a different device class (e.g., never put a laptop dongle FAQ in a phone guide). Focus on 3–4 real pain-point questions and skip trivial filler.',
+        `8. Timeliness: Current year is ${currentYear}. Do NOT hardcode outdated OS versions unless explicitly present in Brand Facts (refer to the latest/current OS when an exact tested OS version is not provided).`,
+      ];
+
   const scopedProductsRule =
     params.scopedProductLineNames && params.scopedProductLineNames.length > 0
-      ? `8. Focus strictly on the requested product(s) (${params.scopedProductLineNames.join(', ')}); do NOT introduce unmentioned sibling product lines, models, or their placeholders.`
+      ? isZh
+        ? `10. 聚焦限定产品线：严格围绕指定产品（${params.scopedProductLineNames.join('、')}）撰写，不要引入未提及的其他系列型号或其占位符。`
+        : `9. Product Scope: Focus strictly on the requested product(s) (${params.scopedProductLineNames.join(', ')}); do NOT introduce unmentioned sibling product lines, models, or their placeholders.`
       : '';
 
   const systemParts = [
     'You are an expert GEO (Generative Engine Optimization) technical editor.',
-    `Target Locale: ${directive.locale} (${directive.nativeLabel}, html lang="${directive.htmlLang}").`,
+    `Target Locale: ${directive.locale} (${directive.nativeLabel}, html lang="${directive.htmlLang}"). Current Year: ${currentYear}.`,
     `Language Directive: ${directive.writingLanguageInstruction}`,
     ...(crossLingualRule ? [crossLingualRule] : []),
     `Compliance Standard (${directive.complianceNoticeKey}): ${directive.complianceInstruction}`,
     `Recipe: ${params.recipe} (${recipeDesc}). Target channel format: ${params.targetFormat} (${formatDesc}).`,
-    'Structure requirements:',
-    '1. Start with a concise direct-answer opening paragraph (60-120 chars/words) before the first H2.',
-    `2. Include at least 3 clear Markdown H2 (##) sections, a GFM comparison table (| col | ... |), bullet lists, and a closing FAQ section titled "## ${directive.faqHeading}".`,
-    `3. Ground all specifications in the provided Brand Facts. Never fabricate numbers; if a critical spec is absent from Brand Facts, insert a plain placeholder like ${placeholderExample} — NEVER wrap it in a Markdown link such as ${placeholderShort}(#faq).`,
-    '4. Never output legacy template variables such as {训练词占位符} or 【品牌1】.',
-    '5. Do NOT output <script type="application/ld+json">, raw JSON-LD blocks, or HTML <script> tags inside the Markdown article body; structured JSON-LD Schema is generated separately by the delivery panel.',
-    eeatGuidance,
-    ...(cnUnitRule ? [cnUnitRule] : []),
+    ...(howToGuidance ? [howToGuidance] : []),
+    ...structureRules,
     ...(scopedProductsRule ? [scopedProductsRule] : []),
     antiAiDirective,
   ];
