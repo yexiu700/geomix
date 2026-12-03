@@ -156,8 +156,8 @@ export function VisibilityTrendChart({
       >
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="rgba(61,224,200,0.28)" />
-            <stop offset="100%" stopColor="rgba(61,224,200,0.01)" />
+            <stop offset="0%" stopColor="var(--gm-sig-cited)" stopOpacity={0.28} />
+            <stop offset="100%" stopColor="var(--gm-sig-cited)" stopOpacity={0.01} />
           </linearGradient>
         </defs>
 
@@ -219,13 +219,25 @@ export function VisibilityTrendChart({
                   {shortDateLabel(pt.date)}
                 </text>
               ) : null}
+              {active ? (
+                <circle
+                  cx={x}
+                  cy={y}
+                  r={6.5}
+                  fill="none"
+                  stroke={GM.chart.activeHalo}
+                  strokeWidth={2}
+                  pointerEvents="none"
+                  aria-hidden="true"
+                />
+              ) : null}
               <circle
                 cx={x}
                 cy={y}
                 r={active ? 4.5 : pt.completedChecks > 0 ? 3 : 2}
-                fill={pt.completedChecks > 0 ? GM.sig.cited : GM.bg.elevated}
+                fill={pt.completedChecks > 0 ? GM.sig.cited : GM.bg.control}
                 stroke={
-                  active ? GM.phosphor : pt.completedChecks > 0 ? GM.sig.cited : GM.chart.axis
+                  active ? GM.chart.active : pt.completedChecks > 0 ? GM.sig.cited : GM.chart.axis
                 }
                 strokeWidth={active ? 2 : 1.5}
                 className="gm-trend-node"

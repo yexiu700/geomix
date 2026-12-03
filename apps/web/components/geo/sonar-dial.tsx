@@ -176,8 +176,8 @@ export function SonarDial(p: SonarDialProps): JSX.Element {
             x2={sweepStart.x}
             y2={sweepStart.y}
           >
-            <stop offset="0%" stopColor="rgba(197,240,74,0.22)" />
-            <stop offset="100%" stopColor="rgba(197,240,74,0)" />
+            <stop offset="0%" stopColor="var(--gm-phosphor)" stopOpacity={0.22} />
+            <stop offset="100%" stopColor="var(--gm-phosphor)" stopOpacity={0} />
           </linearGradient>
         </defs>
         {RING_RADII.map((r) => (
@@ -211,12 +211,23 @@ export function SonarDial(p: SonarDialProps): JSX.Element {
           const sel = p.selectedEngine === eng.key;
           return (
             <g key={eng.key}>
+              {sel && !isEmpty ? (
+                <line
+                  x1={CX}
+                  y1={CY}
+                  x2={spokeEnd.x}
+                  y2={spokeEnd.y}
+                  stroke={GM.chart.activeHalo}
+                  strokeWidth={4}
+                  aria-hidden="true"
+                />
+              ) : null}
               <line
                 x1={CX}
                 y1={CY}
                 x2={spokeEnd.x}
                 y2={spokeEnd.y}
-                stroke={sel && !isEmpty ? GM.phosphor : GM.line.l1}
+                stroke={sel && !isEmpty ? GM.chart.active : GM.line.l1}
                 strokeWidth={sel && !isEmpty ? 1.5 : 1}
               />
               {!isEmpty &&
@@ -258,13 +269,15 @@ export function SonarDial(p: SonarDialProps): JSX.Element {
                     y1={CY}
                     x2={sweepLead.x}
                     y2={sweepLead.y}
-                    stroke="rgba(197,240,74,0.6)"
+                    stroke="var(--gm-phosphor)"
+                    strokeOpacity={0.6}
                     strokeWidth={1}
                   />
                 </g>
                 <polygon
                   points={polyPoints}
-                  fill="rgba(61,224,200,0.12)"
+                  fill="var(--gm-sig-cited)"
+                  fillOpacity={0.12}
                   stroke={GM.sig.cited}
                   strokeWidth={1.5}
                   strokeLinejoin="round"

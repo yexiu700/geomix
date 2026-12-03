@@ -554,3 +554,135 @@ describe('Sonar Ink 2.0 visual-debt ratchet (#390)', () => {
     expect(insetBorderRingCount).toBeLessThanOrEqual(60);
   });
 });
+
+// === Theme tokenization & hardcoded-color anti-regression ratchet (#464) ===
+
+const THEME_HARDCODE_BASELINE = {
+  globalsCssRawRgbaOutsideTokens: 0,
+  globalsCssRawHexOutsideTokens: 0,
+  globalsCssPrintHardcodedHex: 18,
+  componentsRawDarkColorLiterals: 0,
+} as const;
+
+const RAW_DARK_SIGNAL_HEX_RE =
+  /#(3de0c8|ff7a59|6fa8ff|f2b84b|f0605d|c5f04a|cefa29|e9c46a|b692f6|8bd3ff)\b/gi;
+const RAW_DARK_RGBA_RE =
+  /\brgba\(\s*(?:255\s*,\s*255\s*,\s*255|197\s*,\s*240\s*,\s*74|61\s*,\s*224\s*,\s*200|255\s*,\s*122\s*,\s*89|111\s*,\s*168\s*,\s*255|242\s*,\s*184\s*,\s*75|240\s*,\s*96\s*,\s*93)\b/g;
+
+function stripTsAndJsComments(src: string): string {
+  return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+}
+
+function isThemeTokenBlockHeader(header: string): boolean {
+  const selectors = header
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return (
+    selectors.length > 0 &&
+    selectors.every(
+      (sel) => sel === ':root' || /^(:root)?\[data-theme=(['"])(?:dark|light)\2\]$/.test(sel),
+    )
+  );
+}
+
+function splitGlobalsCssBlocks(css: string): {
+  tokenBlocks: string[];
+  printBlocks: string[];
+  otherCss: string;
+} {
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const tokenBlocks: string[] = [];
+  const printBlocks: string[] = [];
+  const otherChunks: string[] = [];
+
+  let i = 0;
+  const n = stripped.length;
+  let buf = '';
+
+  while (i < n) {
+    const ch = stripped[i]!;
+    if (ch === '{') {
+      const header = buf.trim();
+      buf = '';
+      let depth = 1;
+      let j = i + 1;
+      while (j < n && depth > 0) {
+        if (stripped[j] === '{') depth += 1;
+        else if (stripped[j] === '}') depth -= 1;
+        j += 1;
+      }
+      const body = stripped.slice(i + 1, j - 1);
+      if (isThemeTokenBlockHeader(header)) {
+        tokenBlocks.push(`${header} { ${body} }`);
+      } else if (header.includes('@media print')) {
+        printBlocks.push(`${header} { ${body} }`);
+      } else {
+        otherChunks.push(`${header} { ${body} }`);
+      }
+      i = j;
+    } else {
+      buf += ch;
+      i += 1;
+    }
+  }
+
+  return { tokenBlocks, printBlocks, otherCss: otherChunks.join('\n') };
+}
+
+describe('Theme tokenization & hardcoded-color ratchet (#464)', () => {
+  it('forbids raw rgb/rgba and hex color literals in globals.css outside token blocks and @media print', () => {
+    const globalsCss = readFileSync(join(WEB_ROOT, 'app/globals.css'), 'utf8');
+    const { tokenBlocks, printBlocks, otherCss } = splitGlobalsCssBlocks(globalsCss);
+
+    expect(tokenBlocks.length).toBeGreaterThanOrEqual(1);
+    const rawRgbaMatches = otherCss.match(new RegExp('rgba?\\([^)]*\\)', 'g')) ?? [];
+    const rawHexMatches = otherCss.match(/#[0-9a-fA-F]{3,8}\b/g) ?? [];
+    const printHexMatches = printBlocks.join('\n').match(/#[0-9a-fA-F]{3,8}\b/g) ?? [];
+
+    expect(
+      rawRgbaMatches,
+      `Unexpected rgba() in globals.css: ${rawRgbaMatches.join(', ')}`,
+    ).toHaveLength(THEME_HARDCODE_BASELINE.globalsCssRawRgbaOutsideTokens);
+    expect(
+      rawHexMatches,
+      `Unexpected #hex in globals.css: ${rawHexMatches.join(', ')}`,
+    ).toHaveLength(THEME_HARDCODE_BASELINE.globalsCssRawHexOutsideTokens);
+    expect(printHexMatches.length).toBeLessThanOrEqual(
+      THEME_HARDCODE_BASELINE.globalsCssPrintHardcodedHex,
+    );
+  });
+
+  it('forbids hardcoded dark rgba/hex color literals in non-marketing UI components', () => {
+    const files = collectProductionSourceFiles(COMPONENTS_DIR);
+    const violations: string[] = [];
+
+    for (const file of files) {
+      const rel = toPosixRel(file);
+      if (rel.startsWith('components/marketing/') || rel === 'components/brand/geomix-logo.tsx') {
+        continue;
+      }
+      const code = stripTsAndJsComments(readFileSync(file, 'utf8'));
+      const rgbaHits = code.match(RAW_DARK_RGBA_RE) ?? [];
+      const hexHits = code.match(RAW_DARK_SIGNAL_HEX_RE) ?? [];
+      if (rgbaHits.length > 0 || hexHits.length > 0) {
+        violations.push(`${rel}: ${[...rgbaHits, ...hexHits].join(', ')}`);
+      }
+    }
+
+    expect(violations.length).toBeLessThanOrEqual(
+      THEME_HARDCODE_BASELINE.componentsRawDarkColorLiterals,
+    );
+    expect(violations).toEqual([]);
+  });
+
+  it('enforces color-mix in ColorPill and --gm-control-bg in native select styles', () => {
+    const primitives = readFileSync(join(WEB_ROOT, 'components/geo/primitives.tsx'), 'utf8');
+    expect(primitives).not.toContain('hexToRgba');
+    expect(primitives).toContain('color-mix(in srgb,');
+
+    const selectStyles = readFileSync(join(WEB_ROOT, 'lib/select-styles.ts'), 'utf8');
+    expect(selectStyles).toContain('var(--gm-control-bg)');
+    expect(selectStyles).not.toContain('var(--gm-bg-elevated)');
+  });
+});

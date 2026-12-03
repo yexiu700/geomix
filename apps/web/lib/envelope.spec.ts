@@ -106,13 +106,13 @@ describe('envelope helpers (#264)', () => {
     expect(NATIVE_SELECT_STYLE).toMatchObject({
       width: '100%',
       height: 32,
-      backgroundColor: 'var(--gm-bg-elevated)',
+      backgroundColor: 'var(--gm-control-bg)',
       color: 'var(--gm-fg-1)',
     });
     expect(COMPACT_SELECT_STYLE).toMatchObject({
       maxWidth: '100%',
       height: 32,
-      backgroundColor: 'var(--gm-bg-elevated)',
+      backgroundColor: 'var(--gm-control-bg)',
       color: 'var(--gm-fg-1)',
     });
     expect(COMPACT_SELECT_STYLE.width).toBeUndefined();

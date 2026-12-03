@@ -24,13 +24,6 @@ const ENGINE_MAP = new Map<string, (typeof S.VISIBILITY_ENGINES)[number]>(
   S.VISIBILITY_ENGINES.map((item) => [item.key, item]),
 );
 
-function hexToRgba(hex: string, alpha: number): string {
-  const c = hex.replace('#', '');
-  if (c.length !== 6) return `rgba(154,166,178,${alpha})`;
-  const [r, g, b] = [0, 2, 4].map((i) => Number.parseInt(c.slice(i, i + 2), 16));
-  return `rgba(${r},${g},${b},${alpha})`;
-}
-
 function ColorPill({
   color,
   children,
@@ -41,10 +34,11 @@ function ColorPill({
   title?: string;
 }) {
   const style = {
+    '--gm-pill-color': color,
     color,
-    background: hexToRgba(color, 0.14),
-    border: `1px solid ${hexToRgba(color, 0.32)}`,
-  };
+    background: `color-mix(in srgb, ${color} 14%, transparent)`,
+    border: `1px solid color-mix(in srgb, ${color} 32%, transparent)`,
+  } as CSSProperties;
   return (
     <span className="gm-pill" title={title} style={style}>
       <span className="gm-pill-dot" style={{ background: color }} aria-hidden="true" />
