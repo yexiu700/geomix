@@ -1,0 +1,336 @@
+/* v2.2 Near-Miss table wrap (isolated from .gm-vis-table-wrap invariant) */
+.gm-near-miss-table-wrap {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.gm-near-miss-table-wrap .ant-table table {
+  table-layout: fixed;
+}
+
+/* /visibility 12-Column Chart Grid & Monochrome Competitor SoV */
+.gm-vis-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--gm-sp-4);
+  min-width: 0;
+}
+
+.gm-vis-chart-span-5 {
+  grid-column: span 5;
+  min-width: 0;
+}
+
+.gm-vis-chart-span-7 {
+  grid-column: span 7;
+  min-width: 0;
+}
+
+.gm-vis-chart-span-6 {
+  grid-column: span 6;
+  min-width: 0;
+}
+
+.gm-vis-chart-span-12 {
+  grid-column: span 12;
+  min-width: 0;
+}
+
+.gm-vis-chart-card {
+  height: 100%;
+}
+
+.gm-vis-chart-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gm-sp-2);
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-3);
+}
+
+.gm-vis-chart-unit,
+.gm-vis-chart-range {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 var(--gm-sp-2);
+  border-radius: var(--gm-radius-xs);
+  background: var(--gm-surface-2);
+  color: var(--gm-fg-3);
+  white-space: nowrap;
+}
+
+.gm-vis-sov-name--brand {
+  font-weight: 600;
+  color: var(--gm-fg-1);
+}
+
+.gm-sov-fill--brand {
+  background: var(--gm-sig-cited);
+  background-image: none;
+}
+
+.gm-sov-fill--competitor {
+  background: var(--gm-fg-4);
+  background-image: none;
+}
+
+.gm-vis-sentiment-seg--positive,
+.gm-vis-sentiment-dot--positive {
+  background: var(--gm-sig-cited);
+}
+
+.gm-vis-sentiment-seg--neutral,
+.gm-vis-sentiment-dot--neutral {
+  background: var(--gm-fg-3);
+}
+
+.gm-vis-sentiment-seg--mixed,
+.gm-vis-sentiment-dot--mixed {
+  background: var(--gm-warning);
+}
+
+.gm-vis-sentiment-seg--negative,
+.gm-vis-sentiment-dot--negative {
+  background: var(--gm-danger);
+}
+
+.gm-vis-cell-time {
+  white-space: normal;
+  line-height: 1.35;
+}
+
+.gm-vis-detail-panel.gm-ui-section--card {
+  padding: 0;
+}
+
+.gm-vis-detail-error {
+  padding: var(--gm-sp-4);
+}
+
+/* Near-Miss 4-Tier Panel (.gm-nm-*) */
+.gm-nm-ownership-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gm-nm-tier-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gm-nm-score-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-2);
+}
+
+.gm-nm-score-val {
+  color: var(--gm-phosphor);
+  font-weight: 600;
+}
+
+.gm-nm-page-cell {
+  gap: var(--gm-sp-1);
+}
+
+.gm-nm-prompt {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-2);
+}
+
+.gm-nm-snippet {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-3);
+}
+
+.gm-nm-source-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gm-sp-1);
+  align-items: flex-start;
+}
+
+.gm-nm-engine-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gm-sp-1);
+  min-width: 0;
+}
+
+.gm-nm-muted,
+.gm-nm-time {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-3);
+}
+
+.gm-nm-fallback-alert {
+  margin-bottom: var(--gm-sp-3);
+}
+
+/* Citation Counter Modal (.gm-counter-*) */
+.gm-counter-desc {
+  font-size: var(--gm-fs-xs);
+  line-height: var(--gm-lh-xs);
+  color: var(--gm-fg-3);
+}
+
+.gm-counter-toggle-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.gm-counter-link-btn {
+  padding: 0;
+}
+
+.gm-counter-fallback-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gm-sp-2);
+}
+
+.gm-counter-fallback-title {
+  font-size: var(--gm-fs-sm);
+  color: var(--gm-warning);
+}
+
+@media (max-width: 1024px) {
+  .gm-vis-chart-span-5,
+  .gm-vis-chart-span-7,
+  .gm-vis-chart-span-6,
+  .gm-vis-chart-span-12 {
+    grid-column: span 12;
+  }
+}
+
+.gm-vis-dial-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.gm-vis-alert-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gm-vis-count-muted {
+  color: var(--gm-fg-3);
+  font-size: 12px;
+}
+
+/* Issue #443: Multi-engine & multi-product-line MRR rank comparison table (isolated from .gm-vis-table-wrap) */
+.gm-vis-rank-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.gm-vis-rank-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gm-vis-rank-subtitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--gm-fg-2);
+}
+
+.gm-vis-rank-table-wrap {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.gm-vis-rank-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.gm-vis-rank-table th,
+.gm-vis-rank-table td {
+  padding: 9px 10px;
+  box-shadow: inset 0 -1px 0 var(--gm-line-1);
+  color: var(--gm-fg-1);
+  vertical-align: middle;
+}
+
+.gm-vis-rank-table th {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--gm-fg-3);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.gm-vis-rank-col-name {
+  width: 22%;
+}
+
+.gm-vis-rank-col-num {
+  width: 14%;
+  text-align: right !important;
+}
+
+.gm-vis-rank-col-score {
+  width: 22%;
+  text-align: right !important;
+}
+
+.gm-vis-rank-th-inline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.gm-vis-rank-name {
+  font-weight: 500;
+  color: var(--gm-fg-1);
+}
+
+.gm-vis-rank-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--gm-fg-2);
+}
+
+.gm-vis-rank-top1 {
+  color: var(--gm-fg-1);
+  font-weight: 600;
+}
+
+.gm-vis-rank-mrr {
+  color: var(--gm-sig-cited);
+  font-weight: 600;
+}
+
+.gm-vis-rank-row--active td {
+  background: var(--gm-bg-hover);
+}
+
+.gm-vis-rank-table tbody tr:last-child td {
+  box-shadow: none;
+}

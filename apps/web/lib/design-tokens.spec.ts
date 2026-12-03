@@ -4,9 +4,6 @@ import {
   TASK_STATUSES,
   VISIBILITY_SENTIMENTS,
 } from '@geomix/shared';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { theme as antdTheme } from 'antd';
 import { describe, expect, it } from 'vitest';
 import {
@@ -18,8 +15,7 @@ import {
   getGmAntdTheme,
   truncateMiddle,
 } from './design-tokens';
-
-const WEB_ROOT = fileURLToPath(new URL('..', import.meta.url));
+import { readBundledGlobalsCss } from './test-css';
 
 function collectStringLeaves(value: unknown): string[] {
   if (typeof value === 'string') return [value];
@@ -101,7 +97,7 @@ describe('design-tokens', () => {
     expect(Object.keys(GM.itemStatus).sort()).toEqual([...ITEM_STATUSES].sort());
     expect(Object.keys(GM.sentiment).sort()).toEqual([...VISIBILITY_SENTIMENTS].sort());
 
-    const globalsCss = readFileSync(join(WEB_ROOT, 'app/globals.css'), 'utf8');
+    const globalsCss = readBundledGlobalsCss();
     const darkBlockMatch = globalsCss.match(/:root,\s*\[data-theme='dark'\]\s*\{([\s\S]*?)\n\}/);
     const lightBlockMatch = globalsCss.match(
       /:root\[data-theme='light'\],\s*\[data-theme='light'\]\s*\{([\s\S]*?)\n\}/,

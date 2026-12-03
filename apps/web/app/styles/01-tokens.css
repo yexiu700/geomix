@@ -1,0 +1,327 @@
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/inter-latin-wght-normal.woff2') format('woff2');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url('/fonts/jetbrains-mono-latin-wght-normal.woff2') format('woff2');
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Sonar Ink 2.0: 7-step typography scale (min 12px for CJK legibility) */
+  --gm-fs-xs: 12px;
+  --gm-lh-xs: 18px;
+  --gm-fs-sm: 13px;
+  --gm-lh-sm: 20px;
+  --gm-fs-md: 14px;
+  --gm-lh-md: 22px;
+  --gm-fs-lg: 16px;
+  --gm-lh-lg: 24px;
+  --gm-fs-xl: 20px;
+  --gm-lh-xl: 28px;
+  --gm-fs-2xl: 28px;
+  --gm-lh-2xl: 34px;
+  --gm-fs-prose: 15px;
+  --gm-lh-prose: 26px;
+
+  /* Sonar Ink 2.0: 4pt spacing scale (7 steps) */
+  --gm-sp-1: 4px;
+  --gm-sp-2: 8px;
+  --gm-sp-3: 12px;
+  --gm-sp-4: 16px;
+  --gm-sp-6: 24px;
+  --gm-sp-8: 32px;
+  --gm-sp-12: 48px;
+
+  /* Sonar Ink 2.0: Layout containers */
+  --gm-container-wide: 1360px;
+  --gm-container-form: 1040px;
+  --gm-measure-prose: 720px;
+
+  /* Sonar Ink 2.0: Layered dark surfaces, single-layer borders & top specular rim */
+  --gm-surface-0: #090b0a;
+  --gm-surface-1: #111513;
+  --gm-surface-2: #181d1b;
+  --gm-surface-3: #202623;
+  --gm-control-bg: #181d1b;
+  --gm-sider-bg: #090b0a;
+  --gm-border-outer: rgba(255, 255, 255, 0.065);
+  --gm-border-inner: rgba(255, 255, 255, 0.06);
+  --gm-specular-top: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+
+  /* Background hierarchy (legacy aliases mapped to Sonar Ink 2.0 surfaces) */
+  --gm-bg-base: var(--gm-surface-0);
+  --gm-bg-surface: var(--gm-surface-1);
+  --gm-bg-elevated: var(--gm-surface-2);
+  --gm-bg-overlay: var(--gm-surface-3);
+  --gm-bg-hover: rgba(255, 255, 255, 0.035);
+  --gm-bg-selected: rgba(197, 240, 74, 0.07);
+  --gm-mask: rgba(4, 6, 5, 0.72);
+
+  /* Lines (1px hairline) */
+  --gm-line-1: rgba(255, 255, 255, 0.06);
+  --gm-line-2: rgba(255, 255, 255, 0.1);
+  --gm-line-strong: rgba(255, 255, 255, 0.16);
+
+  /* Foregrounds (calibrated to WCAG AA on #111513: --gm-fg-3 >= 5.2:1) */
+  --gm-fg-1: #eef2f0;
+  --gm-fg-2: #adb6b2;
+  --gm-fg-3: #838d89;
+  --gm-fg-4: #5e6864;
+
+  /* Brand accent: Phosphor & neutral selection */
+  --gm-phosphor: #c5f04a;
+  --gm-phosphor-hover: #d4f772;
+  --gm-phosphor-active: #a9d62f;
+  --gm-phosphor-a08: rgba(197, 240, 74, 0.08);
+  --gm-phosphor-a16: rgba(197, 240, 74, 0.16);
+  --gm-phosphor-a24: rgba(197, 240, 74, 0.24);
+  --gm-phosphor-a40: rgba(197, 240, 74, 0.4);
+  --gm-phosphor-a80: rgba(197, 240, 74, 0.8);
+  --gm-on-phosphor: #0a0c0b;
+  --gm-logo-fg: #ffffff;
+  --gm-logo-accent: #cefa29;
+  --gm-accent: var(--gm-phosphor);
+  --gm-selected-bg: rgba(255, 255, 255, 0.07);
+  --gm-selected-fg: var(--gm-fg-1);
+
+  /* GEO semantic signal colors */
+  --gm-sig-cited: #3de0c8;
+  --gm-sig-cited-soft: rgba(61, 224, 200, 0.14);
+  --gm-sig-mention: #9aa6b2;
+  --gm-sig-mention-soft: rgba(154, 166, 178, 0.14);
+  --gm-sig-competitor: #ff7a59;
+  --gm-sig-competitor-soft: rgba(255, 122, 89, 0.14);
+  --gm-sig-absent: #59625f;
+  --gm-sig-absent-soft: rgba(89, 98, 95, 0.12);
+
+  /* Citation source kinds */
+  --gm-src-owned: #3de0c8;
+  --gm-src-competitor: #ff7a59;
+  --gm-src-social: #6fa8ff;
+  --gm-src-authority: #e9c46a;
+  --gm-src-ecommerce: #b692f6;
+  --gm-src-other: #7c8683;
+
+  /* Sentiment */
+  --gm-sentiment-positive: #3de0c8;
+  --gm-sentiment-neutral: #9aa6b2;
+  --gm-sentiment-mixed: #f2b84b;
+  --gm-sentiment-negative: #f0605d;
+
+  /* Task & item status */
+  --gm-status-queued: #9aa6b2;
+  --gm-status-running: #6fa8ff;
+  --gm-status-paused: #f2b84b;
+  --gm-status-completed: #3de0c8;
+  --gm-status-partial: #e9c46a;
+  --gm-status-failed: #f0605d;
+  --gm-status-cancelled: #838d89;
+  --gm-status-pending: #9aa6b2;
+  --gm-status-success: #3de0c8;
+  --gm-status-skipped: #838d89;
+
+  /* Status & chart colors */
+  --gm-success: #3de0c8;
+  --gm-info: #6fa8ff;
+  --gm-info-soft: rgba(111, 168, 255, 0.14);
+  --gm-warning: #f2b84b;
+  --gm-danger: #f0605d;
+  --gm-chart-1: #8bd3ff;
+  --gm-chart-2: #f2b84b;
+  --gm-chart-3: #3de0c8;
+  --gm-chart-grid: rgba(255, 255, 255, 0.06);
+  --gm-chart-axis: var(--gm-fg-3);
+  --gm-chart-active: var(--gm-phosphor);
+  --gm-chart-active-halo: transparent;
+
+  /* Skeleton, scrollbar & neutral tints */
+  --gm-skeleton-from: rgba(255, 255, 255, 0.04);
+  --gm-skeleton-mid: rgba(255, 255, 255, 0.08);
+  --gm-scrollbar-thumb: rgba(255, 255, 255, 0.16);
+  --gm-scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
+  --gm-tint-1: rgba(255, 255, 255, 0.03);
+  --gm-tint-2: rgba(255, 255, 255, 0.04);
+  --gm-tint-3: rgba(255, 255, 255, 0.05);
+  --gm-tint-4: rgba(255, 255, 255, 0.06);
+  --gm-tint-5: rgba(255, 255, 255, 0.08);
+
+  /* Typography */
+  --gm-font-sans:
+    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', sans-serif;
+  --gm-font-mono: 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
+  --gm-text-micro: 12px;
+  --gm-text-caption: 12px;
+  --gm-text-body-sm: 13px;
+  --gm-text-body: 14px;
+  --gm-text-h4: 16px;
+  --gm-text-h3: 20px;
+  --gm-text-kpi: 28px;
+  --gm-text-hero: 40px;
+
+  /* Spacing & radius */
+  --gm-space-1: 4px;
+  --gm-space-2: 8px;
+  --gm-space-3: 12px;
+  --gm-space-4: 16px;
+  --gm-space-5: 20px;
+  --gm-space-6: 24px;
+  --gm-space-8: 32px;
+  --gm-space-10: 40px;
+  --gm-radius-xs: 4px;
+  --gm-radius-sm: 6px;
+  --gm-radius-md: 8px;
+  --gm-radius-lg: 12px;
+  --gm-radius-pill: 999px;
+
+  /* Shadows & focus */
+  --gm-shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 12px 32px rgba(0, 0, 0, 0.56);
+  --gm-shadow-float: 0 8px 24px rgba(0, 0, 0, 0.36);
+  --gm-shadow-bubble: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --gm-shadow-sticky-top: 0 -8px 16px -8px rgba(0, 0, 0, 0.45);
+  --gm-focus-ring: 0 0 0 2px #0a0c0b, 0 0 0 4px rgba(197, 240, 74, 0.55);
+
+  /* Motion */
+  --gm-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --gm-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --gm-dur-fast: 120ms;
+  --gm-dur-mid: 180ms;
+  --gm-dur-slow: 240ms;
+}
+
+:root[data-theme='light'],
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* Sonar Paper: Layered light mineral surfaces (H≈150°) & zero-shadow static hierarchy */
+  --gm-surface-0: #f4f6f5;
+  --gm-surface-1: #ffffff;
+  --gm-surface-2: #edf1ef;
+  --gm-surface-3: #ffffff;
+  --gm-control-bg: #ffffff;
+  --gm-sider-bg: #eef1ef;
+  --gm-border-outer: rgba(18, 28, 24, 0.08);
+  --gm-border-inner: rgba(18, 28, 24, 0.08);
+  --gm-specular-top: none;
+
+  /* Background hierarchy */
+  --gm-bg-base: var(--gm-surface-0);
+  --gm-bg-surface: var(--gm-surface-1);
+  --gm-bg-elevated: var(--gm-surface-2);
+  --gm-bg-overlay: var(--gm-surface-3);
+  --gm-bg-hover: rgba(18, 28, 24, 0.04);
+  --gm-bg-selected: rgba(63, 106, 8, 0.08);
+  --gm-mask: rgba(12, 18, 15, 0.32);
+
+  /* Lines (1px hairline) */
+  --gm-line-1: rgba(18, 28, 24, 0.08);
+  --gm-line-2: rgba(18, 28, 24, 0.14);
+  --gm-line-strong: rgba(18, 28, 24, 0.22);
+
+  /* Foregrounds (WCAG AA verified on #FFFFFF & #EDF1EF) */
+  --gm-fg-1: #141917;
+  --gm-fg-2: #47524e;
+  --gm-fg-3: #596560;
+  --gm-fg-4: #8e9a95;
+
+  /* Brand accent: Deep Moss Phosphor (6.41:1 on #FFF, 5.62:1 on #EDF1EF) */
+  --gm-phosphor: #3f6a08;
+  --gm-phosphor-hover: #345a06;
+  --gm-phosphor-active: #2c4d05;
+  --gm-phosphor-a08: rgba(63, 106, 8, 0.08);
+  --gm-phosphor-a16: rgba(63, 106, 8, 0.16);
+  --gm-phosphor-a24: rgba(63, 106, 8, 0.24);
+  --gm-phosphor-a40: rgba(63, 106, 8, 0.4);
+  --gm-phosphor-a80: rgba(63, 106, 8, 0.8);
+  --gm-on-phosphor: #ffffff;
+  --gm-logo-fg: #141917;
+  --gm-logo-accent: #5b8c0a;
+  --gm-accent: var(--gm-phosphor);
+  --gm-selected-bg: rgba(18, 28, 24, 0.07);
+  --gm-selected-fg: var(--gm-fg-1);
+
+  /* GEO semantic signal colors (WCAG AA >= 4.5:1 on both 10% and 14% tint over #FFF) */
+  --gm-sig-cited: #0d6e66;
+  --gm-sig-cited-soft: rgba(13, 110, 102, 0.1);
+  --gm-sig-mention: #475569;
+  --gm-sig-mention-soft: rgba(71, 85, 105, 0.1);
+  --gm-sig-competitor: #b53b0a;
+  --gm-sig-competitor-soft: rgba(181, 59, 10, 0.1);
+  --gm-sig-absent: #5a6661;
+  --gm-sig-absent-soft: rgba(90, 102, 97, 0.1);
+
+  /* Citation source kinds */
+  --gm-src-owned: #0d6e66;
+  --gm-src-competitor: #b53b0a;
+  --gm-src-social: #1d4ed8;
+  --gm-src-authority: #925407;
+  --gm-src-ecommerce: #6d28d9;
+  --gm-src-other: #596560;
+
+  /* Sentiment */
+  --gm-sentiment-positive: #0d6e66;
+  --gm-sentiment-neutral: #475569;
+  --gm-sentiment-mixed: #9a4406;
+  --gm-sentiment-negative: #b91c1c;
+
+  /* Task & item status */
+  --gm-status-queued: #475569;
+  --gm-status-running: #1d4ed8;
+  --gm-status-paused: #9a4406;
+  --gm-status-completed: #0d6e66;
+  --gm-status-partial: #925407;
+  --gm-status-failed: #b91c1c;
+  --gm-status-cancelled: #596560;
+  --gm-status-pending: #475569;
+  --gm-status-success: #0d6e66;
+  --gm-status-skipped: #596560;
+
+  /* Status & chart colors */
+  --gm-success: #0d6e66;
+  --gm-info: #1d4ed8;
+  --gm-info-soft: rgba(29, 78, 216, 0.1);
+  --gm-warning: #9a4406;
+  --gm-danger: #b91c1c;
+  --gm-chart-1: #0369a1;
+  --gm-chart-2: #b45309;
+  --gm-chart-3: #0d6e66;
+  --gm-chart-grid: rgba(18, 28, 24, 0.06);
+  --gm-chart-axis: var(--gm-fg-3);
+  --gm-chart-active: #141917;
+  --gm-chart-active-halo: #ffffff;
+
+  /* Skeleton, scrollbar & neutral tints */
+  --gm-skeleton-from: rgba(18, 28, 24, 0.04);
+  --gm-skeleton-mid: rgba(18, 28, 24, 0.08);
+  --gm-scrollbar-thumb: rgba(18, 28, 24, 0.16);
+  --gm-scrollbar-thumb-hover: rgba(18, 28, 24, 0.28);
+  --gm-tint-1: rgba(18, 28, 24, 0.03);
+  --gm-tint-2: rgba(18, 28, 24, 0.04);
+  --gm-tint-3: rgba(18, 28, 24, 0.05);
+  --gm-tint-4: rgba(18, 28, 24, 0.06);
+  --gm-tint-5: rgba(18, 28, 24, 0.08);
+
+  /* Shadows & focus (floating surfaces only) */
+  --gm-shadow-pop: 0 0 0 1px rgba(18, 28, 24, 0.08), 0 8px 24px rgba(18, 28, 24, 0.08);
+  --gm-shadow-float: 0 0 0 1px rgba(18, 28, 24, 0.08), 0 8px 24px rgba(18, 28, 24, 0.08);
+  --gm-shadow-bubble: 0 0 0 1px rgba(18, 28, 24, 0.08), 0 8px 24px rgba(18, 28, 24, 0.08);
+  --gm-shadow-sticky-top: 0 -8px 16px -8px rgba(18, 28, 24, 0.08);
+  --gm-focus-ring: 0 0 0 2px #ffffff, 0 0 0 4px rgba(63, 106, 8, 0.45);
+}

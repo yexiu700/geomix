@@ -1,0 +1,295 @@
+html,
+body {
+  margin: 0;
+  overflow-x: clip;
+  background: var(--gm-bg-base);
+  color: var(--gm-fg-1);
+  font-family: var(--gm-font-sans);
+  font-size: 13px;
+  line-height: 20px;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--gm-focus-ring);
+}
+
+select,
+textarea,
+input:not([class*='ant-']) {
+  background: var(--gm-control-bg);
+  color: var(--gm-fg-1);
+  border: 1px solid var(--gm-line-2);
+  border-radius: 6px;
+  padding: 0 10px;
+  font-size: 13px;
+  transition: border-color var(--gm-dur-fast) var(--gm-ease-out);
+}
+
+select,
+input:not([class*='ant-']) {
+  height: 32px;
+}
+
+textarea {
+  padding: 8px 10px;
+}
+
+select:hover,
+textarea:hover,
+input:not([class*='ant-']):hover {
+  border-color: var(--gm-line-strong);
+}
+
+.gm-num {
+  font-family: var(--gm-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+.gm-mono {
+  font-family: var(--gm-font-mono);
+  font-size: 12px;
+}
+
+.gm-clamp-1 {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gm-clamp-2,
+.gm-clamp-3 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.gm-clamp-2 {
+  -webkit-line-clamp: 2;
+}
+
+.gm-clamp-3 {
+  -webkit-line-clamp: 3;
+}
+
+.gm-hairline {
+  border: 1px solid var(--gm-line-1);
+}
+
+@keyframes gm-sweep {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes gm-flow {
+  from {
+    stroke-dashoffset: 8;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes gm-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes gm-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes gm-blink {
+  0%,
+  100% {
+    background-color: transparent;
+  }
+  30% {
+    background-color: var(--gm-phosphor-a24);
+  }
+}
+
+.gm-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--gm-skeleton-from) 0%,
+    var(--gm-skeleton-mid) 50%,
+    var(--gm-skeleton-from) 100%
+  );
+  background-size: 200% 100%;
+  animation: gm-shimmer 1200ms ease-in-out infinite;
+  border-radius: 4px;
+}
+
+.gm-boot {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 12px;
+  padding: 24px;
+}
+
+.gm-boot-shell {
+  min-height: 100vh;
+  width: 100%;
+  display: flex;
+  background: var(--gm-bg-base);
+  color: var(--gm-fg-1);
+  overflow-x: clip;
+  box-sizing: border-box;
+}
+
+.gm-boot-sider {
+  width: 220px;
+  flex: 0 0 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 14px;
+  background: var(--gm-bg-base);
+  border-right: 1px solid var(--gm-line-1);
+  box-sizing: border-box;
+}
+
+.gm-boot-sider-brand,
+.gm-boot-sider-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.gm-boot-sider-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1 1 auto;
+}
+
+.gm-boot-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.gm-boot-header {
+  height: 52px;
+  padding-inline: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--gm-bg-base);
+  border-bottom: 1px solid var(--gm-line-1);
+  box-sizing: border-box;
+}
+
+.gm-boot-header-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gm-boot-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.gm-boot-panel {
+  padding: 20px;
+}
+
+.gm-boot-status {
+  margin: 4px 0 0;
+  color: var(--gm-fg-3);
+  font-size: var(--gm-text-caption);
+  text-align: center;
+}
+
+.gm-boot-skel-brand .ant-skeleton-input {
+  width: 96px;
+  min-width: 96px;
+  height: 18px;
+}
+
+.gm-boot-skel-nav .ant-skeleton-input {
+  height: 32px;
+}
+
+.gm-boot-skel-footer .ant-skeleton-input {
+  width: 120px;
+  min-width: 120px;
+  height: 22px;
+}
+
+.gm-boot-skel-switcher .ant-skeleton-input,
+.gm-skel-brand .ant-skeleton-input {
+  width: 148px;
+  min-width: 148px;
+  height: 28px;
+}
+
+.gm-boot-skel-market .ant-skeleton-button,
+.gm-skel-market .ant-skeleton-button {
+  width: 112px;
+  min-width: 112px;
+  height: 28px;
+}
+
+.gm-boot-skel-points .ant-skeleton-button,
+.gm-skel-points .ant-skeleton-button {
+  width: 72px;
+  min-width: 72px;
+  height: 26px;
+}
+
+@media (max-width: 768px) {
+  .gm-boot-sider {
+    display: none;
+  }
+
+  .gm-boot-content {
+    padding: 12px;
+  }
+}
+
+/* Preserved shared brand mark / login title / reduced-motion base rules (marketing CSS lives in app/(marketing)/marketing.css) */
+.gm-brand-mark,
+.gm-brand-lockup {
+  display: block;
+  flex-shrink: 0;
+}
+
+.gm-login-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+}
