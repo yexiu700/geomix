@@ -5,12 +5,15 @@ import {
   UX_GLOSSARY_TOOLTIPS,
   UX_TERMS,
   VISIBILITY_ENGINE_LABELS,
+  VISIBILITY_OBSERVATION_ERROR_LABELS,
   VISIBILITY_SENTIMENT_LABELS,
   VISIBILITY_SENTIMENTS,
   assessAnswerTopicRelevance,
+  cleanCollectedAnswerText,
   formatCollectorDisplayLabel,
   formatJudgeModelDisplayLabel,
   formatShanghaiDateTime,
+  inferVisibilityObservationErrorCode,
   isNoAiOverviewObservation,
   isSimulatedCollectorKind,
   isVisibilitySentiment,
@@ -19,6 +22,7 @@ import {
   type VisibilityObservationRecord,
   type VisibilityProfileRecord,
   type VisibilityRunDetailRecord,
+  type VisibilityRunRetryInput,
 } from '@geomix/shared';
 import { Button, Tooltip } from 'antd';
 import type { JSX, KeyboardEvent, ReactNode } from 'react';
@@ -64,6 +68,10 @@ export interface RunWorkspaceProps {
   configuredCompetitorNames?: readonly string[];
   /** One-click callback to add a discovered competitor into config (#456). */
   onAddDiscoveredCompetitor?: (name: string) => Promise<void> | void;
+  /** One-click retry callback for failed observations in PARTIAL/FAILED runs (#504). */
+  onRetryFailed?: (input?: VisibilityRunRetryInput) => Promise<void> | void;
+  /** Whether retry action is currently submitting. */
+  retrying?: boolean;
 }
 
 function formatCheckedAt(iso: string | null): string {
@@ -94,6 +102,8 @@ export function RunWorkspace({
   onSelectedObservationChange,
   configuredCompetitorNames,
   onAddDiscoveredCompetitor,
+  onRetryFailed,
+  retrying = false,
 }: RunWorkspaceProps): JSX.Element {
   const [addingCompName, setAddingCompName] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(() => {
@@ -365,6 +375,17 @@ export function RunWorkspace({
 
   const answerExpanded = selectedObs ? !collapsedAnswerIds[selectedObs.id] : true;
 
+  const failedObservationsCount = run.observations.filter((obs) => obs.status === 'FAILED').length;
+  const canRetryRun =
+    Boolean(onRetryFailed) &&
+    failedObservationsCount > 0 &&
+    (run.status === 'PARTIAL' || run.status === 'FAILED');
+  const retryEstimatedPoints = failedObservationsCount * run.unitPrice;
+  const selectedErrorCode =
+    selectedObs?.status === 'FAILED'
+      ? (selectedObs.errorCode ?? inferVisibilityObservationErrorCode(selectedObs.error))
+      : null;
+
   return (
     <div className="gm-run-ws-root" onKeyDown={handleKeyDown}>
       {/* Top Region */}
@@ -373,6 +394,17 @@ export function RunWorkspace({
           <div className="gm-run-ws-title-row">
             <h3 className="gm-run-ws-title">{run.name}</h3>
             <StatusPill kind="task" status={run.status} />
+            {canRetryRun ? (
+              <Button
+                size="small"
+                type="primary"
+                data-testid="retry-all-failed-btn"
+                loading={retrying}
+                onClick={() => void onRetryFailed?.()}
+              >
+                重试全部失败项（{failedObservationsCount} 条 · 预估 {retryEstimatedPoints} 点）
+              </Button>
+            ) : null}
           </div>
           <div className="gm-run-ws-meta-pills">
             <span className="gm-run-ws-meta-tag">主品牌：{run.brandName}</span>
@@ -650,7 +682,35 @@ export function RunWorkspace({
                 </div>
               ) : null}
 
-              {selectedObs.error ? <SignalError message={selectedObs.error} /> : null}
+              {selectedObs.status === 'FAILED' && selectedErrorCode ? (
+                <div className="gm-run-ws-meta-row" data-testid="obs-error-code-row">
+                  <SignalPill tone="warning">
+                    错误分类：{VISIBILITY_OBSERVATION_ERROR_LABELS[selectedErrorCode]}（
+                    {selectedErrorCode}）
+                  </SignalPill>
+                  {canRetryRun ? (
+                    <Button
+                      size="small"
+                      data-testid="retry-observation-btn"
+                      loading={retrying}
+                      onClick={() => void onRetryFailed?.({ observationIds: [selectedObs.id] })}
+                    >
+                      重试该条（预估 {run.unitPrice} 点）
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {selectedObs.error ? (
+                <SignalError
+                  message={selectedObs.error}
+                  onRetry={
+                    canRetryRun && selectedObs.status === 'FAILED'
+                      ? () => void onRetryFailed?.({ observationIds: [selectedObs.id] })
+                      : undefined
+                  }
+                />
+              ) : null}
 
               {/* 3. Brand Evidence Passage */}
               <div className="gm-run-ws-section">
@@ -661,7 +721,7 @@ export function RunWorkspace({
                       本次查询未触发 Google AI Overview，未执行品牌提及判别且不计入品牌缺失
                     </span>
                   ) : selectedObsRelevance.relevant && selectedObs.brandPassage ? (
-                    selectedObs.brandPassage
+                    cleanCollectedAnswerText(selectedObs.brandPassage)
                   ) : (
                     <span style={{ color: 'var(--gm-fg-3)' }}>
                       {!selectedObsRelevance.relevant

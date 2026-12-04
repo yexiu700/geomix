@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import {
@@ -12,6 +13,7 @@ import {
   recomputeRunMetrics,
   toShanghaiDateKey,
   type GeoMarket,
+  type ParsedVisibilityRunRetryInput,
   type ParsedVisibilityRunV2CreateInput,
   type VisibilityObservationRecord,
   type VisibilityRunDetailRecord,
@@ -37,13 +39,18 @@ import {
   dedupeStringsCaseInsensitive,
   deriveVisibilityRunId,
   mergeProductLineBrandAliases,
+  mergeVisibilityCompetitorsForAllLines,
   presentObservationRecord,
   presentRunRecord,
   resolveEffectiveVisibilityCompetitors,
   type ProductLineVisibilityContext,
 } from './visibility.mapper';
 import { VisibilityEngineHealthService } from './visibility-engine-health.service';
-import { VISIBILITY_RUN_ENQUEUER, type VisibilityRunEnqueuer } from './visibility-run.runner';
+import {
+  VISIBILITY_RUN_ENQUEUER,
+  readObservationRetryCount,
+  type VisibilityRunEnqueuer,
+} from './visibility-run.runner';
 
 function requireTenant(): string {
   const tenantId = currentTenantId();
@@ -306,10 +313,25 @@ export class VisibilityRunLifecycleService {
       competitorNames: competitors.map((comp) => comp.name),
     };
     const citationContext = { ownedDomains, competitorDomains };
+    const allLineCompetitors = mergeVisibilityCompetitorsForAllLines(
+      row.brandMarket.competitors,
+      siblingProductLines,
+      row.brandMarket.market,
+    );
+    const excludeDiscoveredSubjects = [
+      {
+        name: row.brandMarket.localBrandName,
+        aliases: brandAliases,
+        domains: ownedDomains,
+      },
+      ...allLineCompetitors,
+    ];
     const observations: VisibilityObservationRecord[] = row.observations.map((obs) =>
       presentObservationRecord(obs, relevanceCtx, {
         market: row.brandMarket.market,
         citationContext,
+        configuredCompetitors: competitors,
+        excludeDiscoveredSubjects,
       }),
     );
 
@@ -746,6 +768,170 @@ export class VisibilityRunLifecycleService {
     return this.detailInScope(runId, scope);
   }
 
+  async retryRun(
+    brandId: string,
+    runId: string,
+    input: ParsedVisibilityRunRetryInput,
+    market?: GeoMarket,
+    idempotencyKey?: string,
+  ): Promise<VisibilityRunDetailRecord> {
+    this.assertFeatureEnabled();
+    const tenantId = requireTenant();
+    const scope = await this.resolveRunScope(brandId, market);
+
+    const run = await this.prisma.scoped.visibilityRun.findFirst({
+      where: {
+        id: runId,
+        brandId: scope.brandId,
+        ...(scope.brandMarketId ? { brandMarketId: scope.brandMarketId } : {}),
+      },
+      select: {
+        id: true,
+        status: true,
+        unitPrice: true,
+        reservationId: true,
+      },
+    });
+    if (!run) {
+      throw new ApiError(404, AUTH_ERROR.NOT_FOUND, '监测任务不存在');
+    }
+    if (run.status === 'QUEUED' || run.status === 'RUNNING' || run.status === 'PAUSED') {
+      throw new ApiError(
+        400,
+        API_ERROR.BAD_REQUEST,
+        '监测任务仍在运行或暂停中，请待本轮结束后再重试失败项',
+      );
+    }
+    if (run.status === 'CANCELLED') {
+      throw new ApiError(400, API_ERROR.BAD_REQUEST, '已终止的监测任务不支持重试失败项');
+    }
+
+    const targets = await this.prisma.scoped.visibilityObservation.findMany({
+      where: {
+        runId: run.id,
+        status: 'FAILED',
+        ...(input.observationIds?.length ? { id: { in: input.observationIds } } : {}),
+        ...(input.engines?.length ? { engine: { in: input.engines } } : {}),
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: {
+        id: true,
+        rawMetaJson: true,
+      },
+    });
+
+    if (targets.length === 0) {
+      if (idempotencyKey) {
+        const retryRefId = this.buildRetryReservationRefId(run.id, idempotencyKey);
+        const existingRetry = await this.prisma.scoped.pointReservation.findFirst({
+          where: { refType: 'visibility_run', refId: retryRefId },
+          select: { id: true },
+        });
+        if (existingRetry) {
+          return this.detailInScope(runId, scope);
+        }
+      }
+      throw new ApiError(400, API_ERROR.BAD_REQUEST, '当前没有可重试的失败观测项');
+    }
+
+    const retryRefId = this.buildRetryReservationRefId(run.id, idempotencyKey);
+    const totalPoints = targets.length * run.unitPrice;
+    const reservation = await this.billing.reserve({
+      tenantId,
+      refType: 'visibility_run',
+      refId: retryRefId,
+      amount: totalPoints,
+    });
+
+    if (reservation.status === 'CLOSED') {
+      return this.detailInScope(runId, scope);
+    }
+
+    let resetCount = 0;
+    try {
+      resetCount = await this.prisma.base.$transaction(async (tx) => {
+        const currentTargets = await tx.visibilityObservation.findMany({
+          where: {
+            runId: run.id,
+            tenantId,
+            id: { in: targets.map((t) => t.id) },
+            status: 'FAILED',
+          },
+          select: { id: true, rawMetaJson: true },
+        });
+        if (currentTargets.length === 0) {
+          return 0;
+        }
+
+        let updatedCount = 0;
+        for (const item of currentTargets) {
+          const nextRetryCount = readObservationRetryCount(item.rawMetaJson) + 1;
+          const updated = await tx.visibilityObservation.updateMany({
+            where: { id: item.id, tenantId, status: 'FAILED' },
+            data: {
+              status: 'PENDING',
+              error: null,
+              checkedAt: null,
+              rawMetaJson: { retryCount: nextRetryCount } as Prisma.InputJsonValue,
+            },
+          });
+          if (updated.count === 1) {
+            updatedCount += 1;
+          }
+        }
+
+        if (updatedCount === 0) {
+          return 0;
+        }
+
+        const remainingFailed = await tx.visibilityObservation.count({
+          where: { runId: run.id, tenantId, status: 'FAILED' },
+        });
+
+        await tx.visibilityRun.updateMany({
+          where: { id: run.id, tenantId, status: { in: ['PARTIAL', 'FAILED'] } },
+          data: {
+            status: 'QUEUED',
+            finishedAt: null,
+            lastError: null,
+            failCount: remainingFailed,
+            reservationId: reservation.id,
+          },
+        });
+
+        return updatedCount;
+      }, TX_OPTIONS);
+
+      if (resetCount === 0) {
+        await this.billing
+          .close({ tenantId, reservationId: reservation.id })
+          .catch(() => undefined);
+        return this.detailInScope(runId, scope);
+      }
+
+      await this.enqueuer.enqueueVisibilityRun(
+        { tenantId, runId: run.id },
+        { dedupeSuffix: `retry-${reservation.id.slice(-8)}` },
+      );
+    } catch (error) {
+      if (resetCount === 0) {
+        await this.billing
+          .close({ tenantId, reservationId: reservation.id })
+          .catch(() => undefined);
+      }
+      throw error;
+    }
+
+    return this.detailInScope(runId, scope);
+  }
+
+  private buildRetryReservationRefId(runId: string, idempotencyKey?: string): string {
+    const token = idempotencyKey
+      ? createHash('sha256').update(idempotencyKey).digest('hex').slice(0, 20)
+      : `${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
+    return `${runId}:r:${token}`.slice(0, 120);
+  }
+
   async deleteRun(
     brandId: string,
     runId: string,
@@ -852,21 +1038,54 @@ export class VisibilityRunLifecycleService {
   async presentRuns(rows: LoadedRunRow[]): Promise<VisibilityRunRecord[]> {
     if (rows.length === 0) return [];
 
+    const runIds = rows.map((r) => r.id);
     const reservationIds = rows
       .map((r) => r.reservationId)
       .filter((id): id is string => typeof id === 'string' && id.length > 0);
 
-    const reservations =
-      reservationIds.length > 0
-        ? await this.prisma.scoped.pointReservation.findMany({
-            where: { id: { in: reservationIds } },
-            select: { id: true, frozen: true, settled: true, released: true },
-          })
-        : [];
-    const reservationById = new Map(reservations.map((r) => [r.id, r]));
+    const reservations = await this.prisma.scoped.pointReservation.findMany({
+      where: {
+        OR: [
+          ...(reservationIds.length > 0 ? [{ id: { in: reservationIds } }] : []),
+          { refType: 'visibility_run', refId: { in: runIds } },
+          ...runIds.map((id) => ({
+            refType: 'visibility_run' as const,
+            refId: { startsWith: `${id}:` },
+          })),
+        ],
+      },
+      select: { id: true, refId: true, frozen: true, settled: true, released: true },
+    });
 
-    return rows.map((row) =>
-      presentRunRecord(row, row.reservationId ? reservationById.get(row.reservationId) : undefined),
-    );
+    const summaryByRunId = new Map<
+      string,
+      { frozen: number; settled: number; released: number; seenIds: Set<string> }
+    >();
+    const runIdByReservationId = new Map<string, string>();
+    for (const row of rows) {
+      if (row.reservationId) {
+        runIdByReservationId.set(row.reservationId, row.id);
+      }
+    }
+    const runIdSet = new Set(runIds);
+    for (const res of reservations) {
+      const baseRefRunId = res.refId.split(':')[0] ?? res.refId;
+      const targetRunId = runIdSet.has(baseRefRunId)
+        ? baseRefRunId
+        : runIdByReservationId.get(res.id);
+      if (!targetRunId) continue;
+      let agg = summaryByRunId.get(targetRunId);
+      if (!agg) {
+        agg = { frozen: 0, settled: 0, released: 0, seenIds: new Set() };
+        summaryByRunId.set(targetRunId, agg);
+      }
+      if (agg.seenIds.has(res.id)) continue;
+      agg.seenIds.add(res.id);
+      agg.frozen += res.frozen;
+      agg.settled += res.settled;
+      agg.released += res.released;
+    }
+
+    return rows.map((row) => presentRunRecord(row, summaryByRunId.get(row.id)));
   }
 }

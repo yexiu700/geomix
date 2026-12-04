@@ -13,12 +13,13 @@ import {
   type CitationSourceKind,
   type TaskStatusName,
   type VisibilityCompetitor,
+  type VisibilityObservationErrorCode,
   type VisibilityTriggerType,
 } from '@geomix/shared';
 import { BillingService } from '../billing/billing.service';
 import { TX_OPTIONS } from '../billing/billing.sql';
 import { ApiError } from '../common/api-error';
-import { ProviderError } from '../infra/provider-error';
+import { PROVIDER_KIND, ProviderError } from '../infra/provider-error';
 import { PrismaService } from '../prisma/prisma.service';
 import { VisibilityCollectorService } from './visibility-collector.service';
 import { VisibilityEngineHealthService } from './visibility-engine-health.service';
@@ -32,6 +33,7 @@ import {
 import {
   collectAllMarketCompetitorDomains,
   mergeProductLineBrandAliases,
+  mergeVisibilityCompetitorsForAllLines,
   resolveEffectiveVisibilityCompetitors,
   type ProductLineVisibilityContext,
 } from './visibility.mapper';
@@ -65,13 +67,28 @@ export interface VisibilityRunHandler {
   process(payload: VisibilityCheckJobData): Promise<void>;
 }
 
+export type VisibilityEnqueueOptions = {
+  delayMs?: number;
+  dedupeSuffix?: string;
+};
+
 export interface VisibilityRunEnqueuer {
-  enqueueVisibilityRun(job: VisibilityCheckJobData): Promise<void>;
+  enqueueVisibilityRun(
+    job: VisibilityCheckJobData,
+    options?: VisibilityEnqueueOptions,
+  ): Promise<void>;
 }
+
+export type VisibilityWatchdogSweepResult = {
+  resetObservations: number;
+  failedObservations: number;
+  finalizedRuns: number;
+  reenqueuedRuns: number;
+};
 
 type ClaimOutcome =
   | { kind: 'stopped' }
-  | { kind: 'busy' }
+  | { kind: 'busy'; reason: 'tenant_limit' | 'sibling_active' }
   | { kind: 'drain' }
   | {
       kind: 'claimed';
@@ -79,7 +96,52 @@ type ClaimOutcome =
       spawnSibling: boolean;
     };
 
-const STALE_OBSERVATION_MS = 10 * 60_000;
+export const STALE_OBSERVATION_MS = 10 * 60_000;
+const STALLED_RUN_MS = 2 * 60_000;
+const BUSY_REENQUEUE_DELAY_MS = 3_000;
+const SIBLING_REENQUEUE_DELAY_MS = 2_000;
+const MAX_WATCHDOG_RETRIES = 2;
+
+export function readObservationRetryCount(rawMetaJson: unknown): number {
+  if (!rawMetaJson || typeof rawMetaJson !== 'object' || Array.isArray(rawMetaJson)) {
+    return 0;
+  }
+  const raw = (rawMetaJson as Record<string, unknown>).retryCount;
+  return typeof raw === 'number' && Number.isInteger(raw) && raw > 0 ? raw : 0;
+}
+
+function readObservationWatchdogRetries(rawMetaJson: unknown): number {
+  if (!rawMetaJson || typeof rawMetaJson !== 'object' || Array.isArray(rawMetaJson)) {
+    return 0;
+  }
+  const raw = (rawMetaJson as Record<string, unknown>).watchdogRetries;
+  return typeof raw === 'number' && Number.isInteger(raw) && raw > 0 ? raw : 0;
+}
+
+export function buildObservationUnitKey(observationId: string, retryCount: number): string {
+  return retryCount > 0
+    ? `visibility_obs:${observationId}:r${retryCount}`
+    : `visibility_obs:${observationId}`;
+}
+
+export function classifyObservationErrorCode(error: unknown): VisibilityObservationErrorCode {
+  if (error instanceof ProviderError) {
+    if (error.kind === PROVIDER_KIND.TIMEOUT) {
+      return error.reason === 'watchdog_timeout' ? 'watchdog_timeout' : 'timeout';
+    }
+    if (error.kind === PROVIDER_KIND.UPSTREAM) {
+      if (error.reason === 'engine_not_available') return 'engine_not_available';
+      if (error.reason === 'offline_no_search') return 'offline_no_search';
+      return 'upstream_5xx';
+    }
+    if (error.kind === PROVIDER_KIND.CONTRACT) {
+      return error.reason === 'status' ? 'status' : 'schema';
+    }
+    if (error.kind === PROVIDER_KIND.RATE_LIMIT) return 'rate_limit';
+    if (error.kind === PROVIDER_KIND.AUTH) return 'auth';
+  }
+  return 'unknown';
+}
 
 export function parseProfileCompetitors(raw: unknown): VisibilityCompetitor[] {
   if (!Array.isArray(raw)) return [];
@@ -157,20 +219,40 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
 
     for (;;) {
       const claimed = await this.claimNextObservation(tenantId, runId);
-      if (claimed.kind === 'stopped' || claimed.kind === 'busy') {
+      if (claimed.kind === 'stopped') {
+        await this.wakeNextWaitingRun(tenantId, runId);
+        return;
+      }
+      if (claimed.kind === 'busy') {
+        if (this.enqueuer) {
+          const delayMs =
+            claimed.reason === 'sibling_active'
+              ? SIBLING_REENQUEUE_DELAY_MS
+              : BUSY_REENQUEUE_DELAY_MS;
+          await this.enqueuer
+            .enqueueVisibilityRun({ tenantId, runId }, { delayMs, dedupeSuffix: 'delay' })
+            .catch((err: unknown) => {
+              this.logger.warn(
+                `delayed visibility re-enqueue skipped: ${err instanceof Error ? err.message : 'unknown'}`,
+              );
+            });
+        }
         return;
       }
       if (claimed.kind === 'drain') {
         await this.finalizeIfComplete(tenantId, runId);
+        await this.wakeNextWaitingRun(tenantId, runId);
         return;
       }
 
       if (claimed.spawnSibling && this.enqueuer) {
-        await this.enqueuer.enqueueVisibilityRun({ tenantId, runId }).catch((err: unknown) => {
-          this.logger.warn(
-            `sibling visibility enqueue skipped: ${err instanceof Error ? err.message : 'unknown'}`,
-          );
-        });
+        await this.enqueuer
+          .enqueueVisibilityRun({ tenantId, runId }, { dedupeSuffix: 'sibling' })
+          .catch((err: unknown) => {
+            this.logger.warn(
+              `sibling visibility enqueue skipped: ${err instanceof Error ? err.message : 'unknown'}`,
+            );
+          });
       }
 
       await this.executeClaimedObservation({
@@ -179,6 +261,217 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
         observationId: claimed.observationId,
       });
     }
+  }
+
+  private async wakeNextWaitingRun(tenantId: string, excludeRunId: string): Promise<void> {
+    if (!this.enqueuer) return;
+    const tenantLimit = QUEUE_TENANT_LIMIT['visibility-check'];
+    const waitingRunIds = await this.prisma.base.$transaction(async (tx) => {
+      const runningForTenant = await tx.visibilityObservation.count({
+        where: { tenantId, status: 'RUNNING' },
+      });
+      const freeSlots = Math.max(0, tenantLimit - runningForTenant);
+      if (freeSlots === 0) return [];
+
+      const runs = await tx.visibilityRun.findMany({
+        where: {
+          tenantId,
+          id: { not: excludeRunId },
+          status: { in: ['QUEUED', 'RUNNING'] },
+          observations: { some: { status: 'PENDING' } },
+        },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: freeSlots,
+        select: { id: true },
+      });
+      return runs.map((r) => r.id);
+    }, TX_OPTIONS);
+
+    for (const nextRunId of waitingRunIds) {
+      await this.enqueuer
+        .enqueueVisibilityRun({ tenantId, runId: nextRunId })
+        .catch((err: unknown) => {
+          this.logger.warn(
+            `wake waiting visibility run ${nextRunId} skipped: ${err instanceof Error ? err.message : 'unknown'}`,
+          );
+        });
+    }
+  }
+
+  async sweepStalledRuns(now: Date = new Date()): Promise<VisibilityWatchdogSweepResult> {
+    const staleCutoff = new Date(now.getTime() - STALE_OBSERVATION_MS);
+    const stalledRunCutoff = new Date(now.getTime() - STALLED_RUN_MS);
+
+    const plan = await this.prisma.base.$transaction(async (tx) => {
+      const staleObs = await tx.visibilityObservation.findMany({
+        where: {
+          status: 'RUNNING',
+          checkedAt: { lt: staleCutoff },
+        },
+        orderBy: [{ checkedAt: 'asc' }, { id: 'asc' }],
+        take: 50,
+        select: {
+          id: true,
+          tenantId: true,
+          runId: true,
+          rawMetaJson: true,
+          run: {
+            select: {
+              name: true,
+              unitPrice: true,
+              reservationId: true,
+              status: true,
+            },
+          },
+        },
+      });
+
+      let resetObservations = 0;
+      const exhaustedStale: Array<{
+        tenantId: string;
+        runId: string;
+        runName: string;
+        unitPrice: number;
+        reservationId: string | null;
+        observationId: string;
+        retryCount: number;
+      }> = [];
+      const toReenqueue = new Map<string, VisibilityCheckJobData>();
+      const toFinalize = new Map<string, VisibilityCheckJobData>();
+
+      for (const obs of staleObs) {
+        if (!obs.run || obs.run.status === 'CANCELLED' || obs.run.status === 'PAUSED') {
+          continue;
+        }
+        const prevWatchdogRetries = readObservationWatchdogRetries(obs.rawMetaJson);
+        const retryCount = readObservationRetryCount(obs.rawMetaJson);
+        if (prevWatchdogRetries + 1 >= MAX_WATCHDOG_RETRIES) {
+          exhaustedStale.push({
+            tenantId: obs.tenantId,
+            runId: obs.runId,
+            runName: obs.run.name,
+            unitPrice: obs.run.unitPrice,
+            reservationId: obs.run.reservationId,
+            observationId: obs.id,
+            retryCount,
+          });
+          toFinalize.set(`${obs.tenantId}:${obs.runId}`, {
+            tenantId: obs.tenantId,
+            runId: obs.runId,
+          });
+        } else {
+          const baseMeta =
+            obs.rawMetaJson &&
+            typeof obs.rawMetaJson === 'object' &&
+            !Array.isArray(obs.rawMetaJson)
+              ? { ...(obs.rawMetaJson as Record<string, unknown>) }
+              : {};
+          const updated = await tx.visibilityObservation.updateMany({
+            where: { id: obs.id, tenantId: obs.tenantId, status: 'RUNNING' },
+            data: {
+              status: 'PENDING',
+              checkedAt: null,
+              rawMetaJson: {
+                ...baseMeta,
+                watchdogRetries: prevWatchdogRetries + 1,
+              } as Prisma.InputJsonValue,
+            },
+          });
+          if (updated.count === 1) {
+            resetObservations += 1;
+            toReenqueue.set(`${obs.tenantId}:${obs.runId}`, {
+              tenantId: obs.tenantId,
+              runId: obs.runId,
+            });
+          }
+        }
+      }
+
+      const activeRuns = await tx.visibilityRun.findMany({
+        where: {
+          status: { in: ['QUEUED', 'RUNNING'] },
+          updatedAt: { lt: stalledRunCutoff },
+        },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: 50,
+        select: { id: true, tenantId: true },
+      });
+
+      for (const run of activeRuns) {
+        const [pending, running] = await Promise.all([
+          tx.visibilityObservation.count({
+            where: { runId: run.id, tenantId: run.tenantId, status: 'PENDING' },
+          }),
+          tx.visibilityObservation.count({
+            where: { runId: run.id, tenantId: run.tenantId, status: 'RUNNING' },
+          }),
+        ]);
+        const key = `${run.tenantId}:${run.id}`;
+        if (pending === 0 && running === 0) {
+          toFinalize.set(key, { tenantId: run.tenantId, runId: run.id });
+        } else if (pending > 0 && running === 0) {
+          toReenqueue.set(key, { tenantId: run.tenantId, runId: run.id });
+        }
+      }
+
+      return {
+        resetObservations,
+        exhaustedStale,
+        toReenqueue: [...toReenqueue.values()],
+        toFinalize: [...toFinalize.values()],
+      };
+    }, TX_OPTIONS);
+
+    let failedObservations = 0;
+    for (const item of plan.exhaustedStale) {
+      const reservationId = await this.resolveReservationId(
+        item.tenantId,
+        item.runId,
+        item.reservationId,
+      );
+      await this.handleObservationFailure({
+        tenantId: item.tenantId,
+        runId: item.runId,
+        runName: item.runName,
+        unitPrice: item.unitPrice,
+        reservationId,
+        observationId: item.observationId,
+        retryCount: item.retryCount,
+        error: new ProviderError(
+          PROVIDER_KIND.TIMEOUT,
+          '监测任务长时间无响应，已自动中止并释放预扣点数',
+          'watchdog_timeout',
+        ),
+      });
+      failedObservations += 1;
+    }
+
+    let finalizedRuns = 0;
+    for (const job of plan.toFinalize) {
+      await this.finalizeIfComplete(job.tenantId, job.runId);
+      finalizedRuns += 1;
+    }
+
+    let reenqueuedRuns = 0;
+    if (this.enqueuer) {
+      for (const job of plan.toReenqueue) {
+        try {
+          await this.enqueuer.enqueueVisibilityRun(job, { dedupeSuffix: 'watchdog' });
+          reenqueuedRuns += 1;
+        } catch (err) {
+          this.logger.warn(
+            `watchdog re-enqueue for run ${job.runId} skipped: ${err instanceof Error ? err.message : 'unknown'}`,
+          );
+        }
+      }
+    }
+
+    return {
+      resetObservations: plan.resetObservations,
+      failedObservations,
+      finalizedRuns,
+      reenqueuedRuns,
+    };
   }
 
   private async claimNextObservation(tenantId: string, runId: string): Promise<ClaimOutcome> {
@@ -222,7 +515,7 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
         where: { tenantId, status: 'RUNNING' },
       });
       if (runningForTenant >= tenantLimit) {
-        return { kind: 'busy' };
+        return { kind: 'busy', reason: 'tenant_limit' };
       }
 
       const candidates = await tx.visibilityObservation.findMany({
@@ -248,7 +541,7 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
         const runRunning = await tx.visibilityObservation.count({
           where: { runId, tenantId, status: 'RUNNING' },
         });
-        return runRunning === 0 ? { kind: 'drain' } : { kind: 'busy' };
+        return runRunning === 0 ? { kind: 'drain' } : { kind: 'busy', reason: 'sibling_active' };
       }
 
       if (run.status === 'QUEUED') {
@@ -310,6 +603,9 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
     }
 
     const reservationId = await this.resolveReservationId(tenantId, run.id, run.reservationId);
+    const retryCount = readObservationRetryCount(obs.rawMetaJson);
+    const retrySuffix = retryCount > 0 ? `:r${retryCount}` : '';
+    const unitKey = buildObservationUnitKey(obs.id, retryCount);
     const competitors = resolveEffectiveVisibilityCompetitors(
       run.brandMarket.competitors,
       run.productLine,
@@ -341,6 +637,11 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
       siblingProductLines,
       run.brandMarket.market,
     );
+    const allLineCompetitors = mergeVisibilityCompetitorsForAllLines(
+      run.brandMarket.competitors,
+      siblingProductLines,
+      run.brandMarket.market,
+    );
 
     let settleFailed = false;
     try {
@@ -356,7 +657,7 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
         locale: run.brandMarket.locale,
         region: run.brandMarket.region,
         triggerType: run.triggerType,
-        idempotencyKey: `vis-col:${obs.id}`,
+        idempotencyKey: `vis-col:${obs.id}${retrySuffix}`,
       });
       if (this.engineHealth) {
         await this.engineHealth.recordObservationSuccess(obs.engine);
@@ -373,6 +674,7 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
         const rawMetaJson = sanitizeObservationRawMeta({
           ...(collected.rawMeta ?? {}),
           aiOverviewTriggered: false,
+          ...(retryCount > 0 ? { retryCount } : {}),
         });
         persisted = await this.persistObservationSuccess({
           tenantId,
@@ -449,8 +751,9 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
             brandAliases,
             ownedDomains,
             competitors,
+            excludeDiscoveredSubjects: allLineCompetitors,
           },
-          idempotencyKey: `vis-jdg:${obs.id}`,
+          idempotencyKey: `vis-jdg:${obs.id}${retrySuffix}`,
         });
 
         const directShoppingCards = extractShoppingCardsFromCitations(collected.citations);
@@ -465,11 +768,12 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
             : undefined;
         const discoveredCompetitors = judged.discoveredCompetitors ?? [];
         const rawMetaInput =
-          collected.rawMeta || shoppingCards || discoveredCompetitors.length > 0
+          collected.rawMeta || shoppingCards || discoveredCompetitors.length > 0 || retryCount > 0
             ? {
                 ...(collected.rawMeta ?? {}),
                 ...(shoppingCards ? { shoppingCards } : {}),
                 ...(discoveredCompetitors.length > 0 ? { discoveredCompetitors } : {}),
+                ...(retryCount > 0 ? { retryCount } : {}),
               }
             : undefined;
         const rawMetaJson = sanitizeObservationRawMeta(rawMetaInput);
@@ -514,7 +818,7 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
           await this.billing.settle({
             tenantId,
             reservationId,
-            unitKey: `visibility_obs:${obs.id}`,
+            unitKey,
             action: 'visibility_check',
             amount: run.unitPrice,
             title: settleTitle,
@@ -540,6 +844,7 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
         unitPrice: run.unitPrice,
         reservationId,
         observationId: obs.id,
+        retryCount,
         error,
         rollbackSuccess: settleFailed,
       });
@@ -696,10 +1001,17 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
     unitPrice: number;
     reservationId: string | null;
     observationId: string;
+    retryCount?: number;
     error: unknown;
     rollbackSuccess?: boolean;
   }): Promise<void> {
     const errMsg = safeVisibilityError(input.error);
+    const errorCode = classifyObservationErrorCode(input.error);
+    const retryCount = input.retryCount ?? 0;
+    const failureRawMeta: Prisma.InputJsonValue = {
+      errorCode,
+      ...(retryCount > 0 ? { retryCount } : {}),
+    };
 
     if (input.reservationId) {
       const releaseTitle = `退还预扣-${input.runName}`.slice(0, 80);
@@ -707,7 +1019,7 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
         .releaseUnit({
           tenantId: input.tenantId,
           reservationId: input.reservationId,
-          unitKey: `visibility_obs:${input.observationId}`,
+          unitKey: buildObservationUnitKey(input.observationId, retryCount),
           amount: input.unitPrice,
           title: releaseTitle,
         })
@@ -754,7 +1066,7 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
             brandPassage: null,
             competitorHits: Prisma.DbNull,
             fanOutQueries: [],
-            rawMetaJson: Prisma.DbNull,
+            rawMetaJson: retryCount > 0 ? failureRawMeta : Prisma.DbNull,
             judgeModel: null,
             tokensIn: null,
             tokensOut: null,
@@ -779,6 +1091,7 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
           where: { id: input.observationId },
           data: {
             status: 'FAILED',
+            rawMetaJson: failureRawMeta,
             error: errMsg,
             checkedAt: new Date(),
           },

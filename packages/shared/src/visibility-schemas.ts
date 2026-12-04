@@ -23,6 +23,7 @@ import {
   type VisibilityCompetitor,
   type VisibilityEngineKey,
   type VisibilityNoAnswerReason,
+  type VisibilityObservationErrorCode,
   type VisibilitySentiment,
   type VisibilityTriggerType,
 } from './visibility-constants';
@@ -293,6 +294,27 @@ export const visibilityRunBulkDeleteSchema = z.object({
     .max(100, '单次最多删除 100 条记录'),
 });
 
+export const visibilityRunRetrySchema = z
+  .object({
+    observationIds: z
+      .array(z.string().trim().regex(VISIBILITY_ID_PATTERN, '观测记录编号不合法'))
+      .min(1, '请至少选择一条失败观测记录')
+      .max(200, '单次最多重试 200 条观测记录')
+      .transform((items) => [...new Set(items)])
+      .optional(),
+    engines: z
+      .array(z.enum(VISIBILITY_ENGINE_KEYS))
+      .min(1, '请至少选择一个 AI 引擎')
+      .max(VISIBILITY_ENGINE_KEYS.length)
+      .transform((items) => [...new Set(items)])
+      .optional(),
+  })
+  .default({});
+
+export type VisibilityRunRetryInput = z.input<typeof visibilityRunRetrySchema>;
+
+export type ParsedVisibilityRunRetryInput = z.output<typeof visibilityRunRetrySchema>;
+
 export type VisibilityCitationRecord = {
   id: string;
   url: string;
@@ -331,6 +353,8 @@ export type VisibilityObservationRecord = {
   tokensIn: number | null;
   tokensOut: number | null;
   error: string | null;
+  errorCode?: VisibilityObservationErrorCode | null;
+  retryCount?: number;
   checkedAt: string | null;
   createdAt: string;
   citations: VisibilityCitationRecord[];
@@ -404,6 +428,7 @@ export type VisibilityEngineBreakdownItem = {
   top3RatePct?: number;
   mrrScore?: number;
   noAiOverviewChecks?: number;
+  failedChecks?: number;
 };
 
 export type VisibilityProductLineBreakdownItem = {

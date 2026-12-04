@@ -1201,4 +1201,63 @@ describe('VisibilityJudgeService', () => {
     expect(res.competitorHits.find((c) => c.name === 'CompX')?.position).toBeNull();
     expect(res.competitorHits.find((c) => c.name === 'CompY')?.position).toBeNull();
   });
+
+  it('uses sanitized LLM discoveredCompetitors without merging regex Markdown headers and excludes cross-line competitors (#505)', async () => {
+    const { llm } = createMockLlm(() =>
+      JSON.stringify({
+        topicRelevant: true,
+        verdicts: [
+          {
+            subjectKey: 'brand',
+            portrayal: 'positive',
+            recommendedRank: 1,
+            evidence: '(My top pick: BrandA ModelX)',
+          },
+        ],
+        discoveredCompetitors: [
+          { name: 'Top recommendations', recommendedRank: 1, portrayal: 'neutral' },
+          { name: '\\$349.99', recommendedRank: 2, portrayal: 'neutral' },
+          { name: 'Frameo', recommendedRank: 2, portrayal: 'positive' },
+          { name: 'Frameo 10.1"', recommendedRank: 4, portrayal: 'neutral' },
+          { name: 'SiblingLineComp', recommendedRank: 3, portrayal: 'positive' },
+        ],
+      }),
+    );
+    const service = new VisibilityJudgeService(llm);
+
+    const answerText = [
+      '## Top recommendations',
+      "For a digital photo frame with no subscription, I'd personally choose BrandA ModelX (My top pick: BrandA ModelX). Cons: slight glare in direct sun.",
+      '## Best Overall',
+      'Frameo 10.1" digital photo frame is also solid, and SiblingLineComp is worth knowing.',
+      "## What I'd buy",
+      '- \\$349.99 retail bundle',
+      '## Important buying checklist',
+      '- **Best for**: gifting',
+      '- **Key Specs**: 1080p',
+    ].join('\n');
+
+    const res = await service.evaluate({
+      tenantId: 'tenant_demo',
+      engine: 'chatgpt',
+      promptText: 'best digital photo frame no subscription',
+      answerText,
+      profile: {
+        brandName: 'BrandA',
+        brandAliases: ['BrandA ModelX'],
+        ownedDomains: ['branda.com'],
+        competitors: [],
+        excludeDiscoveredSubjects: [{ name: 'SiblingLineComp', aliases: [], domains: [] }],
+      },
+    });
+
+    // Explicit #1 top pick stays positive (not downgraded to mixed by standard Cons + bare "## Best Overall" heading)
+    expect(res.brandMentioned).toBe(true);
+    expect(res.brandPosition).toBe(1);
+    expect(res.brandSentiment).toBe('positive');
+    // Only cleaned, folded, non-configured brand survives
+    expect(res.discoveredCompetitors).toEqual([
+      { name: 'Frameo', position: 2, sentiment: 'positive' },
+    ]);
+  });
 });

@@ -2,7 +2,11 @@
 import type { BrandProductLineDto, VisibilityOverviewResponse } from '@geomix/shared';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { VisibilityOverviewTab, buildDisplayedSovRows } from './visibility-overview-tab';
+import {
+  VisibilityOverviewTab,
+  allocateIntegerPercentages,
+  buildDisplayedSovRows,
+} from './visibility-overview-tab';
 
 afterEach(() => {
   cleanup();
@@ -277,5 +281,54 @@ describe('VisibilityOverviewTab (#457 — multi-line SoV isolation & long-tail c
       mentions: 25,
       sharePct: 25,
     });
+  });
+
+  it('rounds sentiment percentages to sum strictly to 100% (#505) and displays failed-only engines in rank comparison (#504)', () => {
+    expect(allocateIntegerPercentages([5, 5, 4, 0])).toEqual([36, 36, 28, 0]);
+    expect(allocateIntegerPercentages([5, 5, 4, 0]).reduce((a, b) => a + b, 0)).toBe(100);
+    expect(allocateIntegerPercentages([1, 1, 1, 0]).reduce((a, b) => a + b, 0)).toBe(100);
+    expect(allocateIntegerPercentages([0, 0, 0, 0])).toEqual([0, 0, 0, 0]);
+
+    const overview = makeOverview({
+      byEngine: [
+        {
+          engine: 'chatgpt',
+          completedChecks: 10,
+          mentionedChecks: 5,
+          visibilityPct: 50,
+          avgPosition: 2.0,
+          top1RatePct: 20,
+          top3RatePct: 40,
+          mrrScore: 35,
+        },
+        {
+          engine: 'gemini',
+          completedChecks: 0,
+          mentionedChecks: 0,
+          visibilityPct: 0,
+          avgPosition: null,
+          failedChecks: 9,
+        },
+      ],
+    });
+    render(
+      <VisibilityOverviewTab
+        activeMarket="GLOBAL"
+        days={14}
+        overview={overview}
+        opportunities={null}
+        loading={false}
+        error={null}
+        productLines={[]}
+        activeProductLineId={null}
+        onSelectEngine={vi.fn()}
+        onRetry={vi.fn()}
+        onSwitchToRuns={vi.fn()}
+        readOnly={false}
+      />,
+    );
+    const engineRank = screen.getByTestId('visibility-rank-by-engine');
+    expect(within(engineRank).getByText('Gemini')).toBeTruthy();
+    expect(within(engineRank).getByText('采集失败（9）')).toBeTruthy();
   });
 });

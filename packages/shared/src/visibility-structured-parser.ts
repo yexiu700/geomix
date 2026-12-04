@@ -67,10 +67,14 @@ function parseRankToken(raw: string): number | null {
   return null;
 }
 
+const LEADING_AWARD_HEADER_PREFIX_RE =
+  /^(?:(?:best|top|most|great)\s+(?:overall|budget|value|portable|gaming|large|small|compact|premium|affordable|mid[\s-]?range|entry[\s-]?level|high[\s-]?end|all[\s-]?around|all[\s-]?rounder|for\s+[\w\s/-]{1,30}|[\w\s/-]{1,28}\s+(?:pick|choice|option|alternative|monitor|frame|calendar|screen|display))|runner[\s-]up|honorable\s+mention|editor'?s?\s+choice|our\s+(?:top\s+)?pick|my\s+(?:top\s+)?pick|综合最优选|综合首选|首选推荐|最佳性价比|性价比首选|预算首选|入门首选|旗舰首选|便携首选|大屏首选)$/iu;
+
 function extractItemHeader(rest: string): string {
   const bounded = rest.slice(0, 160).replace(/^[ \t]*(?:\*\*|__|\*|`)+/, '');
   let depth = 0;
   let cutAt = Math.min(bounded.length, 120);
+  let delimiterLen = 0;
 
   for (let i = 0; i < cutAt; i += 1) {
     const ch = bounded[i] ?? '';
@@ -85,20 +89,66 @@ function extractItemHeader(rest: string): string {
     if (depth === 0) {
       if (ch === '：' || ch === ':' || ch === '—' || ch === '–' || ch === '。') {
         cutAt = i;
+        delimiterLen = 1;
         break;
       }
       if (ch === '-' && i > 0 && bounded[i - 1] === ' ' && bounded[i + 1] === ' ') {
         cutAt = i - 1;
+        delimiterLen = 3;
         break;
       }
     }
   }
 
-  return bounded
+  const primary = bounded
     .slice(0, cutAt)
     .replace(/\*\*|__/g, '')
     .replace(/^[ \t*`]+|[ \t*`]+$/g, '')
     .trim();
+
+  // When a heading uses "Best Budget Pick: BrandX Model" or "综合最优选：品牌A",
+  // strip the leading award/category label and extract the actual entity after the delimiter (#505).
+  if (delimiterLen > 0 && primary && LEADING_AWARD_HEADER_PREFIX_RE.test(primary)) {
+    const after = bounded
+      .slice(cutAt + delimiterLen)
+      .replace(/^[ \t*`—–:-]+/, '')
+      .trim();
+    if (after.length >= 2) {
+      let innerCut = Math.min(after.length, 100);
+      let innerDepth = 0;
+      for (let i = 0; i < innerCut; i += 1) {
+        const ch = after[i] ?? '';
+        if (ch === '(' || ch === '（' || ch === '[' || ch === '【') {
+          innerDepth += 1;
+          continue;
+        }
+        if (ch === ')' || ch === '）' || ch === ']' || ch === '】') {
+          if (innerDepth > 0) innerDepth -= 1;
+          continue;
+        }
+        if (innerDepth === 0) {
+          if (ch === '：' || ch === ':' || ch === '—' || ch === '–' || ch === '。') {
+            innerCut = i;
+            break;
+          }
+          if (ch === '-' && i > 0 && after[i - 1] === ' ' && after[i + 1] === ' ') {
+            innerCut = i - 1;
+            break;
+          }
+        }
+      }
+      const entity = after
+        .slice(0, innerCut)
+        .replace(/\*\*|__/g, '')
+        .replace(/^[ \t*`]+|[ \t*`]+$/g, '')
+        .trim();
+      if (entity.length >= 2) {
+        return entity;
+      }
+    }
+  }
+
+  return primary;
 }
 
 /**

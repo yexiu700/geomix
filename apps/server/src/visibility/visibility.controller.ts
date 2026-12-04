@@ -20,6 +20,7 @@ import {
   ok,
   readIdempotencyKey,
   visibilityRunBulkDeleteSchema,
+  visibilityRunRetrySchema,
   visibilityRunV2CreateSchema,
   visibilityV2CitationQuerySchema,
   visibilityV2OpportunitiesQuerySchema,
@@ -220,6 +221,26 @@ export class VisibilityController {
     const runId = readVisibilityId(runIdRaw, '监测任务编号');
     const market = parseOptionalMarket(flattenQuery(query).market);
     return ok(await this.visibility.cancelRun(brandId, runId, market));
+  }
+
+  @Post('runs/:runId/retry')
+  @HttpCode(200)
+  @UseGuards(TenantActiveGuard)
+  async retryRun(
+    @Req() req: unknown,
+    @Param('brandId') brandIdRaw: string,
+    @Param('runId') runIdRaw: string,
+    @Query() query: Record<string, unknown>,
+    @Body() body: unknown,
+  ) {
+    const brandId = parseBrandId(brandIdRaw);
+    const runId = readVisibilityId(runIdRaw, '监测任务编号');
+    const market = parseOptionalMarket(flattenQuery(query).market);
+    const parsed = parseBody(visibilityRunRetrySchema, body ?? {});
+    const rawIdem = asHttpRequest(req).header('idempotency-key');
+    const idempotencyKey =
+      rawIdem !== undefined && rawIdem !== '' ? readIdempotencyKey(rawIdem) : undefined;
+    return ok(await this.visibility.retryRun(brandId, runId, parsed, market, idempotencyKey));
   }
 
   @Delete('runs/:runId')

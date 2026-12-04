@@ -246,4 +246,21 @@ describe('AnswerLens component', () => {
     fireEvent.click(citeChip);
     expect(onCitationClick).toHaveBeenCalledWith('cite_first');
   });
+
+  it('skips brand/competitor highlighting inside URLs and strips [Highlight start/end] markers (#506)', () => {
+    const segs = buildLensSegments(
+      'Check [Highlight start]BrandA[Highlight end] at https://www.branda.com/products/model-16-1 and CompX.',
+      { name: 'BrandA', aliases: ['model'] },
+      [{ name: 'CompX', aliases: [] }],
+      [],
+    );
+    const fullText = segs.map((s) => s.text).join('');
+    expect(fullText).toBe('Check BrandA at https://www.branda.com/products/model-16-1 and CompX.');
+    expect(segs.filter((s) => s.kind === 'brand').map((s) => s.text)).toEqual(['BrandA']);
+    expect(
+      segs.some(
+        (s) => s.kind === 'text' && s.text.includes('https://www.branda.com/products/model-16-1'),
+      ),
+    ).toBe(true);
+  });
 });

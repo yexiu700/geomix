@@ -884,4 +884,54 @@ describe('VisibilityNearMissService (#368)', () => {
     expect(authItem?.sourceKind).toBe('AUTHORITY');
     expect(authItem?.actionKind).toBe('THIRD_PARTY_OUTREACH');
   });
+
+  it('attributes Tier 3B MENTIONED_NOT_OWNED engines strictly to observations that actually cited the URL (#506)', async () => {
+    const now = new Date();
+    const { service } = buildService({
+      retrievedCount: 0,
+      retrievedRows: [],
+      publishRecords: [],
+      observations: [
+        {
+          id: 'obs_chatgpt_cited',
+          promptText: 'Best portable monitor 2026',
+          engine: 'chatgpt',
+          brandMentioned: true,
+          brandPosition: 1,
+          answerText: 'XingYun portable monitor is widely reviewed.',
+          brandPassage: 'XingYun portable monitor is widely reviewed.',
+          checkedAt: now,
+          createdAt: now,
+          citations: [
+            {
+              url: 'https://www.rtings.com/monitor/reviews/best/portable',
+              domain: 'rtings.com',
+              title: 'Best Portable Monitors',
+              sourceKind: 'AUTHORITY',
+              position: 1,
+            },
+          ],
+        },
+        {
+          id: 'obs_gemini_zero_cites',
+          promptText: 'Best portable monitor 2026',
+          engine: 'gemini',
+          brandMentioned: true,
+          brandPosition: 2,
+          answerText: 'XingYun portable monitor is also mentioned without citations.',
+          brandPassage: 'XingYun portable monitor is also mentioned.',
+          checkedAt: now,
+          createdAt: now,
+          citations: [],
+        },
+      ],
+    });
+
+    const res = await runInTenant('t_a', () =>
+      service.listNearMiss('brand_1', { days: 30, limit: 50 }),
+    );
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0]?.engines).toEqual(['chatgpt']);
+    expect(res.items[0]?.observationIds).toEqual(['obs_chatgpt_cited']);
+  });
 });

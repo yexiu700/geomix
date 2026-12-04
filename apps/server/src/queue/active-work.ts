@@ -40,8 +40,9 @@ export async function hasLiveActiveWork(
   }
 
   if (ref.refType === 'visibility_run') {
+    const baseRunId = ref.refId.split(':')[0] ?? ref.refId;
     const run = await prisma.base.visibilityRun.findFirst({
-      where: { id: ref.refId, tenantId: ref.tenantId },
+      where: { id: baseRunId, tenantId: ref.tenantId },
       select: {
         status: true,
         updatedAt: true,

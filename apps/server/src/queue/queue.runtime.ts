@@ -236,6 +236,11 @@ export class QueueRuntime implements OnModuleInit, OnModuleDestroy {
       { repeat: { every: recoverMs }, jobId: 'recover' },
     );
     await queue.add(
+      'visibility-watchdog',
+      { kind: 'visibility-watchdog' },
+      { repeat: { every: Math.min(60_000, recoverMs) }, jobId: 'visibility-watchdog' },
+    );
+    await queue.add(
       'visibility-engine-health',
       { kind: 'visibility-engine-health' },
       { repeat: { every: visibilityHealthMs }, jobId: 'visibility-engine-health' },

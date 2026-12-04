@@ -22,6 +22,7 @@ import {
   cleanCitationTitle,
   cleanCollectedAnswerText,
   cleanShoppingCardTitle,
+  collapseDiscoveredCompetitorModels,
   computeAvgPosition,
   computeMrrScore,
   computePositionMetrics,
@@ -58,8 +59,10 @@ import {
   filterRelevantFanOutQueries,
   normalizeCitationUrl,
   normalizeFanOutQueries,
+  normalizeGroupedVisibilityDomain,
   normalizeShoppingTitleKey,
   normalizeVisibilityDomain,
+  sanitizeDiscoveredCompetitorName,
   unwrapSearchRedirectUrl,
   parseVisibilityCitationQuery,
   parseVisibilityOpportunitiesQuery,
@@ -605,10 +608,9 @@ describe('visibility metrics, fan-out normalization, and audit recomputation', (
     expect(first.ownedCitationRatePct).toBe(40);
     expect(first.ownedCitationCheckRatePct).toBe(66.7);
     expect(first.topDomains).toEqual([
-      { domain: 'zhuanlan.zhihu.com', sourceKind: 'SOCIAL', count: 2, observationCount: 2 },
+      { domain: 'geomix.cn', sourceKind: 'OWNED', count: 2, observationCount: 2 },
+      { domain: 'zhihu.com', sourceKind: 'SOCIAL', count: 2, observationCount: 2 },
       { domain: 'alphageo.com', sourceKind: 'COMPETITOR', count: 1, observationCount: 1 },
-      { domain: 'docs.geomix.cn', sourceKind: 'OWNED', count: 1, observationCount: 1 },
-      { domain: 'geomix.cn', sourceKind: 'OWNED', count: 1, observationCount: 1 },
     ]);
 
     // Fallback recomputation from raw answerText with question-echo intro (#212)
@@ -2532,5 +2534,117 @@ describe('Issue #359 — Google AI Overviews [NO_AI_OVERVIEW] / aiOverviewTrigge
     expect(metrics.top3RatePct).toBe(100);
     expect(metrics.mrrScore).toBe(100);
     expect(metrics.noAiOverviewChecks).toBe(1);
+  });
+});
+
+describe('Issues #505 & #506 — discovered competitor sanitizer, model folding, competitor reconciliation, domain grouping & shopping/URL cleaning', () => {
+  it('rejects non-brand Markdown headers, escaped prices, table headers & award labels and folds same-brand models (#505)', () => {
+    const garbageSamples = [
+      'Top recommendations',
+      "What I'd buy",
+      'Important buying checklist',
+      'One question',
+      'My recommendation',
+      "Brands I'd be careful about",
+      'How preloading works',
+      'Current retail offers I found',
+      '\\$349.99',
+      '\\$605.62',
+      '$189.99',
+      'Best for',
+      'Key Specs',
+      'Standout Features',
+      'Trade-offs',
+      'Best Overall',
+      'Best Budget Pick',
+      'Best Large Budget Screen',
+    ];
+    for (const sample of garbageSamples) {
+      expect(sanitizeDiscoveredCompetitorName(sample), sample).toBeNull();
+    }
+    expect(sanitizeDiscoveredCompetitorName('Acer Nitro')).toBe('Acer Nitro');
+
+    const collapsed = collapseDiscoveredCompetitorModels(
+      [
+        { name: 'Frameo', position: 2, sentiment: 'positive' as const },
+        { name: 'Frameo 10.1"', position: 4, sentiment: 'neutral' as const },
+        { name: 'NexFoto Pro', position: 3, sentiment: 'neutral' as const },
+        { name: 'NexFoto Pro 10', position: 5, sentiment: 'positive' as const },
+        { name: 'Skylight', position: 1, sentiment: 'positive' as const },
+        { name: '\\$189.99', position: 6, sentiment: 'neutral' as const },
+      ],
+      [{ name: 'Skylight', aliases: ['Skylight Calendar'], domains: ['myskylight.com'] }],
+    );
+    expect(collapsed.map((c) => c.name)).toEqual(['Frameo', 'NexFoto']);
+    expect(collapsed[0]).toMatchObject({ name: 'Frameo', position: 2, sentiment: 'positive' });
+    expect(collapsed[1]).toMatchObject({ name: 'NexFoto', position: 3, sentiment: 'positive' });
+  });
+
+  it('matches configured compound competitor names against model mentions and reconciles unstored competitors in recomputeRunMetrics (#505)', () => {
+    const offsets = findSubjectMentionOffsets(
+      'For gifting, Aura Carver and Aura Mason are top picks alongside Skylight.',
+      { name: 'Aura Frames', aliases: [], domains: [] },
+    );
+    expect(offsets.length).toBeGreaterThan(0);
+
+    const metrics = recomputeRunMetrics(
+      [
+        {
+          id: 'o_reconcile',
+          engine: 'chatgpt',
+          status: 'SUCCESS',
+          promptText: 'best digital photo frame no subscription',
+          answerText: '1. Aura Carver is great. 2. Arzopa D10 is a strong value alternative.',
+          brandMentioned: true,
+          brandPosition: 2,
+          brandSentiment: 'positive',
+          competitorHits: [],
+          citations: [],
+        },
+      ],
+      {
+        brandName: 'Arzopa',
+        brandAliases: [],
+        ownedDomains: ['arzopa.com'],
+        competitors: [{ name: 'Aura Frames', aliases: [], domains: ['auraframes.com'] }],
+      },
+    );
+    expect(metrics.shareOfVoice.entries.find((e) => e.name === 'Aura Frames')?.mentions).toBe(1);
+  });
+
+  it('groups subdomains to eTLD+1, strips tracking params, filters image proxy CDNs, and cleans dirty shopping card titles (#506)', () => {
+    expect(normalizeGroupedVisibilityDomain('https://global.arzopa.com/products/z1fc')).toBe(
+      'arzopa.com',
+    );
+    expect(normalizeGroupedVisibilityDomain('https://us.bestbuy.com/site/monitor')).toBe(
+      'bestbuy.com',
+    );
+    expect(normalizeGroupedVisibilityDomain('https://support.ktcplay.com/faq')).toBe('ktcplay.com');
+    expect(normalizeGroupedVisibilityDomain('https://baike.baidu.com/item/foo')).toBe(
+      'baike.baidu.com',
+    );
+    expect(normalizeGroupedVisibilityDomain('https://shop-a.myshopify.com/p/1')).toBe(
+      'shop-a.myshopify.com',
+    );
+
+    expect(
+      normalizeCitationUrl(
+        'https://www.rtings.com/monitor/reviews/best?utm_source=chatgpt&srsltid=abc123&gclid=xyz&page=2',
+      ),
+    ).toBe('https://www.rtings.com/monitor/reviews/best?page=2');
+
+    expect(isNoiseCitationUrl('https://encrypted-tbn0.gstatic.com/images?q=tbn:123')).toBe(true);
+    expect(isNoiseCitationUrl('https://lh3.googleusercontent.com/proxy/abc')).toBe(true);
+    expect(isNoiseCitationUrl('https://cdn.shopify.com/s/files/1/photo.webp')).toBe(true);
+
+    const dirtyTitle = 'BrandA ModelX 16.1" 2.5K 180Hz Monitor$145.99ShopName4.8(608)';
+    expect(cleanShoppingCardTitle(dirtyTitle)).toBe('BrandA ModelX 16.1" 2.5K 180Hz Monitor');
+    expect(normalizeShoppingTitleKey(dirtyTitle)).toBe(
+      normalizeShoppingTitleKey('BrandA ModelX 16.1" 2.5K 180Hz Monitor$159.00OtherShop4.9(120)'),
+    );
+
+    expect(cleanCollectedAnswerText('Use [Highlight start]USB-C DP Alt Mode[Highlight end].')).toBe(
+      'Use USB-C DP Alt Mode.',
+    );
   });
 });

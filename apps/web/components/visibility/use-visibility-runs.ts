@@ -7,6 +7,7 @@ import type {
   VisibilityEngineKey,
   VisibilityRunDetailRecord,
   VisibilityRunRecord,
+  VisibilityRunRetryInput,
 } from '@geomix/shared';
 import { sanitizeEntityTitleSegment } from '@geomix/shared';
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -23,6 +24,7 @@ import {
   parsePromptLines,
   pauseVisibilityRun,
   resumeVisibilityRun,
+  retryVisibilityRun,
 } from '../../lib/visibility';
 import type { UxFeedbackApi } from '../crud/ux-feedback';
 import {
@@ -123,17 +125,33 @@ export function useVisibilityRuns({
   const onRunsSettledRef = useRef(onRunsSettled);
   onRunsSettledRef.current = onRunsSettled;
 
+  const activeRunIdRef = useRef<string | null>(activeRunId);
+  activeRunIdRef.current = activeRunId;
+  const activeRunDetailRef = useRef<VisibilityRunDetailRecord | null>(activeRunDetail);
+  activeRunDetailRef.current = activeRunDetail;
+  const runsRef = useRef<VisibilityRunRecord[]>(runs);
+  runsRef.current = runs;
+  const detailRequestSeqRef = useRef(0);
+  const detailUserInFlightRef = useRef(false);
+
   const abortRuns = useCallback(() => {
     runsCtrlRef.current?.abort();
     runDetailCtrlRef.current?.abort();
+    detailUserInFlightRef.current = false;
   }, []);
 
   const loadRunDetail = useCallback(
     async (brandId: string, runId: string, market: GeoMarket, seq: number, silent = false) => {
+      // Never let a background silent poll abort an active user-initiated run switch (#506)
+      if (silent && detailUserInFlightRef.current) {
+        return;
+      }
       runDetailCtrlRef.current?.abort();
       const ctrl = new AbortController();
       runDetailCtrlRef.current = ctrl;
+      const requestId = ++detailRequestSeqRef.current;
       if (!silent) {
+        detailUserInFlightRef.current = true;
         setRunDetailLoading(true);
         setRunDetailError(null);
       }
@@ -141,15 +159,34 @@ export function useVisibilityRuns({
         const detail = await fetchVisibilityRunDetail(brandId, runId, market, {
           signal: ctrl.signal,
         });
-        if (ctrl.signal.aborted || seq !== contextSeqRef.current) return;
+        if (
+          ctrl.signal.aborted ||
+          seq !== contextSeqRef.current ||
+          requestId !== detailRequestSeqRef.current ||
+          (activeRunIdRef.current && activeRunIdRef.current !== runId)
+        ) {
+          return;
+        }
         setActiveRunDetail(detail);
         setRunDetailError(null);
       } catch (err) {
-        if (ctrl.signal.aborted || isAbortError(err) || seq !== contextSeqRef.current) return;
+        if (
+          ctrl.signal.aborted ||
+          isAbortError(err) ||
+          seq !== contextSeqRef.current ||
+          requestId !== detailRequestSeqRef.current
+        ) {
+          return;
+        }
         setRunDetailError(extractErrorMessage(err, '加载监测任务详情失败'));
       } finally {
-        if (!ctrl.signal.aborted && seq === contextSeqRef.current) {
-          setRunDetailLoading(false);
+        if (requestId === detailRequestSeqRef.current) {
+          if (!silent) {
+            detailUserInFlightRef.current = false;
+          }
+          if (!ctrl.signal.aborted && seq === contextSeqRef.current) {
+            setRunDetailLoading(false);
+          }
         }
       }
     },
@@ -194,7 +231,10 @@ export function useVisibilityRuns({
           if (
             curr &&
             (curr.contextKey === null || curr.contextKey === runContextKey) &&
-            res.items.some((r) => r.id === curr.id)
+            (res.items.some((r) => r.id === curr.id) ||
+              params.page > 1 ||
+              Boolean(params.status) ||
+              Boolean(params.keyword.trim()))
           ) {
             return curr.contextKey === runContextKey
               ? curr
@@ -299,8 +339,20 @@ export function useVisibilityRuns({
         true,
         activeProductLineId,
       );
-      if (activeRunId) {
-        await loadRunDetail(activeBrandId, activeRunId, activeMarket, seq, true);
+      if (seq !== contextSeqRef.current) return;
+      // Read the latest selected runId from ref (never stale closure) and skip polling terminal runs (#506)
+      const latestRunId = activeRunIdRef.current;
+      if (!latestRunId) return;
+      const latestSummary = runsRef.current.find((r) => r.id === latestRunId);
+      const latestDetail = activeRunDetailRef.current;
+      const isSelectedRunLive =
+        latestSummary?.status === 'QUEUED' ||
+        latestSummary?.status === 'RUNNING' ||
+        latestDetail?.status === 'QUEUED' ||
+        latestDetail?.status === 'RUNNING' ||
+        latestDetail?.id !== latestRunId;
+      if (isSelectedRunLive) {
+        await loadRunDetail(activeBrandId, latestRunId, activeMarket, seq, true);
       }
     },
   });
@@ -335,7 +387,10 @@ export function useVisibilityRuns({
 
   const handleSelectRun = (runId: string) => {
     const isSameRunRetry =
-      runId === activeRunId && Boolean(runDetailError) && Boolean(activeBrandId);
+      runId === activeRunId &&
+      Boolean(activeBrandId) &&
+      (Boolean(runDetailError) || activeRunDetail?.id !== runId);
+    activeRunIdRef.current = runId;
     setActiveRunState({ id: runId, contextKey: currentContextKey });
     setTargetObservationState(null);
     resetObsFilters();
@@ -352,7 +407,10 @@ export function useVisibilityRuns({
 
   const selectRunAndObservation = (runId: string, observationId: string) => {
     const isSameRunRetry =
-      runId === activeRunId && Boolean(runDetailError) && Boolean(activeBrandId);
+      runId === activeRunId &&
+      Boolean(activeBrandId) &&
+      (Boolean(runDetailError) || activeRunDetail?.id !== runId);
+    activeRunIdRef.current = runId;
     setActiveRunState({ id: runId, contextKey: currentContextKey });
     setTargetObservationState({ id: observationId, contextKey: currentContextKey });
     resetObsFilters();
@@ -473,6 +531,43 @@ export function useVisibilityRuns({
   const handleResumeRun = (run: VisibilityRunRecord) =>
     executeRunTransition(run, resumeVisibilityRun, '已恢复监测任务运行', '恢复监测任务失败');
 
+  const handleRetryRun = async (run: VisibilityRunRecord, input?: VisibilityRunRetryInput) => {
+    if (!activeBrandId || readOnly || actionLoadingRunId) return;
+    setActionLoadingRunId(run.id);
+    const seq = contextSeqRef.current;
+    try {
+      const idempotencyKey = createVisibilityIdempotencyKey();
+      const updated = await retryVisibilityRun(activeBrandId, run.id, activeMarket, input, {
+        idempotencyKey,
+      });
+      if (seq !== contextSeqRef.current) return;
+      feedback.notifySuccess(
+        input?.observationIds?.length === 1 ? '已提交单条失败观测重试' : '已提交失败观测重试',
+      );
+      activeRunIdRef.current = updated.id;
+      setActiveRunState({ id: updated.id, contextKey: currentContextKey });
+      setActiveRunDetail(updated);
+      setRunDetailError(null);
+      invalidateFreshness('visibility-runs', 'points');
+      void refreshWallet?.();
+      void loadRuns(
+        activeBrandId,
+        activeMarket,
+        seq,
+        { page: runsPage, status: statusFilter, keyword: keywordFilter },
+        true,
+        activeProductLineId,
+      );
+    } catch (err) {
+      if (seq !== contextSeqRef.current) return;
+      feedback.notifyError(extractErrorMessage(err, '重试失败观测失败'));
+    } finally {
+      if (seq === contextSeqRef.current) {
+        setActionLoadingRunId(null);
+      }
+    }
+  };
+
   const handleCancelRun = (run: VisibilityRunRecord) => {
     if (!activeBrandId || readOnly) return;
     const title = sanitizeEntityTitleSegment(run.name, '监测任务');
@@ -571,6 +666,7 @@ export function useVisibilityRuns({
     handleSubmitRun,
     handlePauseRun,
     handleResumeRun,
+    handleRetryRun,
     handleCancelRun,
     handleDeleteRun,
   };

@@ -108,6 +108,7 @@ function buildFixture(overrides?: {
   return {
     service,
     prisma,
+    brands,
     billing,
     enqueuer,
     geoArticleFindFirst,
@@ -434,5 +435,220 @@ describe('VisibilityRunLifecycleService adversarial guards (B-01, B-03, B-04)', 
         code: BILLING_ERROR.CONFLICT,
       });
     });
+  });
+
+  it('retryRun resets only FAILED observations, increments retryCount, reserves retry points, and re-enqueues (#504)', async () => {
+    const failedObs = [
+      { id: 'obs_fail_1', rawMetaJson: { errorCode: 'timeout' } },
+      { id: 'obs_fail_2', rawMetaJson: { errorCode: 'upstream_5xx', retryCount: 1 } },
+    ];
+    const txObsFindMany = vi.fn(async () => failedObs);
+    const txObsUpdateMany = vi.fn(async () => ({ count: 1 }));
+    const txObsCount = vi.fn(async () => 0);
+    const txRunUpdateMany = vi.fn(async () => ({ count: 1 }));
+    const scopedObsFindMany = vi.fn(async () => failedObs);
+    let findRunCalls = 0;
+
+    const prisma = {
+      scoped: {
+        visibilityRun: {
+          findFirst: vi.fn(async () => {
+            findRunCalls += 1;
+            if (findRunCalls === 1) {
+              return {
+                id: 'vr_partial_1',
+                status: 'PARTIAL',
+                unitPrice: 3,
+                reservationId: 'res_orig',
+              };
+            }
+            return {
+              id: 'vr_partial_1',
+              tenantId: 'tenant_a',
+              brandId: 'brand_a',
+              brandMarketId: 'bm_cn',
+              name: '部分失败任务',
+              engines: ['gemini', 'chatgpt'],
+              prompts: ['Best digital frame'],
+              triggerType: 'MANUAL',
+              retestArticleId: null,
+              totalChecks: 3,
+              doneCount: 1,
+              failCount: 0,
+              unitPrice: 3,
+              reservationId: 'res_retry_1',
+              status: 'QUEUED',
+              lastError: null,
+              createdAt: new Date('2026-10-01T00:00:00Z'),
+              updatedAt: new Date('2026-10-01T00:05:00Z'),
+              startedAt: new Date('2026-10-01T00:00:10Z'),
+              finishedAt: null,
+              brandMarket: {
+                id: 'bm_cn',
+                market: 'CN',
+                localBrandName: '星辰存储',
+                aliases: [],
+                ownedDomains: ['star.example'],
+                competitors: [],
+                brand: { name: '星辰存储', markets: [{ ownedDomains: ['star.example'] }] },
+              },
+              observations: [],
+            };
+          }),
+        },
+        visibilityObservation: {
+          findMany: scopedObsFindMany,
+        },
+        pointReservation: {
+          findFirst: vi.fn(async () => null),
+          findMany: vi.fn(async () => [
+            {
+              id: 'res_orig',
+              refId: 'vr_partial_1',
+              frozen: 9,
+              settled: 3,
+              released: 6,
+              status: 'CLOSED',
+            },
+            {
+              id: 'res_retry_1',
+              refId: 'vr_partial_1:r:abc',
+              frozen: 6,
+              settled: 0,
+              released: 0,
+              status: 'OPEN',
+            },
+          ]),
+        },
+      },
+      base: {
+        $transaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
+          fn({
+            visibilityObservation: {
+              findMany: txObsFindMany,
+              updateMany: txObsUpdateMany,
+              count: txObsCount,
+            },
+            visibilityRun: {
+              updateMany: txRunUpdateMany,
+            },
+          }),
+        ),
+      },
+    } as unknown as PrismaService;
+
+    const { brands, billing, enqueuer } = buildFixture();
+    (billing.reserve as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 'res_retry_1',
+      status: 'OPEN',
+      frozen: 6,
+      shadow: false,
+    });
+
+    const service = new VisibilityRunLifecycleService(
+      prisma,
+      brands,
+      billing,
+      new ComplianceService(),
+      enqueuer,
+      readVisibilityConfig({ VISIBILITY_ENABLED: 'true', VISIBILITY_COLLECTOR: 'fake' }),
+    );
+
+    const detail = await runInTenant('tenant_a', () =>
+      service.retryRun('brand_a', 'vr_partial_1', { engines: ['gemini'] }, 'CN', 'retry-key-1'),
+    );
+
+    expect(scopedObsFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          runId: 'vr_partial_1',
+          status: 'FAILED',
+          engine: { in: ['gemini'] },
+        }),
+      }),
+    );
+    expect(billing.reserve).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tenantId: 'tenant_a',
+        refType: 'visibility_run',
+        refId: expect.stringMatching(/^vr_partial_1:r:/),
+        amount: 6,
+      }),
+    );
+    expect(txObsUpdateMany).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: { id: 'obs_fail_1', tenantId: 'tenant_a', status: 'FAILED' },
+        data: expect.objectContaining({
+          status: 'PENDING',
+          error: null,
+          checkedAt: null,
+          rawMetaJson: { retryCount: 1 },
+        }),
+      }),
+    );
+    expect(txObsUpdateMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: { id: 'obs_fail_2', tenantId: 'tenant_a', status: 'FAILED' },
+        data: expect.objectContaining({
+          status: 'PENDING',
+          rawMetaJson: { retryCount: 2 },
+        }),
+      }),
+    );
+    expect(txRunUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'vr_partial_1', tenantId: 'tenant_a', status: { in: ['PARTIAL', 'FAILED'] } },
+        data: expect.objectContaining({
+          status: 'QUEUED',
+          finishedAt: null,
+          failCount: 0,
+          reservationId: 'res_retry_1',
+        }),
+      }),
+    );
+    expect(enqueuer.enqueueVisibilityRun).toHaveBeenCalledWith(
+      { tenantId: 'tenant_a', runId: 'vr_partial_1' },
+      expect.objectContaining({ dedupeSuffix: expect.stringMatching(/^retry-/) }),
+    );
+    expect(detail.status).toBe('QUEUED');
+    // Cumulative billing across initial + retry reservations
+    expect(detail.frozenPoints).toBe(15);
+    expect(detail.settledPoints).toBe(3);
+    expect(detail.releasedPoints).toBe(6);
+  });
+
+  it('retryRun rejects RUNNING, CANCELLED, or zero-failed runs with 400 (#504)', async () => {
+    for (const status of ['QUEUED', 'RUNNING', 'PAUSED', 'CANCELLED'] as const) {
+      const fx = buildFixture({
+        existingRun: { id: 'vr_1', status, unitPrice: 2, reservationId: 'res_1' },
+      });
+      await runInTenant('tenant_a', async () => {
+        await expect(fx.service.retryRun('brand_a', 'vr_1', {}, 'CN')).rejects.toMatchObject({
+          status: 400,
+          code: API_ERROR.BAD_REQUEST,
+        });
+      });
+      expect(fx.billing.reserve).not.toHaveBeenCalled();
+    }
+
+    const fxNoFailed = buildFixture({
+      existingRun: { id: 'vr_done', status: 'COMPLETED', unitPrice: 2, reservationId: 'res_1' },
+    });
+    (
+      fxNoFailed.prisma.scoped.visibilityObservation as unknown as {
+        findMany: ReturnType<typeof vi.fn>;
+      }
+    ).findMany = vi.fn(async () => []);
+    await runInTenant('tenant_a', async () => {
+      await expect(
+        fxNoFailed.service.retryRun('brand_a', 'vr_done', {}, 'CN'),
+      ).rejects.toMatchObject({
+        status: 400,
+        code: API_ERROR.BAD_REQUEST,
+      });
+    });
+    expect(fxNoFailed.billing.reserve).not.toHaveBeenCalled();
   });
 });

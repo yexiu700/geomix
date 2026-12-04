@@ -16,8 +16,8 @@ import {
   isSimulatedCollectorKind,
   isVisibilityEngine,
   normalizeCitationUrl,
+  normalizeGroupedVisibilityDomain,
   normalizeShoppingTitleKey,
-  normalizeVisibilityDomain,
   type CitationSourceKind,
   type GeoMarket,
   type ProfileForMetrics,
@@ -241,30 +241,52 @@ export class VisibilityAnalyticsService {
       market: market.market,
     });
 
-    const observations = await this.prisma.scoped.visibilityObservation.findMany({
-      where: {
-        brandId: brand.id,
-        brandMarketId: market.id,
-        status: 'SUCCESS',
-        ...(query.productLineId ? { run: { productLineId: query.productLineId } } : {}),
-        ...(query.engine ? { engine: query.engine } : {}),
-        OR: [
-          { checkedAt: { gte: window.startUtc, lte: window.endUtc } },
-          { checkedAt: null, createdAt: { gte: window.startUtc, lte: window.endUtc } },
-        ],
-      },
-      orderBy: [{ checkedAt: 'asc' }, { id: 'asc' }],
-      include: {
-        citations: {
-          orderBy: { position: 'asc' },
+    const [observations, failedRows] = await Promise.all([
+      this.prisma.scoped.visibilityObservation.findMany({
+        where: {
+          brandId: brand.id,
+          brandMarketId: market.id,
+          status: 'SUCCESS',
+          ...(query.productLineId ? { run: { productLineId: query.productLineId } } : {}),
+          ...(query.engine ? { engine: query.engine } : {}),
+          OR: [
+            { checkedAt: { gte: window.startUtc, lte: window.endUtc } },
+            { checkedAt: null, createdAt: { gte: window.startUtc, lte: window.endUtc } },
+          ],
         },
-        run: {
-          select: {
-            productLineId: true,
+        orderBy: [{ checkedAt: 'asc' }, { id: 'asc' }],
+        include: {
+          citations: {
+            orderBy: { position: 'asc' },
+          },
+          run: {
+            select: {
+              productLineId: true,
+            },
           },
         },
-      },
-    });
+      }),
+      this.prisma.scoped.visibilityObservation.findMany({
+        where: {
+          brandId: brand.id,
+          brandMarketId: market.id,
+          status: 'FAILED',
+          ...(query.productLineId ? { run: { productLineId: query.productLineId } } : {}),
+          ...(query.engine ? { engine: query.engine } : {}),
+          OR: [
+            { checkedAt: { gte: window.startUtc, lte: window.endUtc } },
+            { checkedAt: null, createdAt: { gte: window.startUtc, lte: window.endUtc } },
+          ],
+        },
+        select: { engine: true },
+      }),
+    ]);
+
+    const failedByEngine = new Map<VisibilityEngineKey, number>();
+    for (const row of failedRows) {
+      if (!isVisibilityEngine(row.engine)) continue;
+      failedByEngine.set(row.engine, (failedByEngine.get(row.engine) ?? 0) + 1);
+    }
 
     const { metrics, brandGroups } = computeOverviewMetricsAndGroups(observations, overviewCtx);
     const simulatedChecks = observations.filter(
@@ -277,7 +299,7 @@ export class VisibilityAnalyticsService {
     const trend = buildDailyTrend(observations, window.keys, overviewCtx, query.engine, {
       market: market.market,
     });
-    const byEngine = buildEngineBreakdown(observations, overviewCtx);
+    const byEngine = buildEngineBreakdown(observations, overviewCtx, failedByEngine);
     const byProductLine =
       !query.productLineId && scope.productLines.length > 0
         ? buildProductLineBreakdown(observations, scope.productLines, market.market, {
@@ -465,7 +487,7 @@ export class VisibilityAnalyticsService {
       if (row.url && isNoiseCitationUrl(row.url)) continue;
       const normalizedUrl = row.url ? normalizeCitationUrl(row.url) : row.url;
       if (normalizedUrl && isNoiseCitationUrl(normalizedUrl)) continue;
-      const domain = normalizeVisibilityDomain(normalizedUrl || row.domain);
+      const domain = normalizeGroupedVisibilityDomain(normalizedUrl || row.domain);
       if (!domain) continue;
 
       // Always reclassify dynamically against live BrandMarket + product-line owned/competitor domains (T3-21 / #435).

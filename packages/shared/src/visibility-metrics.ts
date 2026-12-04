@@ -1,7 +1,7 @@
 // Portions adapted from elmohq/elmo (https://github.com/elmohq/elmo), Copyright (c) 2026 Blue Whale Software, LLC, MIT License.
 
 import { isNoiseCitationUrl, normalizeCitationUrl } from './visibility-citation-urls';
-import { classifyCitationSource, normalizeVisibilityDomain } from './visibility-citations';
+import { classifyCitationSource, normalizeGroupedVisibilityDomain } from './visibility-citations';
 import {
   type CitationSourceKind,
   isNoAiOverviewObservation,
@@ -382,6 +382,12 @@ export function recomputeRunMetrics(
     if (key && !competitorNameByLower.has(key)) {
       competitorNameByLower.set(key, comp.name);
     }
+    for (const alias of comp.aliases ?? []) {
+      const aliasKey = alias.replace(/\s+/g, ' ').trim().toLowerCase();
+      if (aliasKey && !competitorNameByLower.has(aliasKey)) {
+        competitorNameByLower.set(aliasKey, comp.name);
+      }
+    }
   }
 
   let mentionedChecks = 0;
@@ -491,32 +497,41 @@ export function recomputeRunMetrics(
     }
 
     const storedHits = parseCompetitorHitsArray(obs.competitorHits);
+    const evaluatedCanonical = new Set<string>();
+    const countedInObs = new Set<string>();
     if (storedHits) {
       for (const hit of storedHits) {
-        if (!hit.mentioned) continue;
         const canonicalName = competitorMentionCounts.has(hit.name)
           ? hit.name
           : competitorNameByLower.get(hit.name.replace(/\s+/g, ' ').trim().toLowerCase());
-        if (canonicalName) {
+        if (!canonicalName) continue;
+        evaluatedCanonical.add(canonicalName);
+        if (hit.mentioned && !countedInObs.has(canonicalName)) {
+          countedInObs.add(canonicalName);
           competitorMentionCounts.set(
             canonicalName,
             (competitorMentionCounts.get(canonicalName) ?? 0) + 1,
           );
         }
       }
-    } else if (typeof obs.answerText === 'string' && obs.answerText.length > 0) {
+    }
+    if (typeof obs.answerText === 'string' && obs.answerText.length > 0) {
       for (const comp of competitors) {
+        if (evaluatedCanonical.has(comp.name)) continue;
+        // Reconcile unstored/newly-added configured competitors by explicit answerText mention only
+        // (avoid domain-only citation fallback inflating SoV when storedHits already exists, #505/#435).
         const compOffsets = findSubjectMentionOffsets(
           obs.answerText,
           {
             name: comp.name,
             aliases: comp.aliases ?? [],
-            domains: comp.domains ?? [],
+            domains: storedHits ? [] : (comp.domains ?? []),
           },
-          citedUrls,
+          storedHits ? undefined : citedUrls,
           mentionOptions,
         );
-        if (compOffsets.length > 0) {
+        if (compOffsets.length > 0 && !countedInObs.has(comp.name)) {
+          countedInObs.add(comp.name);
           competitorMentionCounts.set(comp.name, (competitorMentionCounts.get(comp.name) ?? 0) + 1);
         }
       }
@@ -526,7 +541,7 @@ export function recomputeRunMetrics(
     for (const cite of citations) {
       const normalizedUrl = cite.url ? normalizeCitationUrl(cite.url) : '';
       if (normalizedUrl && isNoiseCitationUrl(normalizedUrl)) continue;
-      const domain = normalizeVisibilityDomain(normalizedUrl || cite.domain || '');
+      const domain = normalizeGroupedVisibilityDomain(normalizedUrl || cite.domain || '');
       if (!domain) continue;
       const sourceKind = classifyCitationSource(normalizedUrl || domain, {
         ownedDomains,

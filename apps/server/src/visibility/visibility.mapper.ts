@@ -5,15 +5,20 @@ import {
   assessAnswerTopicRelevance,
   classifyCitationSource,
   cleanCitationTitle,
+  cleanCollectedAnswerText,
+  collapseDiscoveredCompetitorModels,
   computePositionMetrics,
   computeSentimentSummary,
   computeVisibilityPct,
   containsCjk,
   detectNoAiOverview,
+  findSubjectMentionOffsets,
+  inferVisibilityObservationErrorCode,
   isCitationSourceKind,
   isNoAiOverviewObservation,
   isNoiseCitationUrl,
   isVisibilityEngine,
+  isVisibilityObservationErrorCode,
   isVisibilitySentiment,
   normalizeCitationUrl,
   normalizeFanOutQueries,
@@ -36,11 +41,13 @@ import {
   type RecomputedRunMetrics,
   type ShareOfVoiceEntry,
   type TaskStatusName,
+  type TrackedSubject,
   type VisibilityBrandShareOfVoiceGroup,
   type VisibilityCitationRecord,
   type VisibilityCompetitor,
   type VisibilityEngineBreakdownItem,
   type VisibilityEngineKey,
+  type VisibilityObservationErrorCode,
   type VisibilityObservationRecord,
   type VisibilityProductLineBreakdownItem,
   type VisibilityRunRecord,
@@ -156,21 +163,20 @@ export function parseStoredCompetitorHits(raw: unknown): CompetitorHit[] {
   return out;
 }
 
-export function parseStoredDiscoveredCompetitors(rawMeta: unknown): DiscoveredCompetitorHit[] {
+export function parseStoredDiscoveredCompetitors(
+  rawMeta: unknown,
+  excludeSubjects?: readonly TrackedSubject[],
+): DiscoveredCompetitorHit[] {
   if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) return [];
   const rawList = (rawMeta as Record<string, unknown>).discoveredCompetitors;
   if (!Array.isArray(rawList)) return [];
-  const seen = new Set<string>();
-  const out: DiscoveredCompetitorHit[] = [];
+  const candidates: DiscoveredCompetitorHit[] = [];
   for (const item of rawList) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const obj = item as Record<string, unknown>;
     if (typeof obj.name !== 'string') continue;
-    const name = obj.name.replace(/\s+/g, ' ').trim().slice(0, 60);
+    const name = obj.name.replace(/\s+/g, ' ').trim().slice(0, 80);
     if (!name) continue;
-    const key = name.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
     const pos =
       typeof obj.position === 'number' && Number.isFinite(obj.position) && obj.position >= 1
         ? Math.min(50, Math.round(obj.position))
@@ -179,10 +185,9 @@ export function parseStoredDiscoveredCompetitors(rawMeta: unknown): DiscoveredCo
       typeof obj.sentiment === 'string' && isVisibilitySentiment(obj.sentiment)
         ? obj.sentiment
         : null;
-    out.push({ name, position: pos, sentiment });
-    if (out.length >= 20) break;
+    candidates.push({ name, position: pos, sentiment });
   }
-  return out;
+  return collapseDiscoveredCompetitorModels(candidates, excludeSubjects, 20);
 }
 
 export type MarketTimeWindow = {
@@ -339,13 +344,28 @@ export function resolveEffectiveVisibilityCompetitors(
   productLine: ProductLineVisibilityContext | null | undefined,
   market: GeoMarket,
 ): VisibilityCompetitor[] {
+  const marketComps = parseProfileCompetitors(marketCompetitorsRaw);
   if (productLine) {
-    const lineComps = readProductLineMarketCompetitors(productLine.competitorsJson, market);
+    const lineComps = parseProfileCompetitors(
+      readProductLineMarketCompetitors(productLine.competitorsJson, market),
+    );
     if (lineComps.length > 0) {
-      return parseProfileCompetitors(lineComps);
+      const marketByLower = new Map(marketComps.map((c) => [c.name.toLowerCase(), c]));
+      return lineComps.map((comp) => {
+        const matchedMarket = marketByLower.get(comp.name.toLowerCase());
+        if (!matchedMarket) return comp;
+        return {
+          name: comp.name,
+          aliases: dedupeStringsCaseInsensitive(
+            [...comp.aliases, ...matchedMarket.aliases],
+            comp.name,
+          ),
+          domains: Array.from(new Set([...comp.domains, ...matchedMarket.domains])),
+        };
+      });
     }
   }
-  return parseProfileCompetitors(marketCompetitorsRaw);
+  return marketComps;
 }
 
 /**
@@ -604,13 +624,22 @@ export function presentObservationRecord(
   options?: {
     market?: GeoMarket;
     citationContext?: CitationClassificationContext;
+    configuredCompetitors?: readonly VisibilityCompetitor[];
+    excludeDiscoveredSubjects?: readonly TrackedSubject[];
   },
 ): VisibilityObservationRecord {
+  const cleanedAnswerText =
+    typeof obs.answerText === 'string' ? cleanCollectedAnswerText(obs.answerText) : obs.answerText;
+  const cleanedBrandPassage =
+    typeof obs.brandPassage === 'string'
+      ? cleanCollectedAnswerText(obs.brandPassage)
+      : obs.brandPassage;
+
   const noAnswerReason =
     obs.status === 'SUCCESS'
       ? detectNoAiOverview({
           engine: obs.engine,
-          answerText: obs.answerText,
+          answerText: cleanedAnswerText,
           rawMetaJson: obs.rawMetaJson,
         })
       : null;
@@ -628,7 +657,7 @@ export function presentObservationRecord(
       engine: isVisibilityEngine(obs.engine) ? obs.engine : obs.engine,
       status: obs.status,
       collectorKind: obs.collectorKind,
-      answerText: obs.answerText,
+      answerText: cleanedAnswerText,
       brandMentioned: false,
       brandPosition: null,
       brandSentiment: null,
@@ -650,9 +679,84 @@ export function presentObservationRecord(
 
   const relevance = evaluateObservationRelevance(obs, ctx);
   const allowBrand = relevance.relevant;
+  const excludeSubjects: TrackedSubject[] = options?.excludeDiscoveredSubjects
+    ? [...options.excludeDiscoveredSubjects]
+    : [
+        {
+          name: ctx.brandName,
+          aliases: ctx.brandAliases ?? [],
+          domains: [],
+        },
+        ...(options?.configuredCompetitors ?? []),
+      ];
   const discoveredCompetitors: DiscoveredCompetitorHit[] = parseStoredDiscoveredCompetitors(
     obs.rawMetaJson,
+    excludeSubjects,
   );
+  const presentedCitations = obs.citations
+    .filter((cite) => !isNoiseCitationUrl(cite.url))
+    .map((cite) => presentCitationRecord(cite, options?.citationContext));
+
+  const storedHits = parseStoredCompetitorHits(obs.competitorHits);
+  let competitorHits: CompetitorHit[] = storedHits;
+  if (
+    obs.status === 'SUCCESS' &&
+    options?.configuredCompetitors &&
+    options.configuredCompetitors.length > 0 &&
+    typeof cleanedAnswerText === 'string' &&
+    cleanedAnswerText.length > 0
+  ) {
+    const hitByLower = new Map<string, CompetitorHit>();
+    for (const hit of storedHits) {
+      hitByLower.set(hit.name.replace(/\s+/g, ' ').trim().toLowerCase(), hit);
+    }
+    const reconciled: CompetitorHit[] = [...storedHits];
+    for (const comp of options.configuredCompetitors) {
+      const compKeys = [comp.name, ...comp.aliases]
+        .map((k) => k.replace(/\s+/g, ' ').trim().toLowerCase())
+        .filter(Boolean);
+      const alreadyEvaluated = compKeys.some((k) => hitByLower.has(k));
+      if (alreadyEvaluated) continue;
+      const offsets = findSubjectMentionOffsets(
+        cleanedAnswerText,
+        {
+          name: comp.name,
+          aliases: comp.aliases,
+          domains: [],
+        },
+        undefined,
+        {
+          promptText: obs.promptText,
+        },
+      );
+      if (offsets.length > 0) {
+        reconciled.push({
+          name: comp.name,
+          mentioned: true,
+          position: null,
+          sentiment: 'neutral',
+        });
+      }
+    }
+    competitorHits = reconciled;
+  }
+
+  const rawMetaObj =
+    obs.rawMetaJson && typeof obs.rawMetaJson === 'object' && !Array.isArray(obs.rawMetaJson)
+      ? (obs.rawMetaJson as Record<string, unknown>)
+      : null;
+  const rawErrorCode = rawMetaObj?.errorCode;
+  const errorCode: VisibilityObservationErrorCode | null =
+    obs.status === 'FAILED'
+      ? isVisibilityObservationErrorCode(rawErrorCode)
+        ? rawErrorCode
+        : inferVisibilityObservationErrorCode(obs.error)
+      : null;
+  const rawRetryCount = rawMetaObj?.retryCount;
+  const retryCount =
+    typeof rawRetryCount === 'number' && Number.isInteger(rawRetryCount) && rawRetryCount > 0
+      ? rawRetryCount
+      : undefined;
 
   return {
     id: obs.id,
@@ -666,28 +770,28 @@ export function presentObservationRecord(
     engine: isVisibilityEngine(obs.engine) ? obs.engine : obs.engine,
     status: obs.status,
     collectorKind: obs.collectorKind,
-    answerText: obs.answerText,
+    answerText: cleanedAnswerText,
     brandMentioned: allowBrand ? obs.brandMentioned : false,
     brandPosition: allowBrand ? obs.brandPosition : null,
     brandSentiment:
       allowBrand && obs.brandSentiment && isVisibilitySentiment(obs.brandSentiment)
         ? obs.brandSentiment
         : null,
-    brandPassage: allowBrand ? obs.brandPassage : null,
+    brandPassage: allowBrand ? cleanedBrandPassage : null,
     topicRelevant: relevance.relevant,
     relevanceReason: relevance.reason,
-    competitorHits: parseStoredCompetitorHits(obs.competitorHits),
+    competitorHits,
     ...(discoveredCompetitors.length > 0 ? { discoveredCompetitors } : {}),
     fanOutQueries: normalizeFanOutQueries(obs.fanOutQueries ?? [], obs.promptText),
     judgeModel: obs.judgeModel,
     tokensIn: obs.tokensIn,
     tokensOut: obs.tokensOut,
     error: obs.error,
+    ...(errorCode ? { errorCode } : {}),
+    ...(retryCount !== undefined ? { retryCount } : {}),
     checkedAt: obs.checkedAt ? obs.checkedAt.toISOString() : null,
     createdAt: obs.createdAt.toISOString(),
-    citations: obs.citations
-      .filter((cite) => !isNoiseCitationUrl(cite.url))
-      .map((cite) => presentCitationRecord(cite, options?.citationContext)),
+    citations: presentedCitations,
   };
 }
 
@@ -1100,6 +1204,7 @@ export function buildDailyTrend(
 export function buildEngineBreakdown(
   observations: ReadonlyArray<OverviewObservationRow>,
   overviewCtx: OverviewProfileContext,
+  failedCountsByEngine?: ReadonlyMap<VisibilityEngineKey, number>,
 ): VisibilityEngineBreakdownItem[] {
   const engineBucket = new Map<
     VisibilityEngineKey,
@@ -1107,6 +1212,7 @@ export function buildEngineBreakdown(
       completed: number;
       mentioned: number;
       noAiOverview: number;
+      failed: number;
       positionObs: PositionMetricObservation[];
     }
   >();
@@ -1114,7 +1220,7 @@ export function buildEngineBreakdown(
     if (!isVisibilityEngine(obs.engine)) continue;
     let cell = engineBucket.get(obs.engine);
     if (!cell) {
-      cell = { completed: 0, mentioned: 0, noAiOverview: 0, positionObs: [] };
+      cell = { completed: 0, mentioned: 0, noAiOverview: 0, failed: 0, positionObs: [] };
       engineBucket.set(obs.engine, cell);
     }
     if (isNoAiOverviewObservation(obs)) {
@@ -1137,6 +1243,17 @@ export function buildEngineBreakdown(
       cell.mentioned += 1;
     }
   }
+  if (failedCountsByEngine) {
+    for (const [engine, count] of failedCountsByEngine.entries()) {
+      if (count <= 0) continue;
+      let cell = engineBucket.get(engine);
+      if (!cell) {
+        cell = { completed: 0, mentioned: 0, noAiOverview: 0, failed: 0, positionObs: [] };
+        engineBucket.set(engine, cell);
+      }
+      cell.failed += count;
+    }
+  }
   return [...engineBucket.entries()]
     .map(([engine, cell]) => {
       const posMetrics = computePositionMetrics(cell.positionObs);
@@ -1150,6 +1267,7 @@ export function buildEngineBreakdown(
         top3RatePct: posMetrics.top3RatePct,
         mrrScore: posMetrics.mrrScore,
         ...(cell.noAiOverview > 0 ? { noAiOverviewChecks: cell.noAiOverview } : {}),
+        ...(cell.failed > 0 ? { failedChecks: cell.failed } : {}),
       };
     })
     .sort((a, b) => b.visibilityPct - a.visibilityPct || b.completedChecks - a.completedChecks);

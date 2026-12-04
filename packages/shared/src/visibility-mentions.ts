@@ -12,6 +12,65 @@ import {
   type StructuredListItemKind,
 } from './visibility-structured-parser';
 
+const GENERIC_COMPETITOR_CATEGORY_SUFFIX_RE =
+  /\s+(?:frames?|photo\s+frames?|digital\s+frames?|monitors?|displays?|screens?|calendars?|projectors?|speakers?|headphones?|earbuds?|drones?|cameras?|laptops?|tablets?|phones?|chargers?|adapters?|hubs?|docks?|cables?|stands?|accessories|electronics|technology|technologies|tech|official|store|shop|inc\.?|ltd\.?|llc\.?|co\.?|corp\.?)$/iu;
+
+const GENERIC_ROOT_STOPWORDS = new Set([
+  'smart',
+  'digital',
+  'portable',
+  'wireless',
+  'mini',
+  'ultra',
+  'super',
+  'mega',
+  'micro',
+  'nano',
+  'pro',
+  'max',
+  'plus',
+  'lite',
+  'home',
+  'family',
+  'office',
+  'gaming',
+  'travel',
+  'studio',
+  'cloud',
+  'open',
+  'free',
+  'best',
+  'top',
+  'new',
+  'real',
+  'true',
+  'pure',
+  'easy',
+  'fast',
+  'blue',
+  'black',
+  'white',
+  'gold',
+  'silver',
+  'green',
+  'red',
+  'amazon',
+  'google',
+  'apple',
+  'walmart',
+  'target',
+  'bestbuy',
+  'photo',
+  'picture',
+  'wall',
+  'desk',
+  'touch',
+  'screen',
+  'frame',
+  'monitor',
+  'calendar',
+]);
+
 export function collectSubjectTerms(subject: TrackedSubject): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
@@ -24,8 +83,35 @@ export function collectSubjectTerms(subject: TrackedSubject): string[] {
     result.push(cleaned);
   };
 
-  push(subject.name);
-  for (const alias of subject.aliases) push(alias);
+  const pushWithVariants = (raw: string) => {
+    const cleaned = raw.replace(/\s+/g, ' ').trim();
+    if (!cleaned) return;
+    push(cleaned);
+    // Strip trailing parenthetical e.g. "ASUS (华硕)" or "Aura (Digital Photo Frame)" -> "ASUS" / "Aura"
+    const parenStripped = cleaned
+      .replace(/\s*[（(][^）)]{1,60}[）)]\s*$/u, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (parenStripped.length >= 2 && parenStripped !== cleaned) {
+      push(parenStripped);
+    }
+    // Derive distinctive brand root from "<Brand> <Category>" e.g. "Aura Frames" -> "Aura", "Skylight Calendar" -> "Skylight"
+    const base = parenStripped || cleaned;
+    const withoutCat = base.replace(GENERIC_COMPETITOR_CATEGORY_SUFFIX_RE, '').trim();
+    if (
+      withoutCat &&
+      withoutCat !== base &&
+      withoutCat.length >= 4 &&
+      !withoutCat.includes(' ') &&
+      /^[a-z0-9][a-z0-9\-&']+$/i.test(withoutCat) &&
+      !GENERIC_ROOT_STOPWORDS.has(withoutCat.toLowerCase())
+    ) {
+      push(withoutCat);
+    }
+  };
+
+  pushWithVariants(subject.name);
+  for (const alias of subject.aliases) pushWithVariants(alias);
   for (const dom of subject.domains) {
     const normalized = normalizeVisibilityDomain(dom);
     if (normalized) push(normalized);
@@ -173,6 +259,14 @@ function findPrimaryPreListOffset(text: string): number {
     heading: 2,
     bullet: 1,
   };
+
+  // If the answer already begins with a structured block (e.g. "## Top recommendations" or "1. ..."),
+  // there is no pre-list question-echo intro — do not skip the first section to reach a later bullet block.
+  for (const block of blocks.values()) {
+    if (block.length >= 2 && (block[0]?.startOffset ?? Infinity) <= 4) {
+      return 0;
+    }
+  }
 
   let bestBlock: StructuredListItem[] | null = null;
   for (const block of blocks.values()) {

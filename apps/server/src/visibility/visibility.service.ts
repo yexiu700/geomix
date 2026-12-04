@@ -2,6 +2,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   AUTH_ERROR,
   type GeoMarket,
+  type ParsedVisibilityRunRetryInput,
   type ParsedVisibilityRunV2CreateInput,
   type VisibilityCitationListResponse,
   type VisibilityEngineAvailabilityResponse,
@@ -121,6 +122,16 @@ export class VisibilityService {
     market?: GeoMarket,
   ): Promise<VisibilityRunDetailRecord> {
     return this.runLifecycle.cancelRun(brandId, runId, market);
+  }
+
+  async retryRun(
+    brandId: string,
+    runId: string,
+    input: ParsedVisibilityRunRetryInput,
+    market?: GeoMarket,
+    idempotencyKey?: string,
+  ): Promise<VisibilityRunDetailRecord> {
+    return this.runLifecycle.retryRun(brandId, runId, input, market, idempotencyKey);
   }
 
   async deleteRun(
