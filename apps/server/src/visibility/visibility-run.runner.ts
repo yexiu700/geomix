@@ -101,6 +101,8 @@ const STALLED_RUN_MS = 2 * 60_000;
 const BUSY_REENQUEUE_DELAY_MS = 3_000;
 const SIBLING_REENQUEUE_DELAY_MS = 2_000;
 const MAX_WATCHDOG_RETRIES = 2;
+export const CLOSED_RESERVATION_ERROR_MSG =
+  '冻结单已超时结单并退还点数，请点击「重试失败」重新预扣并采集';
 
 export function readObservationRetryCount(rawMetaJson: unknown): number {
   if (!rawMetaJson || typeof rawMetaJson !== 'object' || Array.isArray(rawMetaJson)) {
@@ -135,10 +137,14 @@ export function classifyObservationErrorCode(error: unknown): VisibilityObservat
       return 'upstream_5xx';
     }
     if (error.kind === PROVIDER_KIND.CONTRACT) {
+      if (error.reason === 'billing_closed') return 'billing_closed';
       return error.reason === 'status' ? 'status' : 'schema';
     }
     if (error.kind === PROVIDER_KIND.RATE_LIMIT) return 'rate_limit';
     if (error.kind === PROVIDER_KIND.AUTH) return 'auth';
+  }
+  if (error instanceof ApiError && /冻结单已结单|冻结单不存在/.test(error.message)) {
+    return 'billing_closed';
   }
   return 'unknown';
 }
@@ -229,8 +235,10 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
             claimed.reason === 'sibling_active'
               ? SIBLING_REENQUEUE_DELAY_MS
               : BUSY_REENQUEUE_DELAY_MS;
+          // Time-bucketed suffix avoids BullMQ silently deduping against the currently active delay job
+          const bucket = Math.floor((Date.now() + delayMs) / delayMs);
           await this.enqueuer
-            .enqueueVisibilityRun({ tenantId, runId }, { delayMs, dedupeSuffix: 'delay' })
+            .enqueueVisibilityRun({ tenantId, runId }, { delayMs, dedupeSuffix: `delay-${bucket}` })
             .catch((err: unknown) => {
               this.logger.warn(
                 `delayed visibility re-enqueue skipped: ${err instanceof Error ? err.message : 'unknown'}`,
@@ -246,8 +254,9 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
       }
 
       if (claimed.spawnSibling && this.enqueuer) {
+        const siblingBucket = Math.floor(Date.now() / 1_000);
         await this.enqueuer
-          .enqueueVisibilityRun({ tenantId, runId }, { dedupeSuffix: 'sibling' })
+          .enqueueVisibilityRun({ tenantId, runId }, { dedupeSuffix: `sibling-${siblingBucket}` })
           .catch((err: unknown) => {
             this.logger.warn(
               `sibling visibility enqueue skipped: ${err instanceof Error ? err.message : 'unknown'}`,
@@ -287,9 +296,13 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
       return runs.map((r) => r.id);
     }, TX_OPTIONS);
 
+    const wakeBucket = Math.floor(Date.now() / 2_000);
     for (const nextRunId of waitingRunIds) {
       await this.enqueuer
-        .enqueueVisibilityRun({ tenantId, runId: nextRunId })
+        .enqueueVisibilityRun(
+          { tenantId, runId: nextRunId },
+          { dedupeSuffix: `wake-${wakeBucket}` },
+        )
         .catch((err: unknown) => {
           this.logger.warn(
             `wake waiting visibility run ${nextRunId} skipped: ${err instanceof Error ? err.message : 'unknown'}`,
@@ -394,10 +407,57 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
         },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         take: 50,
-        select: { id: true, tenantId: true },
+        select: { id: true, tenantId: true, reservationId: true },
       });
 
+      let closedReservationFailed = 0;
       for (const run of activeRuns) {
+        const key = `${run.tenantId}:${run.id}`;
+        const reservation = tx.pointReservation
+          ? await tx.pointReservation.findFirst({
+              where: run.reservationId
+                ? { id: run.reservationId, tenantId: run.tenantId }
+                : { tenantId: run.tenantId, refType: 'visibility_run', refId: run.id },
+              select: { id: true, status: true },
+            })
+          : null;
+        if (reservation && reservation.status !== 'OPEN') {
+          const pendingObs = await tx.visibilityObservation.findMany({
+            where: { runId: run.id, tenantId: run.tenantId, status: 'PENDING' },
+            select: { id: true, rawMetaJson: true },
+          });
+          for (const item of pendingObs) {
+            const retryCount = readObservationRetryCount(item.rawMetaJson);
+            const updated = await tx.visibilityObservation.updateMany({
+              where: { id: item.id, tenantId: run.tenantId, status: 'PENDING' },
+              data: {
+                status: 'FAILED',
+                error: CLOSED_RESERVATION_ERROR_MSG,
+                rawMetaJson: {
+                  errorCode: 'billing_closed',
+                  ...(retryCount > 0 ? { retryCount } : {}),
+                } as Prisma.InputJsonValue,
+                checkedAt: now,
+              },
+            });
+            if (updated.count === 1) {
+              closedReservationFailed += 1;
+            }
+          }
+          if (pendingObs.length > 0) {
+            await tx.visibilityRun.updateMany({
+              where: { id: run.id, tenantId: run.tenantId },
+              data: {
+                failCount: { increment: pendingObs.length },
+                lastError: CLOSED_RESERVATION_ERROR_MSG,
+              },
+            });
+          }
+          toReenqueue.delete(key);
+          toFinalize.set(key, { tenantId: run.tenantId, runId: run.id });
+          continue;
+        }
+
         const [pending, running] = await Promise.all([
           tx.visibilityObservation.count({
             where: { runId: run.id, tenantId: run.tenantId, status: 'PENDING' },
@@ -406,7 +466,6 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
             where: { runId: run.id, tenantId: run.tenantId, status: 'RUNNING' },
           }),
         ]);
-        const key = `${run.tenantId}:${run.id}`;
         if (pending === 0 && running === 0) {
           toFinalize.set(key, { tenantId: run.tenantId, runId: run.id });
         } else if (pending > 0 && running === 0) {
@@ -416,13 +475,14 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
 
       return {
         resetObservations,
+        closedReservationFailed,
         exhaustedStale,
         toReenqueue: [...toReenqueue.values()],
         toFinalize: [...toFinalize.values()],
       };
     }, TX_OPTIONS);
 
-    let failedObservations = 0;
+    let failedObservations = plan.closedReservationFailed;
     for (const item of plan.exhaustedStale) {
       const reservationId = await this.resolveReservationId(
         item.tenantId,
@@ -454,9 +514,12 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
 
     let reenqueuedRuns = 0;
     if (this.enqueuer) {
+      const watchdogBucket = Math.floor(now.getTime() / 30_000);
       for (const job of plan.toReenqueue) {
         try {
-          await this.enqueuer.enqueueVisibilityRun(job, { dedupeSuffix: 'watchdog' });
+          await this.enqueuer.enqueueVisibilityRun(job, {
+            dedupeSuffix: `watchdog-${watchdogBucket}`,
+          });
           reenqueuedRuns += 1;
         } catch (err) {
           this.logger.warn(
@@ -480,7 +543,7 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
     return this.prisma.base.$transaction(async (tx) => {
       const run = await tx.visibilityRun.findFirst({
         where: { id: runId, tenantId },
-        select: { id: true, status: true },
+        select: { id: true, status: true, reservationId: true },
       });
       if (!run) return { kind: 'stopped' };
 
@@ -501,6 +564,47 @@ export class VisibilityRunRunner implements VisibilityRunHandler {
       }
 
       const now = new Date();
+      // Fail-fast if the run's reservation was already closed (e.g. by orphan reconciliation)
+      // so we never burn SonarGate/LLM calls or block sibling tenant runs waiting to execute.
+      const reservation = tx.pointReservation
+        ? await tx.pointReservation.findFirst({
+            where: run.reservationId
+              ? { id: run.reservationId, tenantId }
+              : { tenantId, refType: 'visibility_run', refId: runId },
+            select: { id: true, status: true },
+          })
+        : null;
+      if (reservation && reservation.status !== 'OPEN') {
+        const pendingObs = await tx.visibilityObservation.findMany({
+          where: { runId, tenantId, status: 'PENDING' },
+          select: { id: true, rawMetaJson: true },
+        });
+        for (const item of pendingObs) {
+          const retryCount = readObservationRetryCount(item.rawMetaJson);
+          await tx.visibilityObservation.updateMany({
+            where: { id: item.id, tenantId, status: 'PENDING' },
+            data: {
+              status: 'FAILED',
+              error: CLOSED_RESERVATION_ERROR_MSG,
+              rawMetaJson: {
+                errorCode: 'billing_closed',
+                ...(retryCount > 0 ? { retryCount } : {}),
+              } as Prisma.InputJsonValue,
+              checkedAt: now,
+            },
+          });
+        }
+        if (pendingObs.length > 0) {
+          await tx.visibilityRun.updateMany({
+            where: { id: runId, tenantId },
+            data: {
+              failCount: { increment: pendingObs.length },
+              lastError: CLOSED_RESERVATION_ERROR_MSG,
+            },
+          });
+        }
+        return { kind: 'drain' };
+      }
       const staleCutoff = new Date(now.getTime() - STALE_OBSERVATION_MS);
       await tx.visibilityObservation.updateMany({
         where: {

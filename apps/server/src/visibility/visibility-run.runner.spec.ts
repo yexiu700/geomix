@@ -928,8 +928,110 @@ describe('Visibility rawMeta sanitization & retrievedSources parsing (#368)', ()
     expect(enqueueCalls).toHaveLength(1);
     expect(enqueueCalls[0]).toMatchObject({
       job: { tenantId: 'tenant_a', runId: 'run_queued_3' },
-      options: { delayMs: 3000, dedupeSuffix: 'delay' },
+      options: { delayMs: 3000, dedupeSuffix: expect.stringMatching(/^delay-\d+$/) },
     });
+  });
+
+  it('fails fast without calling collector/judge and immediately wakes queued retry runs when reservation is already CLOSED', async () => {
+    const enqueueCalls: Array<{ job: { tenantId: string; runId: string }; options?: unknown }> = [];
+    const enqueuer = {
+      enqueueVisibilityRun: vi.fn(async (job, options) => {
+        enqueueCalls.push({ job, options });
+      }),
+    };
+    const obsStatus = new Map<string, string>([
+      ['obs_p1', 'PENDING'],
+      ['obs_p2', 'PENDING'],
+    ]);
+    const obsErrors = new Map<string, string>();
+    const obsMeta = new Map<string, unknown>();
+    let runStatus = 'RUNNING';
+
+    const tx = {
+      pointReservation: {
+        findFirst: vi.fn(async () => ({ id: 'res_closed_orphan', status: 'CLOSED' })),
+      },
+      visibilityRun: {
+        findFirst: vi.fn(async () => ({
+          id: 'run_orphan',
+          brandId: 'brand_1',
+          brandMarketId: 'bm_1',
+          triggerType: 'MANUAL',
+          retestArticleId: null,
+          status: runStatus,
+          totalChecks: 2,
+          doneCount: 0,
+          reservationId: 'res_closed_orphan',
+          finishedAt: null,
+        })),
+        findMany: vi.fn(async () => [{ id: 'run_retried_waiting' }]),
+        updateMany: vi.fn(async (args: { data: Record<string, unknown> }) => {
+          if (typeof args.data.status === 'string') runStatus = args.data.status;
+          return { count: 1 };
+        }),
+      },
+      visibilityObservation: {
+        findMany: vi.fn(async () =>
+          [...obsStatus.entries()]
+            .filter(([, s]) => s === 'PENDING')
+            .map(([id]) => ({ id, rawMetaJson: null })),
+        ),
+        updateMany: vi.fn(
+          async (args: { where?: { id?: string }; data: Record<string, unknown> }) => {
+            if (args.where?.id && typeof args.data.status === 'string') {
+              obsStatus.set(args.where.id, args.data.status);
+              if (typeof args.data.error === 'string')
+                obsErrors.set(args.where.id, args.data.error);
+              if ('rawMetaJson' in args.data) obsMeta.set(args.where.id, args.data.rawMetaJson);
+              return { count: 1 };
+            }
+            return { count: 0 };
+          },
+        ),
+        count: vi.fn(
+          async ({ where }: { where: { status?: string } }) =>
+            [...obsStatus.values()].filter((s) => !where.status || s === where.status).length,
+        ),
+      },
+    };
+
+    const prisma = {
+      base: {
+        $transaction: vi.fn(async (fn: (client: unknown) => Promise<unknown>) => fn(tx)),
+        pointReservation: {
+          findFirst: vi.fn(async () => ({ id: 'res_closed_orphan', status: 'CLOSED' })),
+        },
+      },
+    } as unknown as PrismaService;
+
+    const billing = {
+      settle: vi.fn(),
+      releaseUnit: vi.fn(),
+      close: vi.fn(),
+    } as unknown as BillingService;
+    const collector = { collect: vi.fn() } as unknown as VisibilityCollectorService;
+    const judge = { evaluate: vi.fn() } as unknown as VisibilityJudgeService;
+
+    const runner = new VisibilityRunRunner(prisma, billing, collector, judge, enqueuer);
+    await runner.process({ tenantId: 'tenant_a', runId: 'run_orphan' });
+
+    // Zero wasted upstream collector / LLM / billing calls
+    expect(collector.collect).not.toHaveBeenCalled();
+    expect(judge.evaluate).not.toHaveBeenCalled();
+    expect(billing.settle).not.toHaveBeenCalled();
+    // Pending observations immediately failed with billing_closed
+    expect(obsStatus.get('obs_p1')).toBe('FAILED');
+    expect(obsStatus.get('obs_p2')).toBe('FAILED');
+    expect(obsMeta.get('obs_p1')).toEqual({ errorCode: 'billing_closed' });
+    expect(obsErrors.get('obs_p1')).toContain('冻结单已超时结单');
+    expect(runStatus).toBe('FAILED');
+    // Immediately woke up waiting retry run in same tenant
+    expect(enqueueCalls).toEqual([
+      {
+        job: { tenantId: 'tenant_a', runId: 'run_retried_waiting' },
+        options: { dedupeSuffix: expect.stringMatching(/^wake-\d+$/) },
+      },
+    ]);
   });
 
   it('watchdog sweepStalledRuns resets stale RUNNING obs, fails exhausted stale obs with refund, and re-enqueues stalled runs (#504)', async () => {
