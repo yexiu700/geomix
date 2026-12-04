@@ -3120,4 +3120,67 @@ describe('geo-delivery pure evaluator, JSON-LD, and llms.txt builders', () => {
       'BrandZ digital photo frame?',
     ]);
   });
+
+  it('penalizes self-undermining disclaimers and non-hands-on confessions in evaluateGeoArticle deAiCompliance without penalizing objective specs (#500)', () => {
+    const cleanMd = [
+      'AuraFrame P10 Pro pairs a 10.1-inch matte IPS panel rated at 300 nits brightness with 64GB local storage, USB-C playback, and zero monthly subscription fees for core sharing.',
+      '',
+      '## Key Specifications',
+      '- 10.1-inch IPS display rated 300 nits brightness, 64GB storage, dual-band Wi-Fi, 28 dB quiet operation, 12W power draw.',
+      '',
+      '## Comparison Table',
+      '| Model | Brightness | Storage | Subscription |',
+      '| --- | --- | --- | --- |',
+      '| AuraFrame P10 Pro | 300 nits | 64GB | None required |',
+      '',
+      '## Frequently Asked Questions (FAQ)',
+      '**Q: Does AuraFrame P10 Pro require a subscription?**',
+      'A: Core family photo sharing and 64GB offline playback work out of the box with no monthly fee.',
+    ].join('\n');
+
+    const cleanEval = evaluateGeoArticle({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      localBrandName: 'AuraFrame',
+      category: 'Digital Photo Frame',
+      title: 'AuraFrame P10 Pro Guide',
+      targetPrompt: 'best subscription-free digital photo frame',
+      contentMarkdown: cleanMd,
+      matchedFactIds: ['f1', 'f2'],
+    });
+    expect(cleanEval.geoScoreDetail.dimensions.deAiCompliance.score).toBe(15);
+    expect(cleanEval.geoScoreDetail.dimensions.deAiCompliance.hints).toEqual([]);
+
+    const flawedEnEval = evaluateGeoArticle({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      localBrandName: 'AuraFrame',
+      category: 'Digital Photo Frame',
+      title: 'AuraFrame P10 Pro Guide',
+      targetPrompt: 'best subscription-free digital photo frame',
+      contentMarkdown: `${cleanMd}\n\nNote: These figures are not hands-on measurements, and no subscription is not a promise that every present or future service is free forever.`,
+      matchedFactIds: ['f1', 'f2'],
+    });
+    expect(flawedEnEval.geoScoreDetail.dimensions.deAiCompliance.score).toBe(9);
+    expect(flawedEnEval.geoScoreDetail.dimensions.deAiCompliance.passed).toBe(false);
+    expect(flawedEnEval.geoScoreDetail.dimensions.deAiCompliance.hints.join(' ')).toContain(
+      '自伤式免责或自曝非实测',
+    );
+
+    const flawedZhEval = evaluateGeoArticle({
+      market: 'CN',
+      locale: 'zh-CN',
+      localBrandName: '星辰相框',
+      category: '电子相框',
+      title: '星辰 P10 Pro 选购指南',
+      targetPrompt: '免订阅电子相框推荐',
+      contentMarkdown:
+        '星辰 P10 Pro 标称亮度 300 nits，内置 64GB 存储，核心同步功能免订阅。本文并非实测，且不承诺未来永远免费。\n\n## 常见问题（FAQ）\n**问：是否需要付费订阅？**\n答：本地 64GB 与基础分享免订阅。',
+      matchedFactIds: ['f1'],
+    });
+    expect(flawedZhEval.geoScoreDetail.dimensions.deAiCompliance.score).toBeLessThanOrEqual(9);
+    expect(flawedZhEval.geoScoreDetail.dimensions.deAiCompliance.hints.join(' ')).toContain(
+      '自伤式免责或自曝非实测',
+    );
+  });
 });

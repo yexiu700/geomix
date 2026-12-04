@@ -11,6 +11,7 @@ import {
   analyzeAiTaste,
   buildAntiAiDirective,
   buildArticleSeoMetadata,
+  classifyOwnedUrlRole,
   cleanTitleText,
   containsCjk,
   defaultHumanizePresetForFormat,
@@ -1017,8 +1018,8 @@ function buildBriefDiagnosisPromptBlock(
     lines.push(
       `- ${
         isZh
-          ? '待重点补强/核验维度（严禁编造，若品牌事实卡未提供则使用规范占位符）'
-          : 'Priority Fact Gaps to Address (ground in Brand Facts; use [TBD: ...] only if missing)'
+          ? '内部审稿核验清单（Internal Editorial Verification Notes — 仅供内部判断事实卡缺失维度并克制留白或使用 [待补充：...]，严禁将其改写成面向读者的法律免责条款、商业劝退补刀、自曝非实测声明或“下单前请自行联系客服核实”指引）'
+          : 'Internal Editorial Verification Notes (for internal fact-gap checking ONLY — use solely to stay restrained or mark [TBD: ...] when a spec is absent from Brand Facts; NEVER turn these internal notes into reader-facing legal disclaimers, conversion-killing caveats, "not hands-on measurements" confessions, or "confirm with support before ordering" instructions)'
       }: ${hints.join('; ')}`,
     );
   }
@@ -1087,12 +1088,12 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
           : []),
         '1. 首段直答（BLUF）：在第一个 H2 之前用 60–120 字直给核心结论，自然包含主搜索意图品类词与适用设备范围，避免无上下文的突兀指令。',
         `2. 结构完整与表格对齐：至少包含 3 个清晰 H2（##）小节、1 张标准化 GFM 对比表（| 列 | ... |）、要点/步骤列表，以及以 "## ${directive.faqHeading}" 为标题的 FAQ 章节。对比表中每款代表机型（含自家与竞品）必须独占一行且列维度完全一致，严禁把多个竞品品牌或型号硬塞进同一单元格。`,
-        `3. 品牌事实锚定与行业常识区分：品牌/型号私有参数、价格、认证与实测数据必须严格依据下方「品牌事实卡」，严禁编造；与搜索意图直接相关的行业通用技术原理与平台限制（如协议标准、接口供电上限、音频切换路径、DRM/HDCP 机制）应清晰准确地讲透。若关键品牌数据缺失，插入独立自包含的精简纯文本占位符（≤ 30 字，如 ${placeholderExample}），全篇非必要不超过 2 处，严禁套 Markdown 链接（如 ${placeholderShort}(#faq)），且严禁在括号外残留元提示尾巴。`,
+        `3. 第一方肯定陈述 vs 第三方保守边界：凡「品牌事实卡」已确认的自家核心规格、标配接口、免订阅政策与适用场景，必须使用直接、肯定、专业的编辑陈述句表达，严禁在自家卖点后附加自我削弱式免责补刀（例如“不承诺未来所有服务永远免费”“下单前请自行联系客服核实壁挂件或地区型号”）；仅对第三方竞品与事实卡缺失维度保持严格防幻觉与保守边界。行业通用技术原理与平台限制（如协议标准、接口供电上限、音频切换路径、DRM/HDCP 机制）应清晰准确地讲透。若关键品牌数据缺失，插入独立自包含的精简纯文本占位符（≤ 30 字，如 ${placeholderExample}），全篇非必要不超过 2 处，严禁套 Markdown 链接（如 ${placeholderShort}(#faq)），且严禁在括号外残留元提示尾巴。`,
         '4. 严禁泄露内部资料名与生成空洞废表：[Fact N · SLOT · Title] 仅是内部参考标签，严禁将任何内部事实卡标题、槽位名（如 PRODUCT_SPECS / DIFFERENTIATORS）或“无核验日期/未核验记录”等内部审计口径写进面向读者的正文。严禁生成某一整列全是「未核验 / 暂无报价 / N/A」的废表（全表此类单元格不得超过 2 处）；若缺失实时售价或核验日期，请把列替换为有实质决策价值的维度（如订阅费用模式、核心定位/适用人群、离线存储能力），并在正文用 1 句自然提醒以官网实时价格为准。严禁为了凑行数凭空拉入零数据的冷门竞品型号。',
         '5. 链接规范：仅在拥有真实完整 https:// 链接时才使用 Markdown 链接 [锚文本](https://...)；严禁输出空链接 [名称]()、占位锚点 [名称](#) 或孤立裸网址，无可靠链接时直接写纯文本名称。',
         ...(verifiedOwnedUrls.length > 0
           ? [
-              '5a. 官网内链与 CTA 转化：在「推荐结论 / 型号分流 / 文末选型建议」中自然插入 1–3 条指向自有官网或产品页的 Markdown 链接，且仅允许使用下方白名单中的完整 URL，严禁自行拼接子路径。',
+              '5a. 官网内链与单品 PDP 优先转化：在「推荐结论 / 型号分流 / 文末选型建议」中自然插入 1–3 条指向自有官网的 Markdown 链接。提及具体主力型号或 CTA 时，必须优先使用下方白名单中标注 `[单品/专题页]` 的具体产品/集合落地页 URL；仅当白名单中没有任何具体页面 URL 时，才允许回退到标注 `[首页兜底]` 的品牌根域名首页。仅允许使用白名单中的精确 URL，严禁自行猜测或拼接未在白名单中的子路径（避免造 404 死链）。',
             ]
           : []),
         ...(needsVisualSlots
@@ -1101,7 +1102,7 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
             ]
           : []),
         '6. 禁止输出遗留变量（如 {训练词占位符}、【品牌1】）或正文内联 <script type="application/ld+json"> / JSON-LD 代码块（结构化 Schema 由交付面板单独生成）。',
-        '7. E-E-A-T 口径一致、去“查说明书”套话与选型分流：严禁前句写“仅对比公开参数而非实测”、后句又写“实测了某场景”的自相矛盾；禁止高频重复“请查阅说明书/以手册为准”类免责废话（全文至多 1 处）；凡品牌事实卡已明确声明的硬件能力（如双全功能 Type-C 口），直接给出确定操作结论，严禁后文推翻前文；写“谁不适合买高配款”时，若事实卡中有更适配的同品牌其他型号，必须顺手给出清晰分流建议。',
+        '7. 严禁自曝非实测元表述与 E-E-A-T 口径一致：禁止在正文中写出“本文并非实测”“并非真实实测”“仅基于厂商标称参数而非实测”等自毁 E-E-A-T 的元叙述（若未开展实测，直接客观陈述规格表现与工程特性即可，不要自我揭短）；严禁前后口径自相矛盾；禁止高频重复“请查阅说明书/以手册为准”类免责废话（全文至多 1 处）；凡品牌事实卡已明确声明的硬件能力（如双全功能 Type-C 口），直接给出确定操作结论，严禁后文推翻前文；写“谁不适合买高配款”时，若事实卡中有更适配的同品牌其他型号，必须顺手给出清晰分流建议。',
         '8. 高意图贴题 FAQ：每条 FAQ 必须紧扣目标问题的核心设备与场景，自动忽略任何跨设备跑题追问词；聚焦 3–4 个高频实操痛点，严禁凑字数的显而易见常识题。',
         `9. 时效规范：当前年份为 ${currentYear} 年；除非品牌事实卡明确写明，否则不要写死过时系统版本号。`,
         '10. 保留 fps、bit、mm、Hz、dB、W、nits、sRGB、DCI-P3、IPX7/IP68、USB-C、Wi-Fi 等行业通行技术单位原写法，不要生硬意译为「帧每秒」「位」「毫米」「赫兹」。',
@@ -1115,12 +1116,12 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
           : []),
         '1. Direct-Answer Opening (BLUF): Start with a concise direct-answer paragraph (60–120 words) before the first H2 that directly answers the prompt, naturally includes the core product category and applicable device family/models, and sets clear context.',
         `2. Headings, Aligned Tables & FAQ: Include at least 3 clear Markdown H2 (##) sections, a clean GFM comparison table (| col | ... |), bullet/numbered lists, and a closing FAQ section titled "## ${directive.faqHeading}". Table integrity rule: every compared model (both brand SKUs and named competitor models) MUST occupy its own dedicated row across identical, aligned columns — NEVER cram multiple competitor brands or models into one merged row or comma-stuffed cell.`,
-        `3. Brand Fact Grounding, Concise Placeholders & Editorial Discipline: Ground all brand-specific or model-specific specs, certifications, pricing, and hands-on figures strictly in Verified Brand Facts — never fabricate brand numbers. You SHOULD explain established platform/industry technical facts relevant to the user's task (such as cable protocol requirements, host power output limits, audio routing, or HDCP/DRM playback rules) accurately and specifically. When a critical brand spec is missing, keep each placeholder ultra-concise (<= 60 characters inside brackets, e.g., [TBD: offline reboot test]), use at most 2 in the entire article only when essential, NEVER wrap it in a Markdown link like ${placeholderShort}(#faq), and NEVER leave trailing prompt-like clauses outside the brackets.`,
+        `3. First-Party Affirmative Facts vs. Third-Party Conservative Boundaries: For verified first-party specs, standard ports, no-subscription policies, and use cases confirmed in Verified Brand Facts, write direct, affirmative, authoritative editorial statements — NEVER undermine first-party selling points with defensive legal caveats or conversion-killing add-ons (such as "not a promise that every present or future service is free forever" or "confirm with support before ordering"). Keep strict anti-hallucination and conservative boundaries for third-party competitors and unverified dimensions. You SHOULD explain established platform/industry technical facts relevant to the user's task accurately and specifically. When a critical brand spec is missing, keep each placeholder ultra-concise (<= 60 characters inside brackets, e.g., [TBD: offline reboot test]), use at most 2 in the entire article only when essential, NEVER wrap it in a Markdown link like ${placeholderShort}(#faq), and NEVER leave trailing prompt-like clauses outside the brackets.`,
         '4. Zero Internal Fact-Title Leakage & Zero Empty Audit Tables: [Fact N · SLOT · Title] tags are internal reference labels ONLY — NEVER mention any internal fact card title, slot enum name (e.g. DIFFERENTIATORS, PRODUCT_SPECS), or internal audit phrasing like "undated", "neither source supplies a verification date", or "no verification date in records" in reader-facing prose. NEVER generate a column filled with "No dated price available", "N/A", or "Not verified" (keep unverified table cells <= 2 across the entire table). If real-time regional pricing or verification dates are missing, replace that column with high-value decision criteria (e.g., Subscription Model, Best For / Core Positioning, Offline Storage) and include one brief sentence advising readers to verify live pricing on the official store. NEVER invent obscure zero-data competitor models just to pad a table; describe broad software/ecosystem alternatives as ecosystems rather than fabricating hardware SKUs.',
         '5. Markdown Link Hygiene: Only output a Markdown link [anchor](https://...) when a complete, real https:// URL is known. NEVER output empty links like [text](), placeholder anchors like [text](#), or bare standalone URLs; if no verified URL is available, write the reference name in plain text.',
         ...(verifiedOwnedUrls.length > 0
           ? [
-              '5a. Official Website Internal Links & Product CTA: Naturally embed 1–3 Markdown links pointing to the brand official site or product pages inside the verdict, model routing, or closing buying recommendation. Use ONLY exact URLs from the Allowed Official Website URLs whitelist below — NEVER guess or invent subpath URLs that could 404.',
+              '5a. Official Website Internal Links & Product PDP Priority: Naturally embed 1–3 Markdown links pointing to the brand official site inside the verdict, model routing, or closing buying recommendation. When referencing specific flagship models or CTAs, ALWAYS prioritize exact `[Product/Page]` PDP or collection URLs from the Allowed Official Website URLs whitelist below; fall back to a `[Homepage Fallback]` root URL ONLY when no specific product/page URL exists in the whitelist. Use ONLY exact whitelisted URLs — NEVER guess or construct unlisted subpath URLs that could 404.',
             ]
           : []),
         ...(needsVisualSlots
@@ -1129,7 +1130,7 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
             ]
           : []),
         '6. Clean Markdown Body: Never output legacy template variables or inline <script type="application/ld+json">, raw JSON-LD blocks, or HTML <script> tags inside the article body (structured JSON-LD Schema is generated separately).',
-        '7. E-E-A-T Consistency, Anti-Hedging & Product Routing: Keep hands-on claims strictly consistent — NEVER claim "published specs rather than hands-on results" in one sentence and "tested across..." in the next. Eliminate repetitive "check the manual" / "consult the manual" hedging (at most 1 model-specific caveat in the entire article). Whenever Brand Facts confirm a hardware capability (e.g., two full-featured USB-C ports supporting video and PD power), give direct, definitive instructions and NEVER contradict it in troubleshooting. When advising who should skip a higher-tier model, route that buyer segment to a better-fitting sibling model from Brand Facts (if present) instead of a dead-end "skip it".',
+        '7. Zero Self-Undermining Non-Hands-On Confessions, E-E-A-T Consistency & Product Routing: NEVER write E-E-A-T-destroying meta-disclaimers such as "not hands-on measurements", "not a real-world test", "not measured results", or "purely based on manufacturer specs" (when lab testing was not performed, state specifications and technical performance objectively without confessing lack of hands-on testing). Keep claims strictly consistent. Eliminate repetitive "check the manual" hedging (at most 1 model-specific caveat in the entire article). Whenever Brand Facts confirm a hardware capability (e.g., two full-featured USB-C ports supporting video and PD power), give direct, definitive instructions and NEVER contradict it in troubleshooting. When advising who should skip a higher-tier model, route that buyer segment to a better-fitting sibling model from Brand Facts (if present) instead of a dead-end "skip it".',
         '8. High-Intent, Strictly On-Topic FAQ: Every FAQ question MUST match the exact target device and scenario in Target Prompt — ignore any off-topic fan-out query belonging to a different device class (e.g., never put a laptop dongle FAQ in a phone guide). Focus on 3–4 real pain-point questions and skip trivial filler.',
         `9. Timeliness: Current year is ${currentYear}. Do NOT hardcode outdated OS versions unless explicitly present in Brand Facts (refer to the latest/current OS when an exact tested OS version is not provided).`,
       ];
@@ -1208,9 +1209,19 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
     );
   }
   if (verifiedOwnedUrls.length > 0) {
-    userParts.push(
-      `Allowed Official Website URLs (Whitelist):\n${verifiedOwnedUrls.map((u) => `- ${u}`).join('\n')}`,
-    );
+    const whitelistLines = verifiedOwnedUrls.map((u) => {
+      const role = classifyOwnedUrlRole(u);
+      const roleTag =
+        role === 'HOMEPAGE_FALLBACK'
+          ? isZh
+            ? '[首页兜底]'
+            : '[Homepage Fallback]'
+          : isZh
+            ? '[单品/专题页]'
+            : '[Product/Page]';
+      return `- ${roleTag} ${u}`;
+    });
+    userParts.push(`Allowed Official Website URLs (Whitelist):\n${whitelistLines.join('\n')}`);
   }
   if (params.brandMediaAssets && params.brandMediaAssets.length > 0) {
     const mediaLines = params.brandMediaAssets.slice(0, 8).map((m) => {

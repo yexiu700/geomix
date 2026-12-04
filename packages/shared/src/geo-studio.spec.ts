@@ -672,4 +672,82 @@ describe('geo-studio v2 contracts and extracted markdown helpers', () => {
     );
     expect(withClauseSeo.metaDescription).not.toContain('for meal.');
   });
+
+  it('detects EN/ZH self-undermining disclaimers and non-hands-on confessions without false positives on objective specs (#500)', async () => {
+    const { detectSelfUnderminingDisclaimers } = await import('./geo-studio');
+
+    const flawedEn = [
+      'BrandA Frame includes core photo sync with no monthly fee, though this is not a promise that every present or future service is free forever.',
+      'Panel ratings are 300 nits. They are not hands-on measurements and are not measured results.',
+      'Please confirm the regional model and wall mount with support before ordering.',
+      'Inline code example: `not hands-on measurements` must be ignored.',
+      '```md',
+      'They are not hands-on measurements; confirm with support before ordering.',
+      '```',
+    ].join('\n');
+
+    const enHits = detectSelfUnderminingDisclaimers(flawedEn);
+    expect(enHits.map((h) => h.line)).toEqual([1, 2, 2, 3]);
+    expect(enHits.some((h) => h.kind === 'CONVERSION_KILLER_DISCLAIMER')).toBe(true);
+    expect(enHits.some((h) => h.kind === 'NO_HANDS_ON_EXPERIENCE')).toBe(true);
+    expect(enHits.some((h) => h.line === 4 || h.line === 6)).toBe(false);
+
+    const flawedZh = [
+      '核心同步功能免订阅，但并不承诺未来所有服务永远免费。',
+      '以上亮度与色域数据并非真实实测，下单前请自行联系客服核实壁挂件或地区型号。',
+    ].join('\n');
+    const zhHits = detectSelfUnderminingDisclaimers(flawedZh);
+    expect(zhHits.length).toBeGreaterThanOrEqual(3);
+    expect(zhHits.some((h) => h.kind === 'CONVERSION_KILLER_DISCLAIMER')).toBe(true);
+    expect(zhHits.some((h) => h.kind === 'NO_HANDS_ON_EXPERIENCE')).toBe(true);
+
+    // Objective spec statements MUST NOT trigger false positives
+    const cleanProse = [
+      'BrandA P10 Pro features a rated 300 nits brightness IPS panel and measured 28 dB fan noise.',
+      'Core photo sharing and local 64GB playback require no monthly subscription fee.',
+      'Measure your wall clearance and outlet position before mounting the frame.',
+      '星辰 DXP4800 标称亮度 300 nits，满载噪音 28 dB，核心本地相册管理无需订阅费用。',
+    ].join('\n');
+    expect(detectSelfUnderminingDisclaimers(cleanProse)).toEqual([]);
+  });
+
+  it('ranks single-product PDP and collection URLs ahead of root homepage fallbacks in extractVerifiedOwnedUrls (#500)', async () => {
+    const { classifyOwnedUrlRole, extractVerifiedOwnedUrls } = await import('./geo-studio');
+
+    // Root homepage appears FIRST in texts, followed by generic pages, collections, and PDP
+    const urls = extractVerifiedOwnedUrls(
+      ['https://www.auraframe.example/home', 'docs.auraframe.example'],
+      [
+        'Homepage: https://auraframe.example/ and https://auraframe.example/en-us',
+        'About: https://auraframe.example/about and Compare: https://auraframe.example/compare',
+        'Collection: https://auraframe.example/collections/frames',
+        'Flagship PDP: https://auraframe.example/products/p10-pro and https://auraframe.example/en-us/products/p15-max',
+        'External phishing: https://evil.example/products/fake',
+      ],
+    );
+
+    expect(urls.some((u) => u.includes('evil.example'))).toBe(false);
+    // PDPs ranked first, followed by collections, catalog roots, other specific pages, and homepage fallbacks last
+    expect(urls[0]).toBe('https://auraframe.example/products/p10-pro');
+    expect(urls[1]).toBe('https://auraframe.example/en-us/products/p15-max');
+    expect(urls[2]).toBe('https://auraframe.example/collections/frames');
+    expect(urls[3]).toBe('https://auraframe.example/compare');
+    expect(urls[4]).toBe('https://auraframe.example/about');
+
+    const firstHomepageIdx = urls.findIndex((u) => classifyOwnedUrlRole(u) === 'HOMEPAGE_FALLBACK');
+    const lastProductIdx = urls.reduce(
+      (last, u, idx) => (classifyOwnedUrlRole(u) === 'PRODUCT_PAGE' ? idx : last),
+      -1,
+    );
+    expect(lastProductIdx).toBeGreaterThanOrEqual(0);
+    expect(firstHomepageIdx).toBeGreaterThan(lastProductIdx);
+
+    expect(classifyOwnedUrlRole('https://auraframe.example/products/p10-pro')).toBe('PRODUCT_PAGE');
+    expect(classifyOwnedUrlRole('https://auraframe.example/collections/frames')).toBe(
+      'PRODUCT_PAGE',
+    );
+    expect(classifyOwnedUrlRole('https://auraframe.example/')).toBe('HOMEPAGE_FALLBACK');
+    expect(classifyOwnedUrlRole('https://auraframe.example/home')).toBe('HOMEPAGE_FALLBACK');
+    expect(classifyOwnedUrlRole('https://auraframe.example/en-us')).toBe('HOMEPAGE_FALLBACK');
+  });
 });

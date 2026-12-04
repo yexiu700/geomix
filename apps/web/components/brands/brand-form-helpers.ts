@@ -42,7 +42,7 @@ export const FACT_SOURCE_LABELS: Record<FactSourceType, string> = {
 
 export const FACT_SLOT_PLACEHOLDERS: Record<BrandFactCoreSlot, string> = {
   PRODUCT_SPECS:
-    '填写核心型号、价格带、硬件规格与实测指标（例如：DXP4800 四盘位 NAS，Intel N100 四核，16GB DDR5，满载噪音 28dB，待机功耗 14W）',
+    '填写主力型号、参考售价、核心参数/接口与安装形态，并为每款 SKU 附上官网单品页完整 https:// 链接（例如：DXP4800 四盘位 NAS，￥2499，Intel N100 四核/16GB DDR5/双 2.5GbE/满载噪音 28dB，官网：https://example.com/products/dxp4800）',
   DIFFERENTIATORS:
     '填写相比主流竞品的客观优势与适用人群（例如：免工具快拆盘架、本地 AI 离线相册识别、静音风道噪音降低 35%）',
   CREDENTIALS:
