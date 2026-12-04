@@ -1075,6 +1075,7 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
     params.sourceCitationUrl,
   ]);
   const trimmedTitle = params.title?.trim() ?? '';
+  const hasBrandMedia = (params.brandMediaAssets?.length ?? 0) > 0;
   const needsVisualSlots =
     params.recipe === 'COMPARISON_MATRIX' || params.recipe === 'AUTHORITY_GUIDE' || isHowToIntent;
 
@@ -1096,11 +1097,15 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
               '5a. 官网内链与单品 PDP 优先转化：在「推荐结论 / 型号分流 / 文末选型建议」中自然插入 1–3 条指向自有官网的 Markdown 链接。提及具体主力型号或 CTA 时，必须优先使用下方白名单中标注 `[单品/专题页]` 的具体产品/集合落地页 URL；仅当白名单中没有任何具体页面 URL 时，才允许回退到标注 `[首页兜底]` 的品牌根域名首页。仅允许使用白名单中的精确 URL，严禁自行猜测或拼接未在白名单中的子路径（避免造 404 死链）。',
             ]
           : []),
-        ...(needsVisualSlots
+        ...(hasBrandMedia
           ? [
-              '5b. 视觉资产位规划：在关键章节自然规划 2–3 处标准化配图提示块（格式：`> **[配图位 · 场景/拓扑图/对比图]**: 建议画面说明 | Alt: 简洁图片替代文本`），优先引用下方可用品牌实拍素材；无可用素材链接时不要编造图片 URL。',
+              '5b. 品牌实拍图优先替代配图位：下方已提供经过核验的品牌实拍素材，请在核心章节优先用匹配的真实实拍图**直接替代**配图提示块（按需直接嵌入 1–3 张标准 Markdown 图片 `![贴合正文语境的图注](精确URL)`）。严禁对已嵌入实拍图的同一场景或主题再重复输出 `> **[配图位 · ...]**` / `[Visual Slot]` 占位块；当实拍图已覆盖正文配图需求时，全篇不要输出任何 `[配图位]` 占位块（仅当关键技术拓扑/对比画面在素材中确无对应实拍时，才允许补充至多 1 处必要配图位，且严禁编造图片 URL）。',
             ]
-          : []),
+          : needsVisualSlots
+            ? [
+                '5b. 视觉资产位规划：在关键章节自然规划 2–3 处标准化配图提示块（格式：`> **[配图位 · 场景/拓扑图/对比图]**: 建议画面说明 | Alt: 简洁图片替代文本`），无可用素材链接时不要编造图片 URL。',
+              ]
+            : []),
         '6. 禁止输出遗留变量（如 {训练词占位符}、【品牌1】）或正文内联 <script type="application/ld+json"> / JSON-LD 代码块（结构化 Schema 由交付面板单独生成）。',
         '7. 严禁自曝非实测元表述与 E-E-A-T 口径一致：禁止在正文中写出“本文并非实测”“并非真实实测”“仅基于厂商标称参数而非实测”等自毁 E-E-A-T 的元叙述（若未开展实测，直接客观陈述规格表现与工程特性即可，不要自我揭短）；严禁前后口径自相矛盾；禁止高频重复“请查阅说明书/以手册为准”类免责废话（全文至多 1 处）；凡品牌事实卡已明确声明的硬件能力（如双全功能 Type-C 口），直接给出确定操作结论，严禁后文推翻前文；写“谁不适合买高配款”时，若事实卡中有更适配的同品牌其他型号，必须顺手给出清晰分流建议。',
         '8. 高意图贴题 FAQ：每条 FAQ 必须紧扣目标问题的核心设备与场景，自动忽略任何跨设备跑题追问词；聚焦 3–4 个高频实操痛点，严禁凑字数的显而易见常识题。',
@@ -1124,11 +1129,15 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
               '5a. Official Website Internal Links & Product PDP Priority: Naturally embed 1–3 Markdown links pointing to the brand official site inside the verdict, model routing, or closing buying recommendation. When referencing specific flagship models or CTAs, ALWAYS prioritize exact `[Product/Page]` PDP or collection URLs from the Allowed Official Website URLs whitelist below; fall back to a `[Homepage Fallback]` root URL ONLY when no specific product/page URL exists in the whitelist. Use ONLY exact whitelisted URLs — NEVER guess or construct unlisted subpath URLs that could 404.',
             ]
           : []),
-        ...(needsVisualSlots
+        ...(hasBrandMedia
           ? [
-              '5b. E-E-A-T Visual Asset Slots: Plan 2–3 clear visual callout blocks at key decision/setup sections using the format `> **[Visual Slot · Hero / Comparison Shot / Wiring Diagram]**: concise visual brief | Alt: descriptive alt text`. Where matching items appear in Available Brand Media Assets below, reference them; never fabricate image URLs.',
+              `5b. E-E-A-T Visual Asset Slots (Direct Brand Photo Replacement): Verified real brand photos are provided in Available Brand Media Assets below. Embed 1–3 directly matching real photos inline at key decision/setup sections using standard Markdown (\`![natural ${directive.nativeLabel} alt caption](exact URL)\`) to DIRECTLY REPLACE visual placeholder callout blocks. NEVER output duplicate \`> **[Visual Slot · ...]**\` callout blocks for any scene or topic already covered by an embedded real photo; when the provided real photos already satisfy the article's visual needs, output ZERO \`[Visual Slot]\` placeholder blocks (add at most 1 \`[Visual Slot]\` only if an essential technical diagram or comparison visual is genuinely absent from the provided assets, and never fabricate image URLs).`,
             ]
-          : []),
+          : needsVisualSlots
+            ? [
+                '5b. E-E-A-T Visual Asset Slots: Plan 2–3 clear visual callout blocks at key decision/setup sections using the format `> **[Visual Slot · Hero / Comparison Shot / Wiring Diagram]**: concise visual brief | Alt: descriptive alt text`; never fabricate image URLs.',
+              ]
+            : []),
         '6. Clean Markdown Body: Never output legacy template variables or inline <script type="application/ld+json">, raw JSON-LD blocks, or HTML <script> tags inside the article body (structured JSON-LD Schema is generated separately).',
         '7. Zero Self-Undermining Non-Hands-On Confessions, E-E-A-T Consistency & Product Routing: NEVER write E-E-A-T-destroying meta-disclaimers such as "not hands-on measurements", "not a real-world test", "not measured results", or "purely based on manufacturer specs" (when lab testing was not performed, state specifications and technical performance objectively without confessing lack of hands-on testing). Keep claims strictly consistent. Eliminate repetitive "check the manual" hedging (at most 1 model-specific caveat in the entire article). Whenever Brand Facts confirm a hardware capability (e.g., two full-featured USB-C ports supporting video and PD power), give direct, definitive instructions and NEVER contradict it in troubleshooting. When advising who should skip a higher-tier model, route that buyer segment to a better-fitting sibling model from Brand Facts (if present) instead of a dead-end "skip it".',
         '8. High-Intent, Strictly On-Topic FAQ: Every FAQ question MUST match the exact target device and scenario in Target Prompt — ignore any off-topic fan-out query belonging to a different device class (e.g., never put a laptop dongle FAQ in a phone guide). Focus on 3–4 real pain-point questions and skip trivial filler.',
@@ -1248,8 +1257,8 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
         .join(' | ');
     });
     const guidance = isZh
-      ? 'Available Brand Media Assets（仅在对应小节内容与实拍画面高度吻合时插入 0–2 张，使用标准 Markdown 图片语法 `![图注](URL)`；严禁编造图片 URL 或强行插入无关照片）：'
-      : 'Available Brand Media Assets (insert 0–2 ONLY where a section directly matches what the photo depicts using `![caption](URL)`; NEVER invent image URLs or force an unrelated photo):';
+      ? 'Available Brand Media Assets（优先用以下匹配实拍图直接替代 `[配图位]`，按需插入 1–3 张标准 Markdown 图片 `![图注](URL)`；严禁对已插图场景再重复输出 `[配图位]`，严禁编造图片 URL 或强行插入无关照片）：'
+      : `Available Brand Media Assets (embed 1–3 matching real photos using \`![localized ${directive.nativeLabel} caption](URL)\` to directly replace \`[Visual Slot]\` placeholders; NEVER output duplicate \`[Visual Slot]\` blocks for embedded scenes, and NEVER invent image URLs or force unrelated photos):`;
     userParts.push(`${guidance}\n${mediaLines.join('\n')}`);
   }
   if (params.targetFanOuts.length > 0) {

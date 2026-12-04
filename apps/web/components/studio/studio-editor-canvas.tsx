@@ -67,6 +67,7 @@ export type StudioEditorCanvasProps = {
   onCursorChange?: (offset: number | null) => void;
   readOnly: boolean;
   mediaToolbarSlot?: ReactNode;
+  signedMediaUrlByPath?: ReadonlyMap<string, string>;
   focusMode?: boolean;
   onToggleFocusMode?: () => void;
   isNarrowDrawerViewport?: boolean;
@@ -347,6 +348,7 @@ export function StudioEditorCanvas({
   onCursorChange,
   readOnly,
   mediaToolbarSlot,
+  signedMediaUrlByPath,
   focusMode = false,
   onToggleFocusMode,
   isNarrowDrawerViewport = false,
@@ -389,9 +391,16 @@ export function StudioEditorCanvas({
 
   const effectiveMarkdown = streaming ? streamMarkdown : draftMarkdown;
   const renderedHtml = useMemo(() => {
+    const resolvePreviewMedia = (relPath: string): string => {
+      const signed =
+        signedMediaUrlByPath && !relPath.includes('?')
+          ? signedMediaUrlByPath.get(relPath)
+          : undefined;
+      return resolveMediaUrl(signed ?? relPath);
+    };
     const sanitized = rewritePreviewRelativeMediaUrls(
       markdownToSanitizedHtml(effectiveMarkdown),
-      resolveMediaUrl,
+      resolvePreviewMedia,
     );
     if (streaming) return sanitized;
     const withTbd = highlightMissingFactHtml(sanitized, missingSlots);
@@ -399,7 +408,14 @@ export function StudioEditorCanvas({
       return withTbd;
     }
     return highlightAiTasteHtml(withTbd, aiTasteReport.hits);
-  }, [effectiveMarkdown, missingSlots, streaming, highlightAiTaste, aiTasteReport]);
+  }, [
+    effectiveMarkdown,
+    missingSlots,
+    streaming,
+    highlightAiTaste,
+    aiTasteReport,
+    signedMediaUrlByPath,
+  ]);
 
   const activeArticleIdRef = useRef<string | null>(article?.id ?? null);
   const streamingRef = useRef<boolean>(streaming);

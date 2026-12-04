@@ -239,6 +239,9 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
     activeBrandId,
     truthAgreementSignedAt: activeBrand?.truthAgreementSignedAt,
     activeMarket,
+    activeLocale: activeArticle?.targetLocale ?? targetLocale,
+    localBrandName: activeBrandMarket?.localBrandName ?? null,
+    productLines: state.productLines,
     activeProductLineId,
     activeArticle,
     draftTitle,
@@ -426,6 +429,21 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
         : null,
     [activeArticle, stream.streaming, draftMarkdown, activeMarket],
   );
+
+  const signedMediaUrlByPath = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of brandMedia) {
+      const canonicalFile = `/api/v2/brands/${encodeURIComponent(item.brandId)}/media/${encodeURIComponent(item.id)}/file`;
+      if (item.url) {
+        map.set(canonicalFile, item.url);
+      }
+      if (item.thumbUrl) {
+        const canonicalThumb = `/api/v2/brands/${encodeURIComponent(item.brandId)}/media/${encodeURIComponent(item.id)}/thumb`;
+        map.set(canonicalThumb, item.thumbUrl);
+      }
+    }
+    return map;
+  }, [brandMedia]);
 
   const { batchTbdDrawerOpen, setBatchTbdDrawerOpen } = articleActions;
   useEffect(() => {
@@ -669,6 +687,7 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
             isNarrowDrawerViewport={viewport.isNarrowDrawerViewport}
             onOpenLeftDrawer={() => setMobileLeftDrawerOpen(true)}
             onOpenRightDrawer={() => setMobileRightDrawerOpen(true)}
+            signedMediaUrlByPath={signedMediaUrlByPath}
             mediaToolbarSlot={
               slots?.mediaToolbarSlot ?? (
                 <StudioMediaPopover

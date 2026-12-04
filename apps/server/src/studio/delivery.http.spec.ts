@@ -17,6 +17,7 @@ import { signToken } from '../auth/token';
 import { BillingService, type ReservationView } from '../billing/billing.service';
 import { QuotaService } from '../billing/quota.service';
 import { BrandFactIndexRunner } from '../brands/brand-fact-index.runner';
+import { BrandMediaService } from '../brands/brand-media.service';
 import { BriefsAutoGeneratorService } from '../briefs/briefs-auto-generator.service';
 import { ApiError } from '../common/api-error';
 import { createApiApp } from '../common/create-api-app';
@@ -1699,5 +1700,83 @@ describe('M5 Delivery, Export, Publish/Retest, Action Home HTTP & ApiModule/Work
       upcomingRetests: [],
       channelAttribution: [],
     });
+  });
+
+  it('Issue #502 (P0): GET /articles/:id/export dynamically signs unsigned and expired brand media URLs in HTML and Markdown exports while ignoring foreign brands', async () => {
+    const brandMedia = app.get(BrandMediaService);
+    const cnArticle = articles.get('art_cn_1')!;
+    cnArticle.contentMarkdown = [
+      '# 星辰存储实拍导出测试',
+      '',
+      '![AI 自动实拍](/api/v2/brands/brand_dual/media/media_auto_1/file)',
+      '![历史过期签名](/api/v2/brands/brand_dual/media/media_old_2/thumb?tid=tenant_a&exp=1000&sig=deadbeefdeadbeefdeadbeefdeadbeef)',
+      '![跨品牌外链](/api/v2/brands/brand_other/media/media_x/file)',
+    ].join('\n');
+    cnArticle.contentHtml = [
+      '<h1>星辰存储实拍导出测试</h1>',
+      '<p><img src="/api/v2/brands/brand_dual/media/media_auto_1/file" alt="AI 自动实拍" /></p>',
+      '<p><img src="/api/v2/brands/brand_dual/media/media_old_2/thumb?tid=tenant_a&amp;exp=1000&amp;sig=deadbeefdeadbeefdeadbeefdeadbeef" alt="历史过期签名" /></p>',
+      '<p><img src="/api/v2/brands/brand_other/media/media_x/file" alt="跨品牌外链" /></p>',
+    ].join('');
+
+    const htmlRes = await fetch(`${baseUrl}/api/v2/articles/art_cn_1/export?format=html`, {
+      headers: { authorization: `Bearer ${tokenTenantA}` },
+    });
+    expect(htmlRes.status).toBe(200);
+    const htmlBody = await htmlRes.text();
+
+    const extractParams = (raw: string, mediaId: string, variant: 'file' | 'thumb') => {
+      const m = new RegExp(
+        `/api/v2/brands/brand_dual/media/${mediaId}/${variant}\\?([^"'\\s)<>]+)`,
+      ).exec(raw);
+      if (!m?.[1]) return null;
+      const qs = new URLSearchParams(m[1].replace(/&amp;/gi, '&'));
+      return { tid: qs.get('tid'), exp: qs.get('exp'), sig: qs.get('sig') };
+    };
+
+    const htmlAuto = extractParams(htmlBody, 'media_auto_1', 'file');
+    const htmlOld = extractParams(htmlBody, 'media_old_2', 'thumb');
+    expect(htmlAuto).not.toBeNull();
+    expect(htmlOld).not.toBeNull();
+    expect(
+      brandMedia.verifyMediaVariant(
+        'tenant_a',
+        'brand_dual',
+        'media_auto_1',
+        'file',
+        htmlAuto!.sig,
+        htmlAuto!.exp,
+      ),
+    ).toBe(true);
+    expect(
+      brandMedia.verifyMediaVariant(
+        'tenant_a',
+        'brand_dual',
+        'media_old_2',
+        'thumb',
+        htmlOld!.sig,
+        htmlOld!.exp,
+      ),
+    ).toBe(true);
+    expect(htmlBody).toContain('src="/api/v2/brands/brand_other/media/media_x/file"');
+
+    const mdRes = await fetch(`${baseUrl}/api/v2/articles/art_cn_1/export?format=md`, {
+      headers: { authorization: `Bearer ${tokenTenantA}` },
+    });
+    expect(mdRes.status).toBe(200);
+    const mdBody = await mdRes.text();
+    const mdAuto = extractParams(mdBody, 'media_auto_1', 'file');
+    expect(mdAuto).not.toBeNull();
+    expect(
+      brandMedia.verifyMediaVariant(
+        'tenant_a',
+        'brand_dual',
+        'media_auto_1',
+        'file',
+        mdAuto!.sig,
+        mdAuto!.exp,
+      ),
+    ).toBe(true);
+    expect(mdBody).toContain('(/api/v2/brands/brand_other/media/media_x/file)');
   });
 });

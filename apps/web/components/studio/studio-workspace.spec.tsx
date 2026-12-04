@@ -3892,4 +3892,110 @@ describe('StudioWorkspace 3-Pane UI (M4-A #331)', () => {
       expect(mockNotifySuccess).toHaveBeenCalledWith('已应用去 AI 味润色');
     });
   });
+
+  it('Issue #502: generates English Alt without CJK leakage and smart-replaces [Visual Slot] when inserting a Chinese-titled photo into a GLOBAL en-US article', async () => {
+    const productLine = {
+      id: 'pl_frame',
+      brandId: DUAL_BRAND.id,
+      name: '电子相框系列',
+      localNamesJson: { GLOBAL: 'AirCast Frame', CN: '星辰电子相框' },
+      category: 'Digital Frame',
+      localCategoriesJson: { GLOBAL: 'Digital Photo Frame' },
+      seedPromptsJson: {},
+      competitorsJson: {},
+      sortOrder: 0,
+      createdAt: '2026-11-20T00:00:00.000Z',
+      updatedAt: '2026-11-20T00:00:00.000Z',
+    };
+    const globalArticle: GeoArticleRecord = {
+      ...SAMPLE_ARTICLE,
+      id: 'art_gl_502',
+      market: 'GLOBAL',
+      brandMarketId: 'bm_gl_1',
+      productLineId: 'pl_frame',
+      targetFormat: 'GLOBAL_AUTHORITY_GUIDE',
+      targetLocale: 'en-US',
+      title: 'Best Digital Photo Frame for Grandparents',
+      targetPrompt: 'Best digital photo frame for grandparents',
+      contentMarkdown: [
+        'AirCast Frame lets family members share photos without any subscription.',
+        '',
+        '> **[Visual Slot · Hero]**: AirCast Frame on living room console | Alt: AirCast Frame in living room',
+        '',
+        '## Key Specs',
+        '- 64GB local storage',
+      ].join('\n'),
+    };
+    const cnNamedPhoto: BrandMediaAssetRecord = {
+      id: 'med_cn_title_1',
+      brandId: DUAL_BRAND.id,
+      productLineId: 'pl_frame',
+      origin: 'PRODUCT_UPLOAD',
+      title: '相框-型号-无线传图演示',
+      shotType: 'SCENARIO',
+      tags: ['无线传图', '客厅'],
+      description: '客厅茶几上无线传图实拍图',
+      tagStatus: 'READY',
+      objectKey: 't1/frame.jpg',
+      thumbKey: 't1/frame_t.jpg',
+      url: `/api/v2/brands/${DUAL_BRAND.id}/media/med_cn_title_1/file?tid=t1&exp=9999999999&sig=0123456789abcdef0123456789abcdef`,
+      thumbUrl: `/api/v2/brands/${DUAL_BRAND.id}/media/med_cn_title_1/thumb?tid=t1&exp=9999999999&sig=0123456789abcdef0123456789abcdef`,
+      mime: 'image/jpeg',
+      bytes: 18000,
+      width: 1200,
+      height: 800,
+      aiPrompt: null,
+      aiModel: null,
+      usedCount: 0,
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+
+    vi.spyOn(studioApi, 'fetchArticles').mockResolvedValue({ items: [globalArticle], total: 1 });
+    vi.spyOn(brandsApi, 'listBrandMedia').mockResolvedValue({
+      items: [cnNamedPhoto],
+      storage: {
+        used: '18000',
+        limit: '104857600',
+        usedText: '18 KB',
+        limitText: '100 MB',
+      },
+    });
+    const updateSpy = vi
+      .spyOn(studioApi, 'updateArticle')
+      .mockImplementation(async (_id, patch) => ({
+        ...globalArticle,
+        title: patch.title ?? globalArticle.title,
+        contentMarkdown: patch.contentMarkdown ?? globalArticle.contentMarkdown,
+      }));
+
+    useWorkspaceStore.setState({
+      brandsLoading: false,
+      brandsLoaded: true,
+      brands: [DUAL_BRAND],
+      activeBrandId: DUAL_BRAND.id,
+      activeMarket: 'GLOBAL',
+      productLines: [productLine],
+      productLinesBrandId: DUAL_BRAND.id,
+      productLinesLoaded: true,
+      productLinesLoading: false,
+      activeProductLineId: 'pl_frame',
+    });
+
+    render(<StudioWorkspace />);
+
+    fireEvent.click(await screen.findByText(globalArticle.title));
+    fireEvent.click(await screen.findByTestId('studio-insert-media-btn'));
+    fireEvent.click(await screen.findByTestId('studio-media-item-med_cn_title_1'));
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledTimes(1);
+    });
+    const savedPayload = updateSpy.mock.calls[0]?.[1];
+    const savedMd = savedPayload?.contentMarkdown ?? '';
+    expect(savedMd).toContain(`![AirCast Frame - Lifestyle Scene](${cnNamedPhoto.url})`);
+    expect(savedMd).not.toContain('相框-型号-无线传图演示');
+    expect(savedMd).not.toContain('[Visual Slot · Hero]');
+    expect(savedMd).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(mockNotifySuccess).toHaveBeenCalledWith('已插入品牌实拍图并替换配图位');
+  });
 });
