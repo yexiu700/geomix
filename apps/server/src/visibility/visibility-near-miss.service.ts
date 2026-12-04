@@ -753,10 +753,29 @@ export class VisibilityNearMissService {
     if (tier3ARunIds.size > 0 && typeof this.prisma.scoped.visibilityRun?.findMany === 'function') {
       const linkedRuns = await this.prisma.scoped.visibilityRun.findMany({
         where: { id: { in: [...tier3ARunIds] } },
-        select: { id: true, engines: true },
+        select: {
+          id: true,
+          engines: true,
+          observations: {
+            where: { status: 'SUCCESS' },
+            select: { engine: true },
+          },
+        },
       });
       for (const run of linkedRuns) {
-        runEnginesMap.set(run.id, run.engines ?? []);
+        const succeededEngines = Array.isArray(run.observations)
+          ? Array.from(
+              new Set(
+                run.observations
+                  .map((o) => o.engine?.trim())
+                  .filter((e): e is string => Boolean(e)),
+              ),
+            )
+          : null;
+        runEnginesMap.set(
+          run.id,
+          succeededEngines !== null ? succeededEngines : (run.engines ?? []),
+        );
       }
     }
 
@@ -868,6 +887,8 @@ export class VisibilityNearMissService {
       sourceKind: CitationSourceKind;
       count: number;
       bestPosition: number;
+      engines: Set<string>;
+      observationIds: Set<string>;
     };
 
     type Tier3BBucket = {
@@ -975,8 +996,13 @@ export class VisibilityNearMissService {
         const pos = typeof cite.position === 'number' && cite.position > 0 ? cite.position : 999;
 
         const citeDisplayUrl = cleanDisplayNearMissUrl(effectiveUrl) || effectiveUrl;
+        const obsEngine = obs.engine?.trim() || '';
         const existing = bucket.nonOwnedCitations.get(citeKey);
         if (!existing) {
+          const citeEngines = new Set<string>();
+          if (obsEngine) citeEngines.add(obsEngine);
+          const citeObsIds = new Set<string>();
+          if (obs.id) citeObsIds.add(obs.id);
           bucket.nonOwnedCitations.set(citeKey, {
             url: citeDisplayUrl,
             domain,
@@ -985,6 +1011,8 @@ export class VisibilityNearMissService {
             sourceKind: resolvedKind,
             count: 1,
             bestPosition: pos,
+            engines: citeEngines,
+            observationIds: citeObsIds,
           });
         } else {
           existing.url = preferDisplayNearMissUrl(existing.url, citeDisplayUrl);
@@ -993,6 +1021,10 @@ export class VisibilityNearMissService {
           if (pos < existing.bestPosition) existing.bestPosition = pos;
           if (!existing.title && cleanedCiteTitle) existing.title = cleanedCiteTitle;
           if (!existing.snippet && cite.snippet?.trim()) existing.snippet = cite.snippet.trim();
+          if (obsEngine) existing.engines.add(obsEngine);
+          if (obs.id && existing.observationIds.size < MAX_OBSERVATION_IDS_PER_ITEM) {
+            existing.observationIds.add(obs.id);
+          }
         }
       }
     }
@@ -1015,12 +1047,14 @@ export class VisibilityNearMissService {
       });
 
       const topCite = sortedCites[0]!;
-      const engines = [...bucket.engines].sort();
+      // Only attribute engines that actually produced this citation in SUCCESS observations (#506)
+      const engines = [...topCite.engines].sort();
+      const observationIds = [...topCite.observationIds].slice(0, MAX_OBSERVATION_IDS_PER_ITEM);
       const opportunityScore = computeNearMissOpportunityScore({
         tier: 'MENTIONED_NOT_OWNED',
         sourceKind: topCite.sourceKind,
         engineCount: engines.length,
-        observationCount: bucket.observationIds.size,
+        observationCount: observationIds.length,
         lastSeenAtMs: bucket.lastSeenAtMs,
         nowMs,
       });
@@ -1038,7 +1072,7 @@ export class VisibilityNearMissService {
         actionKind: resolveNearMissActionKind(topCite.sourceKind),
         engines,
         prompts: [bucket.promptText],
-        observationIds: [...bucket.observationIds],
+        observationIds,
         openedCount: 0,
         retrievedCount: 0,
         publishRecordId: null,

@@ -256,9 +256,12 @@ export function wholeWordPattern(term: string): RegExp {
   const lastChar = chars[chars.length - 1] ?? '';
 
   const body = collapsed
-    .split(' ')
-    .map((token) => escapeRegExp(token))
-    .join('\\s+');
+    .split(/[\s-]+/u)
+    .filter(Boolean)
+    .map((token) => escapeRegExp(token).replace(/['’]/g, "['’]"))
+    .join('[\\s\\-]+');
+
+  if (!body) return /(?!)/giu;
 
   const prefix = ALNUM_WORD_CHAR.test(firstChar) ? `(?<!${ALNUM_WORD_CLASS})` : '';
   const suffix = ALNUM_WORD_CHAR.test(lastChar) ? `(?!${ALNUM_WORD_CLASS})` : '';
@@ -371,6 +374,62 @@ export const VISIBILITY_ENGINE_HEALTH_STATUSES = ['online', 'offline'] as const;
 
 export type VisibilityEngineHealthStatus = (typeof VISIBILITY_ENGINE_HEALTH_STATUSES)[number];
 
+export const VISIBILITY_OBSERVATION_ERROR_CODES = [
+  'timeout',
+  'upstream_5xx',
+  'status',
+  'rate_limit',
+  'auth',
+  'engine_not_available',
+  'schema',
+  'offline_no_search',
+  'watchdog_timeout',
+  'unknown',
+] as const;
+
+export type VisibilityObservationErrorCode = (typeof VISIBILITY_OBSERVATION_ERROR_CODES)[number];
+
+export const VISIBILITY_OBSERVATION_ERROR_LABELS: Readonly<
+  Record<VisibilityObservationErrorCode, string>
+> = {
+  timeout: '请求超时',
+  upstream_5xx: '上游 5xx 不可用',
+  status: '上游状态码异常',
+  rate_limit: '上游限流',
+  auth: '鉴权失败',
+  engine_not_available: '通道维护中',
+  schema: '响应结构异常',
+  offline_no_search: '未联网检索',
+  watchdog_timeout: '任务滞留超时',
+  unknown: '采集异常',
+};
+
+export function isVisibilityObservationErrorCode(
+  value: unknown,
+): value is VisibilityObservationErrorCode {
+  return (
+    typeof value === 'string' &&
+    (VISIBILITY_OBSERVATION_ERROR_CODES as readonly string[]).includes(value)
+  );
+}
+
+export function inferVisibilityObservationErrorCode(
+  message: string | null | undefined,
+): VisibilityObservationErrorCode | null {
+  if (!message || !message.trim()) return null;
+  const text = message.trim();
+  if (/滞留|无响应|watchdog/i.test(text)) return 'watchdog_timeout';
+  if (/超时|timeout/i.test(text)) return 'timeout';
+  if (/维护中|暂未上线|未开通/i.test(text)) return 'engine_not_available';
+  if (/繁忙|限流|429|rate/i.test(text)) return 'rate_limit';
+  if (/密钥|鉴权|401|403/i.test(text)) return 'auth';
+  if (/状态码/i.test(text)) return 'status';
+  if (/JSON|契约|结构/i.test(text)) return 'schema';
+  if (/联网|实时搜索/i.test(text)) return 'offline_no_search';
+  if (/暂时不可用|5xx|502|503|504/i.test(text)) return 'upstream_5xx';
+  return 'unknown';
+}
+
 export type VisibilityEngineAvailabilityItem = {
   key: VisibilityEngineKey;
   label: string;
@@ -392,6 +451,12 @@ export type VisibilityEngineAvailabilityResponse = {
   hiddenCount?: number;
 };
 
-export function formatVisibilityEngineDisplayLabel(label: string, available: boolean): string {
-  return available ? label : `${label}（暂未上线）`;
+export function formatVisibilityEngineDisplayLabel(
+  label: string,
+  available: boolean,
+  unavailableReason?: string | null,
+): string {
+  if (available) return label;
+  const reason = unavailableReason?.trim() || '暂未上线';
+  return `${label}（${reason}）`;
 }

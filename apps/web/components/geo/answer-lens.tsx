@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  cleanCollectedAnswerText,
   wholeWordPattern,
   type ItemStatusName,
   type VisibilityCitationRecord,
@@ -69,10 +70,24 @@ type TokenSpan =
       citation: VisibilityCitationRecord;
     };
 
+const URL_SPAN_RE =
+  /https?:\/\/[^\s<>()[\]"'“”‘’]+|www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^\s<>()[\]"'“”‘’]*)?/gi;
+
+function collectUrlSpans(text: string): Array<{ start: number; end: number }> {
+  const spans: Array<{ start: number; end: number }> = [];
+  URL_SPAN_RE.lastIndex = 0;
+  for (const match of text.matchAll(URL_SPAN_RE)) {
+    if (typeof match.index !== 'number' || match[0].length === 0) continue;
+    spans.push({ start: match.index, end: match.index + match[0].length });
+  }
+  return spans;
+}
+
 function collectSubjectHits(
   text: string,
   subject: AnswerLensSubject,
   kind: 'brand' | 'competitor',
+  excludedSpans: ReadonlyArray<{ start: number; end: number }>,
 ): RawHit[] {
   const hits: RawHit[] = [];
   const seenTerms = new Set<string>();
@@ -87,9 +102,14 @@ function collectSubjectHits(
     const pattern = wholeWordPattern(cleaned);
     for (const match of text.matchAll(pattern)) {
       if (typeof match.index !== 'number' || match[0].length === 0) continue;
+      const start = match.index;
+      const end = start + match[0].length;
+      if (excludedSpans.some((span) => start < span.end && span.start < end)) {
+        continue;
+      }
       hits.push({
-        start: match.index,
-        end: match.index + match[0].length,
+        start,
+        end,
         kind,
         label: subject.name,
       });
@@ -103,14 +123,16 @@ function overlaps(a: { start: number; end: number }, b: { start: number; end: nu
 }
 
 export function buildLensSegments(
-  text: string,
+  rawText: string,
   brand: AnswerLensSubject,
   competitors: AnswerLensSubject[],
   citations: VisibilityCitationRecord[],
 ): LensSegment[] {
+  const text = cleanCollectedAnswerText(rawText);
   if (!text) return [];
 
-  const brandRaw = collectSubjectHits(text, brand, 'brand').sort(
+  const urlSpans = collectUrlSpans(text);
+  const brandRaw = collectSubjectHits(text, brand, 'brand', urlSpans).sort(
     (a, b) => a.start - b.start || b.end - b.start - (a.end - a.start),
   );
   const keptBrands: RawHit[] = [];
@@ -121,7 +143,7 @@ export function buildLensSegments(
   }
 
   const compRaw = competitors
-    .flatMap((comp) => collectSubjectHits(text, comp, 'competitor'))
+    .flatMap((comp) => collectSubjectHits(text, comp, 'competitor', urlSpans))
     .sort((a, b) => a.start - b.start || b.end - b.start - (a.end - a.start));
   const keptComps: RawHit[] = [];
   for (const hit of compRaw) {

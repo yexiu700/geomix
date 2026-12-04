@@ -10,6 +10,7 @@ import type {
   VisibilityObservationRecord,
   VisibilityRunDetailRecord,
   VisibilityRunRecord,
+  VisibilityRunRetryInput,
 } from '@geomix/shared';
 import {
   TASK_STATUSES,
@@ -78,6 +79,7 @@ export type VisibilityRunsTabProps = {
   onSelectRun: (runId: string) => void;
   onPauseRun: (run: VisibilityRunRecord) => void;
   onResumeRun: (run: VisibilityRunRecord) => void;
+  onRetryRun?: (run: VisibilityRunRecord, input?: VisibilityRunRetryInput) => void;
   onCancelRun: (run: VisibilityRunRecord) => void;
   onDeleteRun: (run: VisibilityRunRecord) => void;
   actionLoadingRunId: string | null;
@@ -137,6 +139,7 @@ export function VisibilityRunsTab(props: VisibilityRunsTabProps): JSX.Element {
     onSelectRun,
     onPauseRun,
     onResumeRun,
+    onRetryRun,
     onCancelRun,
     onDeleteRun,
     actionLoadingRunId,
@@ -344,6 +347,20 @@ export function VisibilityRunsTab(props: VisibilityRunsTabProps): JSX.Element {
               onClick: () => onCancelRun(row),
             });
           }
+          if (
+            !readOnly &&
+            !isActive &&
+            row.failCount > 0 &&
+            onRetryRun &&
+            (row.status === 'PARTIAL' || row.status === 'FAILED')
+          ) {
+            secondary.push({
+              key: 'retry',
+              label: `重试失败(${row.failCount})`,
+              loading: busy,
+              onClick: () => onRetryRun(row),
+            });
+          }
           if (!readOnly && !isActive) {
             secondary.push({
               key: 'delete',
@@ -374,6 +391,7 @@ export function VisibilityRunsTab(props: VisibilityRunsTabProps): JSX.Element {
       onDeleteRun,
       onPauseRun,
       onResumeRun,
+      onRetryRun,
       onSelectRun,
       readOnly,
     ],
@@ -509,6 +527,12 @@ export function VisibilityRunsTab(props: VisibilityRunsTabProps): JSX.Element {
             <div className="gm-vis-engine-grid">
               {marketEngines.map((eng) => {
                 const isChecked = eng.available && validCheckedEngines.includes(eng.key);
+                const unavailableReason = eng.unavailableReason?.trim() || '暂未上线';
+                const isCircuitBroken = !eng.available && unavailableReason !== '暂未上线';
+                const badgeText = isCircuitBroken ? '熔断暂停' : unavailableReason;
+                const tooltipText = isCircuitBroken
+                  ? `${unavailableReason}；可待冷却或上游恢复后重试`
+                  : '该引擎暂未上线，默认不勾选且不消耗点数';
                 const cardClass = [
                   'gm-engine-card',
                   isChecked ? 'gm-engine-card-checked' : '',
@@ -529,12 +553,14 @@ export function VisibilityRunsTab(props: VisibilityRunsTabProps): JSX.Element {
                       onChange={() => handleToggleEngine(eng.key, eng.available)}
                     />
                     <span className="gm-vis-engine-label">{eng.label}</span>
-                    {!eng.available ? <span className="gm-vis-offline-badge">暂未上线</span> : null}
+                    {!eng.available ? (
+                      <span className="gm-vis-offline-badge">{badgeText}</span>
+                    ) : null}
                   </label>
                 );
 
                 return !eng.available ? (
-                  <Tooltip key={eng.key} title="该引擎暂未上线，默认不勾选且不消耗点数">
+                  <Tooltip key={eng.key} title={tooltipText}>
                     {card}
                   </Tooltip>
                 ) : (
@@ -646,14 +672,17 @@ export function VisibilityRunsTab(props: VisibilityRunsTabProps): JSX.Element {
       {/* 3. Selected Run Workspace & Answer Lens */}
       {activeRunId ? (
         <Section variant="card" className="gm-vis-detail-panel">
-          {runDetailError && !activeRunDetail ? (
+          {runDetailError && (!activeRunDetail || activeRunDetail.id !== activeRunId) ? (
             <div className="gm-vis-detail-error">
               <SignalError message={runDetailError} onRetry={() => onSelectRun(activeRunId)} />
             </div>
           ) : (
             <RunWorkspace
-              run={activeRunDetail}
-              loading={runDetailLoading}
+              run={activeRunDetail?.id === activeRunId ? activeRunDetail : null}
+              loading={
+                runDetailLoading ||
+                (Boolean(activeRunId) && activeRunDetail?.id !== activeRunId && !runDetailError)
+              }
               brandMarket={activeBrandMarket}
               renderObservationAction={renderObservationAction}
               obsEngineFilter={obsEngineFilter}
@@ -668,6 +697,12 @@ export function VisibilityRunsTab(props: VisibilityRunsTabProps): JSX.Element {
               onSelectedObservationChange={onSelectObservation}
               configuredCompetitorNames={configuredCompetitorNames}
               onAddDiscoveredCompetitor={onAddDiscoveredCompetitor}
+              onRetryFailed={
+                !readOnly && onRetryRun && activeRunDetail
+                  ? (input) => onRetryRun(activeRunDetail, input)
+                  : undefined
+              }
+              retrying={Boolean(activeRunDetail && actionLoadingRunId === activeRunDetail.id)}
             />
           )}
         </Section>

@@ -210,6 +210,10 @@ export class VisibilityEngineHealthService implements OnModuleDestroy {
     return resolveVisibilityHealthRefreshMs(this.config);
   }
 
+  private getPassiveTripCooldownMs(): number {
+    return Math.max(this.getRefreshIntervalMs() * 3, 15 * 60_000);
+  }
+
   async getAvailability(market?: GeoMarket): Promise<VisibilityEngineAvailabilityResponse> {
     const refreshIntervalMs = this.getRefreshIntervalMs();
 
@@ -220,12 +224,16 @@ export class VisibilityEngineHealthService implements OnModuleDestroy {
     if (this.config.collector === 'llm_api') {
       const state = await this.loadState(false);
       const hasAnyLlm = hasConfiguredLlmProvider(this.env);
+      const nowMs = this.now();
+      const cooldownMs = this.getPassiveTripCooldownMs();
       return this.buildResponse(
         state,
         refreshIntervalMs,
         (key) => {
           if (!hasAnyLlm) return false;
-          return !state.trippedOffline[key];
+          const trippedAt = state.trippedOffline[key];
+          if (trippedAt && nowMs - trippedAt < cooldownMs) return false;
+          return true;
         },
         market,
       );
@@ -242,12 +250,15 @@ export class VisibilityEngineHealthService implements OnModuleDestroy {
     }
 
     const state = await this.loadState(true);
+    const nowMs = this.now();
+    const cooldownMs = this.getPassiveTripCooldownMs();
     return this.buildResponse(
       state,
       refreshIntervalMs,
       (key) => {
         if (!state.serviceReachable) return false;
-        if (state.trippedOffline[key]) return false;
+        const trippedAt = state.trippedOffline[key];
+        if (trippedAt && nowMs - trippedAt < cooldownMs) return false;
         if (state.remoteEngines) {
           return state.remoteEngines[key] === true;
         }
@@ -487,14 +498,24 @@ export class VisibilityEngineHealthService implements OnModuleDestroy {
         trippedOffline: {},
       };
     } else if (lastOutcome.kind === 'engines') {
-      // Remote endpoint returned explicit per-engine status; reset stale passive trips for engines reported online.
+      // Static remote /v1/engines reports configured status; preserve recent runtime circuit trips
+      // within cooldown so static health probes do not mask consecutive real collection failures.
+      const cooldownMs = this.getPassiveTripCooldownMs();
       const nextTripped: Partial<Record<VisibilityEngineKey, number>> = {};
       const nextCounts: Partial<Record<VisibilityEngineKey, number>> = {};
       for (const key of VISIBILITY_ENGINE_KEYS) {
+        const trippedAt = previous?.trippedOffline[key];
+        const prevCount = previous?.failureCounts[key] ?? 0;
         if (lastOutcome.availability[key] === true) {
-          nextCounts[key] = 0;
-        } else if (previous?.trippedOffline[key]) {
-          nextTripped[key] = previous.trippedOffline[key];
+          if (trippedAt && nowMs - trippedAt < cooldownMs) {
+            nextTripped[key] = trippedAt;
+            nextCounts[key] = Math.max(prevCount, PASSIVE_FAILURE_THRESHOLD);
+          } else {
+            nextCounts[key] = 0;
+          }
+        } else if (trippedAt) {
+          nextTripped[key] = trippedAt;
+          nextCounts[key] = prevCount;
         }
       }
       next = {
@@ -508,13 +529,13 @@ export class VisibilityEngineHealthService implements OnModuleDestroy {
         trippedOffline: nextTripped,
       };
     } else {
-      // Service-level ok without per-engine breakdown; keep recent passive trips within one refresh window.
-      const refreshMs = this.getRefreshIntervalMs();
+      // Service-level ok without per-engine breakdown; keep recent passive trips within cooldown.
+      const cooldownMs = this.getPassiveTripCooldownMs();
       const nextTripped: Partial<Record<VisibilityEngineKey, number>> = {};
       const nextCounts: Partial<Record<VisibilityEngineKey, number>> = {};
       for (const key of VISIBILITY_ENGINE_KEYS) {
         const trippedAt = previous?.trippedOffline[key];
-        if (trippedAt && nowMs - trippedAt < refreshMs) {
+        if (trippedAt && nowMs - trippedAt < cooldownMs) {
           nextTripped[key] = trippedAt;
           nextCounts[key] = previous?.failureCounts[key] ?? PASSIVE_FAILURE_THRESHOLD;
         }
@@ -553,6 +574,9 @@ export class VisibilityEngineHealthService implements OnModuleDestroy {
     const visibleEngines = targetEngines.filter((eng) => !hiddenSet.has(eng.key));
     const hiddenCount = targetEngines.length - visibleEngines.length;
 
+    const nowMs = this.now();
+    const cooldownMs = this.getPassiveTripCooldownMs();
+
     return {
       collector: this.config.collector,
       ...(market ? { market } : {}),
@@ -569,6 +593,14 @@ export class VisibilityEngineHealthService implements OnModuleDestroy {
         }
         const status: VisibilityEngineHealthStatus = available ? 'online' : 'offline';
         const engineMarket: GeoMarket = eng.domestic ? 'CN' : 'GLOBAL';
+        const trippedAt = state.trippedOffline[eng.key];
+        const isCircuitTripped =
+          !available &&
+          Boolean(trippedAt && nowMs - trippedAt < cooldownMs) &&
+          !disabledOverride?.has(eng.key) &&
+          (!enabledOverride || enabledOverride.has(eng.key)) &&
+          state.serviceReachable &&
+          (state.remoteEngines ? state.remoteEngines[eng.key] === true : true);
         return {
           key: eng.key,
           label: eng.label,
@@ -577,7 +609,11 @@ export class VisibilityEngineHealthService implements OnModuleDestroy {
           available,
           status,
           defaultChecked: available,
-          unavailableReason: available ? null : '暂未上线',
+          unavailableReason: available
+            ? null
+            : isCircuitTripped
+              ? '近期连续采集失败，已熔断暂停'
+              : '暂未上线',
         };
       }),
     };
@@ -841,11 +877,18 @@ function interpretEngineValue(value: unknown): boolean {
 
 function isConnectivityFailure(error: unknown): boolean {
   if (!(error instanceof ProviderError)) return false;
-  return (
+  if (
     error.kind === PROVIDER_KIND.UPSTREAM ||
     error.kind === PROVIDER_KIND.TIMEOUT ||
-    error.kind === PROVIDER_KIND.SSRF
-  );
+    error.kind === PROVIDER_KIND.SSRF ||
+    error.kind === PROVIDER_KIND.AUTH
+  ) {
+    return true;
+  }
+  if (error.kind === PROVIDER_KIND.CONTRACT) {
+    return error.reason === 'status' || error.reason === 'json' || error.reason === 'schema';
+  }
+  return false;
 }
 
 function omitEngineKey<T>(

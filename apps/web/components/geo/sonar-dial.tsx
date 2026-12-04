@@ -105,6 +105,8 @@ export function SonarDial(p: SonarDialProps): JSX.Element {
         idx,
         eng,
         completed,
+        failedChecks: item?.failedChecks ?? 0,
+        failedOnly: !hasData && (item?.failedChecks ?? 0) > 0,
         mentioned: item?.mentionedChecks ?? 0,
         noAiOverviewChecks: item?.noAiOverviewChecks ?? 0,
         visPct: item?.visibilityPct ?? 0,
@@ -135,9 +137,13 @@ export function SonarDial(p: SonarDialProps): JSX.Element {
     );
   }
 
-  const isEmpty = nodes.every((n) => n.completed === 0);
+  const isEmpty = nodes.every((n) => n.completed === 0 && n.failedChecks === 0);
   const showCombinedDivider = dialEngines.length === ACTIVE_VISIBILITY_ENGINES.length;
-  const polyPoints = nodes.map((n) => `${n.point.x.toFixed(2)},${n.point.y.toFixed(2)}`).join(' ');
+  const validPolyNodes = nodes.filter((n) => n.hasData);
+  const polyPoints = (validPolyNodes.length >= 3 ? validPolyNodes : nodes)
+    .map((n) => `${n.point.x.toFixed(2)},${n.point.y.toFixed(2)}`)
+    .join(' ');
+  const failedOnlyNodes = nodes.filter((n) => n.failedOnly);
   const sweepStart = polar(R, -90);
   const sweepLead = polar(R, -60);
   const hovered = hoveredIdx !== null && !isEmpty ? (nodes[hoveredIdx] ?? null) : null;
@@ -208,57 +214,71 @@ export function SonarDial(p: SonarDialProps): JSX.Element {
               );
             })
           : null}
-        {nodes.map(({ idx, eng, spokeEnd, deg, labelPos, anchor, dialLabel }) => {
-          const sel = p.selectedEngine === eng.key;
-          return (
-            <g key={eng.key}>
-              {sel && !isEmpty ? (
+        {nodes.map(
+          ({ idx, eng, spokeEnd, deg, labelPos, anchor, dialLabel, hasData, failedOnly }) => {
+            const sel = p.selectedEngine === eng.key;
+            return (
+              <g key={eng.key}>
+                {sel && !isEmpty ? (
+                  <line
+                    x1={CX}
+                    y1={CY}
+                    x2={spokeEnd.x}
+                    y2={spokeEnd.y}
+                    stroke={GM.chart.activeHalo}
+                    strokeWidth={4}
+                    aria-hidden="true"
+                  />
+                ) : null}
                 <line
                   x1={CX}
                   y1={CY}
                   x2={spokeEnd.x}
                   y2={spokeEnd.y}
-                  stroke={GM.chart.activeHalo}
-                  strokeWidth={4}
-                  aria-hidden="true"
+                  stroke={
+                    sel && !isEmpty ? GM.chart.active : failedOnly ? GM.status.danger : GM.line.l1
+                  }
+                  strokeWidth={sel && !isEmpty ? 1.5 : 1}
+                  strokeDasharray={!hasData && !isEmpty ? '3 3' : undefined}
+                  strokeOpacity={failedOnly ? 0.65 : undefined}
                 />
-              ) : null}
-              <line
-                x1={CX}
-                y1={CY}
-                x2={spokeEnd.x}
-                y2={spokeEnd.y}
-                stroke={sel && !isEmpty ? GM.chart.active : GM.line.l1}
-                strokeWidth={sel && !isEmpty ? 1.5 : 1}
-              />
-              {!isEmpty &&
-              showCombinedDivider &&
-              (idx === 0 || idx === DOMESTIC_VISIBILITY_ENGINE_KEYS.length) ? (
-                <line
-                  x1={polar(R + 2, deg).x}
-                  y1={polar(R + 2, deg).y}
-                  x2={polar(R + 8, deg).x}
-                  y2={polar(R + 8, deg).y}
-                  stroke={GM.fg.f3}
-                  strokeWidth={1}
-                />
-              ) : null}
-              {!isEmpty ? (
-                <text
-                  x={labelPos.x}
-                  y={labelPos.y}
-                  textAnchor={anchor}
-                  dominantBaseline="middle"
-                  fontSize={12}
-                  fontWeight={sel ? 600 : 400}
-                  fill={sel ? GM.fg.f1 : eng.domestic ? GM.fg.f2 : GM.fg.f3}
-                >
-                  {dialLabel}
-                </text>
-              ) : null}
-            </g>
-          );
-        })}
+                {!isEmpty &&
+                showCombinedDivider &&
+                (idx === 0 || idx === DOMESTIC_VISIBILITY_ENGINE_KEYS.length) ? (
+                  <line
+                    x1={polar(R + 2, deg).x}
+                    y1={polar(R + 2, deg).y}
+                    x2={polar(R + 8, deg).x}
+                    y2={polar(R + 8, deg).y}
+                    stroke={GM.fg.f3}
+                    strokeWidth={1}
+                  />
+                ) : null}
+                {!isEmpty ? (
+                  <text
+                    x={labelPos.x}
+                    y={labelPos.y}
+                    textAnchor={anchor}
+                    dominantBaseline="middle"
+                    fontSize={12}
+                    fontWeight={sel ? 600 : 400}
+                    fill={
+                      sel
+                        ? GM.fg.f1
+                        : failedOnly
+                          ? GM.status.danger
+                          : eng.domestic
+                            ? GM.fg.f2
+                            : GM.fg.f3
+                    }
+                  >
+                    {failedOnly ? `${dialLabel}（失败）` : dialLabel}
+                  </text>
+                ) : null}
+              </g>
+            );
+          },
+        )}
         {!isEmpty ? (
           <>
             {nodes.some((n) => n.mentioned > 0) ? (
@@ -352,8 +372,19 @@ export function SonarDial(p: SonarDialProps): JSX.Element {
           <div className="gm-sonar-tooltip-title">{hovered.eng.label}</div>
           <div>
             提及率：
-            <span className="gm-num">{hovered.hasData ? formatPct(hovered.visPct) : '—'}</span>
+            <span className="gm-num">
+              {hovered.hasData
+                ? formatPct(hovered.visPct)
+                : hovered.failedOnly
+                  ? '采集失败（无有效数据）'
+                  : '无有效数据'}
+            </span>
           </div>
+          {hovered.failedChecks > 0 ? (
+            <div>
+              采集失败：<span className="gm-num">{hovered.failedChecks}</span> 次
+            </div>
+          ) : null}
           {hovered.hasData && typeof hovered.top1RatePct === 'number' ? (
             <div>
               Top-1 首推率：
@@ -419,10 +450,14 @@ export function SonarDial(p: SonarDialProps): JSX.Element {
               mrrScore,
               avgPos,
               hasData,
+              failedChecks,
+              failedOnly,
             }) => (
               <tr key={eng.key}>
                 <td>{eng.label}</td>
-                <td>{hasData ? formatPct(visPct) : '—'}</td>
+                <td>
+                  {hasData ? formatPct(visPct) : failedOnly ? `采集失败（${failedChecks}）` : '—'}
+                </td>
                 <td>{hasData && typeof top1RatePct === 'number' ? formatPct(top1RatePct) : '—'}</td>
                 <td>{hasData && typeof top3RatePct === 'number' ? formatPct(top3RatePct) : '—'}</td>
                 <td>{hasData && typeof mrrScore === 'number' ? mrrScore.toFixed(1) : '—'}</td>
@@ -434,11 +469,16 @@ export function SonarDial(p: SonarDialProps): JSX.Element {
           )}
         </tbody>
       </table>
-      {offlineEntries.length > 0 ? (
+      {offlineEntries.length > 0 || failedOnlyNodes.length > 0 ? (
         <div className="gm-sonar-offline-legend" data-testid="sonar-offline-engines">
           {offlineEntries.map((eng) => (
             <span key={eng.key} className="gm-sonar-offline-pill">
               {SHORT_LABELS[eng.key] ?? eng.label} · 暂未上线
+            </span>
+          ))}
+          {failedOnlyNodes.map(({ eng, failedChecks }) => (
+            <span key={`failed-${eng.key}`} className="gm-sonar-offline-pill">
+              {SHORT_LABELS[eng.key] ?? eng.label} · 采集失败（{failedChecks}）无有效数据
             </span>
           ))}
         </div>

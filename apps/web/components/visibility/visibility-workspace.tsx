@@ -276,6 +276,21 @@ export function VisibilityWorkspace(): JSX.Element {
     syncUrlParams({ tab: 'runs', runId, observationId });
   };
 
+  const userPickedTraceRunRef = useRef(false);
+
+  // In "信源拓扑" tab, auto-select the latest run with successful observations (doneCount > 0)
+  // so a newly queued 0/50 run does not turn the topology graph into a misleading empty state (#506).
+  useEffect(() => {
+    if (activeTab !== 'citations' || userPickedTraceRunRef.current) return;
+    if (runs.runs.length === 0) return;
+    const currentRun = runs.runs.find((r) => r.id === runs.activeRunId);
+    if (currentRun && currentRun.doneCount > 0) return;
+    const bestTraceRun = runs.runs.find((r) => r.doneCount > 0);
+    if (bestTraceRun && bestTraceRun.id !== runs.activeRunId) {
+      runs.handleSelectRun(bestTraceRun.id);
+    }
+  }, [activeTab, runs]);
+
   const handleJumpToRunsCreate = () => {
     setActiveTab('runs');
     syncUrlParams({ tab: 'runs' });
@@ -286,18 +301,30 @@ export function VisibilityWorkspace(): JSX.Element {
     }
   };
 
+  const brandProductLines = useMemo(
+    () => (state.productLinesBrandId === activeBrandId ? state.productLines : []),
+    [activeBrandId, state.productLines, state.productLinesBrandId],
+  );
+
   const configuredCompetitorNames = useMemo(() => {
-    if (activeProductLine) {
-      const lineComps = readProductLineMarketCompetitors(
-        activeProductLine.competitorsJson,
-        activeMarket,
-      );
-      if (lineComps.length > 0) {
-        return lineComps.map((c) => c.name);
+    const names = new Set<string>();
+    const addComp = (comp: { name: string; aliases?: readonly string[] }) => {
+      if (comp.name?.trim()) names.add(comp.name.trim());
+      for (const alias of comp.aliases ?? []) {
+        if (alias?.trim()) names.add(alias.trim());
+      }
+    };
+    for (const comp of activeBrandMarket?.competitors ?? []) {
+      addComp(comp);
+    }
+    for (const line of brandProductLines) {
+      const lineComps = readProductLineMarketCompetitors(line.competitorsJson, activeMarket);
+      for (const comp of lineComps) {
+        addComp(comp);
       }
     }
-    return (activeBrandMarket?.competitors ?? []).map((c) => c.name);
-  }, [activeBrandMarket?.competitors, activeMarket, activeProductLine]);
+    return [...names];
+  }, [activeBrandMarket?.competitors, activeMarket, brandProductLines]);
 
   const handleAddDiscoveredCompetitor = useCallback(
     async (rawName: string) => {
@@ -453,7 +480,6 @@ export function VisibilityWorkspace(): JSX.Element {
   );
 
   const activeMarketEngines = filterEnginesForMarket(telemetry.engines, activeMarket);
-  const brandProductLines = state.productLinesBrandId === activeBrandId ? state.productLines : [];
 
   const tabItems = [
     {
@@ -476,16 +502,18 @@ export function VisibilityWorkspace(): JSX.Element {
           }
           onSelectEngine={telemetry.handleSelectEngine}
           onInspectRuns={(engine) => {
-            runs.setObsEngineFilter(engine ?? '');
             setActiveTab('runs');
             const targetRun =
-              runs.runs.find((r) => r.status === 'COMPLETED') ??
-              runs.runs.find((r) => r.status === 'PARTIAL') ??
+              runs.runs.find((r) => r.status === 'COMPLETED' && r.doneCount > 0) ??
+              runs.runs.find((r) => r.status === 'PARTIAL' && r.doneCount > 0) ??
+              runs.runs.find((r) => r.doneCount > 0) ??
               runs.runs[0];
             if (targetRun) {
-              runs.setActiveRunState({ id: targetRun.id, contextKey: currentContextKey });
-              syncUrlParams({ tab: 'runs', runId: targetRun.id });
+              runs.handleSelectRun(targetRun.id);
+              runs.setObsEngineFilter(engine ?? '');
+              syncUrlParams({ tab: 'runs', runId: targetRun.id, observationId: null });
             } else {
+              runs.setObsEngineFilter(engine ?? '');
               syncUrlParams({ tab: 'runs' });
             }
           }}
@@ -613,6 +641,7 @@ export function VisibilityWorkspace(): JSX.Element {
           onSelectRun={runs.handleSelectRun}
           onPauseRun={(run) => void runs.handlePauseRun(run)}
           onResumeRun={(run) => void runs.handleResumeRun(run)}
+          onRetryRun={(run, input) => void runs.handleRetryRun(run, input)}
           onCancelRun={runs.handleCancelRun}
           onDeleteRun={runs.handleDeleteRun}
           actionLoadingRunId={runs.actionLoadingRunId}
@@ -690,8 +719,13 @@ export function VisibilityWorkspace(): JSX.Element {
           productLines={brandProductLines}
           activeMarket={activeMarket}
           traceRunId={runs.activeRunId}
-          onTraceRunChange={runs.handleSelectRun}
-          traceObservations={runs.activeRunDetail?.observations ?? []}
+          onTraceRunChange={(runId) => {
+            userPickedTraceRunRef.current = true;
+            runs.handleSelectRun(runId);
+          }}
+          traceObservations={
+            runs.activeRunDetail?.id === runs.activeRunId ? runs.activeRunDetail.observations : []
+          }
           traceLoading={runs.runDetailLoading}
           onInspectObservationInRunsTab={() => {
             setActiveTab('runs');

@@ -65,7 +65,7 @@ export const PRISMA_BASE_ALLOWLIST: Readonly<Record<string, PrismaBaseAllowance>
   'visibility/visibility-run-lifecycle.service.ts': {
     category: 'billing',
     direct: 0,
-    txOrRaw: 2,
+    txOrRaw: 3,
   },
-  'visibility/visibility-run.runner.ts': { category: 'worker', direct: 5, txOrRaw: 4 },
+  'visibility/visibility-run.runner.ts': { category: 'worker', direct: 5, txOrRaw: 6 },
 };

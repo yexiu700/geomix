@@ -459,4 +459,66 @@ describe('VisibilityEngineHealthService', () => {
     expect(cn.hiddenCount).toBe(0);
     expect(cn.engines).toHaveLength(4);
   });
+
+  it('trips passive breaker on consecutive remote CONTRACT 4xx failures and keeps tripped state across static /v1/engines refresh (#504)', async () => {
+    let nowMs = 1_700_000_000_000;
+    const transport: HttpTransport = async () =>
+      makeJsonResponse(200, {
+        status: 'ok',
+        engines: [
+          { key: 'chatgpt', configured: true, status: 'ready' },
+          { key: 'claude', configured: true, status: 'ready' },
+          { key: 'gemini', configured: true, status: 'ready' },
+        ],
+      });
+    const store = makeMemoryStore();
+    const svc = VisibilityEngineHealthService.fromEnv(
+      {
+        VISIBILITY_COLLECTOR: 'remote_scraper',
+        VISIBILITY_REMOTE_URL: 'https://scraper.example.com/v1/collect',
+        VISIBILITY_HEALTH_REFRESH_MS: '300000',
+      },
+      { resolver: publicResolver, transport, store, now: () => nowMs },
+    );
+
+    await svc.refreshHealth();
+    expect(await svc.getUnavailableEngines(['claude'])).toEqual([]);
+
+    // Local validation CONTRACT error must NOT trip the circuit breaker
+    await svc.recordObservationFailure(
+      'claude',
+      new ProviderError(PROVIDER_KIND.CONTRACT, 'prompt invalid', 'prompt_text'),
+    );
+    await svc.recordObservationFailure(
+      'claude',
+      new ProviderError(PROVIDER_KIND.CONTRACT, 'prompt invalid', 'prompt_text'),
+    );
+    expect(await svc.getUnavailableEngines(['claude'])).toEqual([]);
+
+    // 2 consecutive remote HTTP 4xx CONTRACT status failures trip the breaker
+    const remote4xx = new ProviderError(
+      PROVIDER_KIND.CONTRACT,
+      '远端采集服务返回了异常状态码',
+      'status',
+    );
+    await svc.recordObservationFailure('claude', remote4xx);
+    await svc.recordObservationFailure('claude', remote4xx);
+    expect(await svc.getUnavailableEngines(['claude'])).toEqual(['claude']);
+
+    // Static /v1/engines refresh within cooldown MUST NOT clobber runtime circuit trip
+    nowMs += 60_000;
+    const refreshed = await svc.refreshHealth();
+    const claudeItem = refreshed.engines.find((e) => e.key === 'claude');
+    expect(claudeItem).toMatchObject({
+      available: false,
+      status: 'offline',
+      defaultChecked: false,
+      unavailableReason: '近期连续采集失败，已熔断暂停',
+    });
+
+    // A single real collection success immediately clears the circuit breaker
+    nowMs += 1_000;
+    await svc.recordObservationSuccess('claude');
+    expect(await svc.getUnavailableEngines(['claude'])).toEqual([]);
+  });
 });

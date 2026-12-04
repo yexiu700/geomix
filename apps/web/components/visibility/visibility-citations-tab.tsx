@@ -425,7 +425,7 @@ export function VisibilityCitationsTab({
         title: '引擎',
         dataIndex: 'engines',
         key: 'engines',
-        width: 126,
+        width: 176,
         render: (engines) => <EngineChipList engines={engines} max={2} />,
       },
       {

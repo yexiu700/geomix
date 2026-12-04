@@ -154,8 +154,10 @@ export function useVisibilityTelemetry({
         if (ctrl.signal.aborted || seq !== contextSeqRef.current) return;
         const scoped = filterEnginesForMarket(res.engines, market);
         setEngines(scoped);
-        // Pre-check ONLY online healthy engines for the active market
-        setCheckedEngines(scoped.filter((e) => e.available).map((e) => e.key));
+        // Pre-check ONLY online healthy engines allowed for default selection
+        setCheckedEngines(
+          scoped.filter((e) => e.available && e.defaultChecked !== false).map((e) => e.key),
+        );
       } catch (err) {
         if (ctrl.signal.aborted || isAbortError(err) || seq !== contextSeqRef.current) return;
         setEnginesError(extractErrorMessage(err, '加载 AI 引擎列表失败'));

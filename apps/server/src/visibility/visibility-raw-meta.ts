@@ -1,11 +1,14 @@
 import {
   cleanShoppingCardTitle,
   classifyCitationSource,
+  collapseDiscoveredCompetitorModels,
   extractGoogleShoppingCardInfo,
   isNoiseCitationUrl,
   isPrivateOrReservedHostLiteral,
   isVisibilitySentiment,
+  normalizeShoppingTitleKey,
   normalizeVisibilityDomain,
+  sanitizeDiscoveredCompetitorName,
   type CitationSourceKind,
   type DiscoveredCompetitorHit,
 } from '@geomix/shared';
@@ -88,11 +91,18 @@ export function extractShoppingCardsFromCitations(
   rawItems: ReadonlyArray<{ url: string; title?: string | null }>,
 ): RawMetaShoppingCard[] {
   const byKey = new Map<string, RawMetaShoppingCard>();
+  const keyByTitle = new Map<string, string>();
   for (const item of rawItems) {
     const info = extractGoogleShoppingCardInfo(item.url);
     if (!info) continue;
     const cleanedTitle = cleanOptionalText(cleanShoppingCardTitle(item.title), 200);
-    const existing = byKey.get(info.productKey);
+    const titleKey = normalizeShoppingTitleKey(cleanedTitle);
+    const existingKey = byKey.has(info.productKey)
+      ? info.productKey
+      : titleKey
+        ? keyByTitle.get(titleKey)
+        : undefined;
+    const existing = existingKey ? byKey.get(existingKey) : undefined;
     if (existing) {
       existing.rawAppearances += 1;
       if (!existing.title && cleanedTitle) {
@@ -112,6 +122,9 @@ export function extractShoppingCardsFromCitations(
       url: info.url,
       rawAppearances: 1,
     });
+    if (titleKey && !keyByTitle.has(titleKey)) {
+      keyByTitle.set(titleKey, info.productKey);
+    }
   }
   return [...byKey.values()];
 }
@@ -119,6 +132,7 @@ export function extractShoppingCardsFromCitations(
 function sanitizeShoppingCardsArray(raw: unknown): RawMetaShoppingCard[] {
   if (!Array.isArray(raw)) return [];
   const byKey = new Map<string, RawMetaShoppingCard>();
+  const keyByTitle = new Map<string, string>();
   const limit = Math.min(raw.length, MAX_SHOPPING_CARDS_PER_OBSERVATION * 3);
   for (let i = 0; i < limit; i += 1) {
     const item: unknown = raw[i];
@@ -143,8 +157,14 @@ function sanitizeShoppingCardsArray(raw: unknown): RawMetaShoppingCard[] {
     );
     const query = cleanOptionalText(item.query, 160) ?? parsed.query;
     const appearances = Math.min(100, parsePositiveInt(item.rawAppearances) ?? 1);
+    const titleKey = normalizeShoppingTitleKey(title);
 
-    const existing = byKey.get(productKey);
+    const existingKey = byKey.has(productKey)
+      ? productKey
+      : titleKey
+        ? keyByTitle.get(titleKey)
+        : undefined;
+    const existing = existingKey ? byKey.get(existingKey) : undefined;
     if (existing) {
       existing.rawAppearances = Math.min(100, existing.rawAppearances + appearances);
       if (!existing.title && title) existing.title = title;
@@ -160,6 +180,9 @@ function sanitizeShoppingCardsArray(raw: unknown): RawMetaShoppingCard[] {
       url: parsed.url,
       rawAppearances: appearances,
     });
+    if (titleKey && !keyByTitle.has(titleKey)) {
+      keyByTitle.set(titleKey, productKey);
+    }
   }
   return [...byKey.values()];
 }
@@ -171,30 +194,31 @@ export function readShoppingCardsFromRawMeta(rawMeta: unknown): RawMetaShoppingC
 
 function sanitizeDiscoveredCompetitorsArray(raw: unknown): DiscoveredCompetitorHit[] {
   if (!Array.isArray(raw)) return [];
-  const seen = new Set<string>();
-  const out: DiscoveredCompetitorHit[] = [];
-  const limit = Math.min(raw.length, MAX_DISCOVERED_COMPETITORS_PER_OBSERVATION * 2);
+  const candidates: DiscoveredCompetitorHit[] = [];
+  const limit = Math.min(raw.length, MAX_DISCOVERED_COMPETITORS_PER_OBSERVATION * 3);
   for (let i = 0; i < limit; i += 1) {
     const item: unknown = raw[i];
     if (!isPlainRecord(item)) continue;
-    const name = cleanOptionalText(item.name, 60);
-    if (!name) continue;
-    const key = name.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const rawName = cleanOptionalText(item.name, 80);
+    if (!rawName) continue;
+    const cleanedName = sanitizeDiscoveredCompetitorName(rawName);
+    if (!cleanedName) continue;
     const position = parsePositiveInt(item.position);
     const sentiment =
       typeof item.sentiment === 'string' && isVisibilitySentiment(item.sentiment)
         ? item.sentiment
         : null;
-    out.push({
-      name,
+    candidates.push({
+      name: cleanedName,
       position: position !== null ? Math.min(50, position) : null,
       sentiment,
     });
-    if (out.length >= MAX_DISCOVERED_COMPETITORS_PER_OBSERVATION) break;
   }
-  return out;
+  return collapseDiscoveredCompetitorModels(
+    candidates,
+    undefined,
+    MAX_DISCOVERED_COMPETITORS_PER_OBSERVATION,
+  );
 }
 
 export function readDiscoveredCompetitorsFromRawMeta(rawMeta: unknown): DiscoveredCompetitorHit[] {
@@ -245,6 +269,14 @@ export function sanitizeObservationRawMeta(rawMeta: unknown): Record<string, unk
       rawMeta.latencyMs >= 0
     ) {
       out.latencyMs = Math.min(3_600_000, Math.round(rawMeta.latencyMs));
+    }
+
+    if (
+      typeof rawMeta.retryCount === 'number' &&
+      Number.isInteger(rawMeta.retryCount) &&
+      rawMeta.retryCount > 0
+    ) {
+      out.retryCount = Math.min(100, rawMeta.retryCount);
     }
 
     const shoppingCards = sanitizeShoppingCardsArray(rawMeta.shoppingCards);

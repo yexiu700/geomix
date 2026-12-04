@@ -41,6 +41,10 @@ export {
   quoteVisibilityRunPoints,
   formatVisibilityRunSubmitLabel,
   VISIBILITY_ENGINE_HEALTH_STATUSES,
+  VISIBILITY_OBSERVATION_ERROR_CODES,
+  VISIBILITY_OBSERVATION_ERROR_LABELS,
+  isVisibilityObservationErrorCode,
+  inferVisibilityObservationErrorCode,
   formatVisibilityEngineDisplayLabel,
 } from './visibility-constants';
 
@@ -61,6 +65,7 @@ export type {
   DiscoveredCompetitorHit,
   SubjectMentionOptions,
   VisibilityNoAnswerReason,
+  VisibilityObservationErrorCode,
   NoAiOverviewDetectInput,
   VisibilityEngineHealthStatus,
   VisibilityEngineAvailabilityItem,
@@ -109,6 +114,7 @@ export {
   visibilityRunCreateSchema,
   visibilityRunV2CreateSchema,
   visibilityRunBulkDeleteSchema,
+  visibilityRunRetrySchema,
   importQuestionsInputSchema,
 } from './visibility-schemas';
 
@@ -122,6 +128,8 @@ export type {
   VisibilityRunCreateInput,
   VisibilityRunV2CreateInput,
   ParsedVisibilityRunV2CreateInput,
+  VisibilityRunRetryInput,
+  ParsedVisibilityRunRetryInput,
   VisibilityCitationRecord,
   VisibilityObservationRecord,
   VisibilityRunRecord,

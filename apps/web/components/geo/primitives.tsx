@@ -140,9 +140,9 @@ export function EngineChip(p: { engine: string }): JSX.Element {
   const label = entry ? S.VISIBILITY_ENGINE_LABELS[entry.key] : p.engine;
   const dotCls = `gm-engine-dot ${entry?.domestic ? 'gm-engine-dot-domestic' : 'gm-engine-dot-overseas'}`;
   return (
-    <span className="gm-engine-chip">
+    <span className="gm-engine-chip" title={label}>
       <span className={dotCls} aria-hidden="true" />
-      <span>{label}</span>
+      <span className="gm-engine-chip-label">{label}</span>
     </span>
   );
 }

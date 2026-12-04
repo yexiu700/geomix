@@ -301,10 +301,34 @@ export function readProductLineMarketCompetitors(
   const rawList = (rawMap as Record<string, unknown>)[market];
   if (!Array.isArray(rawList)) return [];
   const out: BrandCompetitor[] = [];
+  const seen = new Set<string>();
   for (const item of rawList) {
     const parsed = brandCompetitorSchema.safeParse(item);
     if (parsed.success) {
-      out.push(parsed.data);
+      const key = parsed.data.name.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(parsed.data);
+      }
+    } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const rec = item as Record<string, unknown>;
+      const name = typeof rec.name === 'string' ? rec.name.replace(/\s+/g, ' ').trim() : '';
+      if (name && !seen.has(name.toLowerCase())) {
+        const aliases = Array.isArray(rec.aliases)
+          ? rec.aliases
+              .filter((a): a is string => typeof a === 'string')
+              .map((a) => a.replace(/\s+/g, ' ').trim())
+              .filter(Boolean)
+          : [];
+        const domains = Array.isArray(rec.domains)
+          ? rec.domains
+              .filter((d): d is string => typeof d === 'string')
+              .map((d) => d.trim().toLowerCase())
+              .filter(Boolean)
+          : [];
+        seen.add(name.toLowerCase());
+        out.push({ name, aliases, domains });
+      }
     }
     if (out.length >= BRAND_MAX_COMPETITORS) break;
   }

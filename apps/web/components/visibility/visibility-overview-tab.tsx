@@ -129,6 +129,32 @@ export type VisibilityOverviewTabProps = {
   nearMissSlot?: ReactNode;
 };
 
+/**
+ * 最大余数法（Largest Remainder / Hamilton Method）：
+ * 确保非零情感分布的整数百分比之和严格等于 100%（#505）。
+ */
+export function allocateIntegerPercentages(counts: readonly number[]): number[] {
+  const safe = counts.map((c) => (Number.isFinite(c) && c > 0 ? c : 0));
+  const total = safe.reduce((acc, v) => acc + v, 0);
+  if (total <= 0) return safe.map(() => 0);
+
+  const exact = safe.map((c) => (c / total) * 100);
+  const floors = exact.map((v) => Math.floor(v));
+  let remainder = 100 - floors.reduce((acc, v) => acc + v, 0);
+
+  const order = safe
+    .map((count, idx) => ({ idx, count, frac: (exact[idx] ?? 0) - (floors[idx] ?? 0) }))
+    .filter((item) => item.count > 0)
+    .sort((a, b) => b.frac - a.frac || b.count - a.count || a.idx - b.idx);
+
+  for (let i = 0; i < order.length && remainder > 0; i += 1) {
+    const idx = order[i]!.idx;
+    floors[idx] = (floors[idx] ?? 0) + 1;
+    remainder -= 1;
+  }
+  return floors;
+}
+
 export function VisibilityOverviewTab({
   activeMarket,
   days,
@@ -218,14 +244,23 @@ export function VisibilityOverviewTab({
   const hasSimulatedObservations = Boolean(metrics?.hasSimulatedObservations);
 
   const rankEngineRows = (overview?.byEngine ?? [])
-    .filter((item) => item.completedChecks > 0)
+    .filter(
+      (item) =>
+        item.completedChecks > 0 ||
+        (item.failedChecks ?? 0) > 0 ||
+        (item.noAiOverviewChecks ?? 0) > 0,
+    )
     .slice()
-    .sort(
-      (a, b) =>
+    .sort((a, b) => {
+      const aHas = a.completedChecks > 0 ? 1 : 0;
+      const bHas = b.completedChecks > 0 ? 1 : 0;
+      if (aHas !== bHas) return bHas - aHas;
+      return (
         (b.mrrScore ?? -1) - (a.mrrScore ?? -1) ||
         (b.top1RatePct ?? -1) - (a.top1RatePct ?? -1) ||
-        b.visibilityPct - a.visibilityPct,
-    );
+        b.visibilityPct - a.visibilityPct
+      );
+    });
   const rankProductLineRows = (overview?.byProductLine ?? []).filter(
     (item) => item.completedChecks > 0,
   );
@@ -622,19 +657,23 @@ export function VisibilityOverviewTab({
                   })}
                 </div>
                 <div className="gm-sentiment-legend">
-                  {VISIBILITY_SENTIMENTS.map((sKey: VisibilitySentiment) => {
-                    const count = sentiment[sKey];
-                    const pct = sentimentTotal > 0 ? (count / sentimentTotal) * 100 : 0;
-                    return (
-                      <div key={sKey} className="gm-vis-sentiment-item">
-                        <span className={`gm-vis-sentiment-dot gm-vis-sentiment-dot--${sKey}`} />
-                        <span>{VISIBILITY_SENTIMENT_LABELS[sKey]}</span>
-                        <span className="gm-num gm-vis-sentiment-num">
-                          {count}（{pct.toFixed(0)}%）
-                        </span>
-                      </div>
-                    );
-                  })}
+                  {(() => {
+                    const counts = VISIBILITY_SENTIMENTS.map((k) => sentiment[k]);
+                    const roundedPcts = allocateIntegerPercentages(counts);
+                    return VISIBILITY_SENTIMENTS.map((sKey: VisibilitySentiment, idx: number) => {
+                      const count = sentiment[sKey];
+                      const pctInt = roundedPcts[idx] ?? 0;
+                      return (
+                        <div key={sKey} className="gm-vis-sentiment-item">
+                          <span className={`gm-vis-sentiment-dot gm-vis-sentiment-dot--${sKey}`} />
+                          <span>{VISIBILITY_SENTIMENT_LABELS[sKey]}</span>
+                          <span className="gm-num gm-vis-sentiment-num">
+                            {count}（{pctInt}%）
+                          </span>
+                        </div>
+                      );
+                    });
+                  })()}
                 </div>
               </div>
             )}
@@ -682,6 +721,9 @@ export function VisibilityOverviewTab({
                     <tbody>
                       {rankEngineRows.map((row) => {
                         const isSelected = selectedEngine === row.engine;
+                        const hasValidData = row.completedChecks > 0;
+                        const failedCount = row.failedChecks ?? 0;
+                        const noAioCount = row.noAiOverviewChecks ?? 0;
                         return (
                           <tr
                             key={row.engine}
@@ -694,23 +736,33 @@ export function VisibilityOverviewTab({
                               />
                             </td>
                             <td className="gm-num gm-vis-rank-num">
-                              {formatPct(row.visibilityPct)}
+                              {hasValidData
+                                ? formatPct(row.visibilityPct)
+                                : failedCount > 0
+                                  ? `采集失败（${failedCount}）`
+                                  : noAioCount > 0
+                                    ? '未触发 AIO'
+                                    : '无有效数据'}
                             </td>
                             <td className="gm-num gm-vis-rank-num gm-vis-rank-top1">
-                              {typeof row.top1RatePct === 'number'
+                              {hasValidData && typeof row.top1RatePct === 'number'
                                 ? formatPct(row.top1RatePct)
                                 : '—'}
                             </td>
                             <td className="gm-num gm-vis-rank-num">
-                              {typeof row.top3RatePct === 'number'
+                              {hasValidData && typeof row.top3RatePct === 'number'
                                 ? formatPct(row.top3RatePct)
                                 : '—'}
                             </td>
                             <td className="gm-num gm-vis-rank-num gm-vis-rank-mrr">
-                              {typeof row.mrrScore === 'number' ? row.mrrScore.toFixed(1) : '—'}
+                              {hasValidData && typeof row.mrrScore === 'number'
+                                ? row.mrrScore.toFixed(1)
+                                : '—'}
                             </td>
                             <td className="gm-num gm-vis-rank-num">
-                              {row.avgPosition !== null ? `#${row.avgPosition.toFixed(1)}` : '—'}
+                              {hasValidData && row.avgPosition !== null
+                                ? `#${row.avgPosition.toFixed(1)}`
+                                : '—'}
                             </td>
                           </tr>
                         );

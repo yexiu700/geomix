@@ -594,6 +594,29 @@ const SHARED_HOSTING_ROOT_DOMAINS = new Set([
   'linktr.ee',
   'google.com',
   'googleapis.com',
+  'example.com',
+  'example.org',
+  'example.net',
+  'e2e.example',
+]);
+
+const DISTINCT_PLATFORM_SUBDOMAINS = new Set([
+  'baike.baidu.com',
+  'baijiahao.baidu.com',
+  'tieba.baidu.com',
+  'zhidao.baidu.com',
+  'wenku.baidu.com',
+  'mp.weixin.qq.com',
+  'news.qq.com',
+  'youpin.mi.com',
+  'news.ycombinator.com',
+  'play.google.com',
+  'chromewebstore.google.com',
+  'support.google.com',
+  'books.google.com',
+  'scholar.google.com',
+  'cloud.google.com',
+  'developers.google.com',
 ]);
 
 function extractRegistrableRootDomain(normalizedDomain: string): string {
@@ -606,6 +629,22 @@ function extractRegistrableRootDomain(normalizedDomain: string): string {
     return parts.slice(-3).join('.');
   }
   return lastTwo;
+}
+
+/**
+ * 将同源子域归并到主域名/eTLD+1（#506）：
+ * - `global.example.com` / `us.retailer.com` / `support.competitor.com` 归并到 `example.com` / `retailer.com` / `competitor.com`；
+ * - 保留多租户托管平台（`*.myshopify.com`、`*.github.io`、`*.substack.com` 等）与具备独立生态语义的平台子域（`baike.baidu.com`、`mp.weixin.qq.com` 等）。
+ */
+export function normalizeGroupedVisibilityDomain(urlOrDomain: string): string {
+  const normalized = normalizeVisibilityDomain(urlOrDomain);
+  if (!normalized) return '';
+  if (IPV4_DOTTED.test(normalized)) return normalized;
+  if (DISTINCT_PLATFORM_SUBDOMAINS.has(normalized)) return normalized;
+  const root = extractRegistrableRootDomain(normalized);
+  if (!root) return normalized;
+  if (SHARED_HOSTING_ROOT_DOMAINS.has(root)) return normalized;
+  return root;
 }
 
 /**

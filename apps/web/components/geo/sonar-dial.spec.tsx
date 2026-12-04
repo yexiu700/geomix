@@ -431,4 +431,56 @@ describe('SonarDial', () => {
     expect(legend.textContent).toContain('通义千问 · 暂未上线');
     expect(legend.textContent).toContain('腾讯元宝 · 暂未上线');
   });
+
+  it('annotates failed-only engines as 采集失败 instead of 0% visibility (#504)', () => {
+    render(
+      <SonarDial
+        market="GLOBAL"
+        byEngine={[
+          {
+            engine: 'chatgpt',
+            completedChecks: 10,
+            mentionedChecks: 6,
+            visibilityPct: 60,
+            avgPosition: 1.5,
+          },
+          {
+            engine: 'perplexity',
+            completedChecks: 10,
+            mentionedChecks: 5,
+            visibilityPct: 50,
+            avgPosition: 2.0,
+          },
+          {
+            engine: 'claude',
+            completedChecks: 10,
+            mentionedChecks: 4,
+            visibilityPct: 40,
+            avgPosition: 2.5,
+          },
+          {
+            engine: 'gemini',
+            completedChecks: 0,
+            mentionedChecks: 0,
+            visibilityPct: 0,
+            avgPosition: null,
+            failedChecks: 9,
+          },
+          {
+            engine: 'google_aio',
+            completedChecks: 10,
+            mentionedChecks: 3,
+            visibilityPct: 30,
+            avgPosition: 3.0,
+          },
+        ]}
+        overallPct={45}
+        onSelectEngine={vi.fn()}
+      />,
+    );
+
+    const legend = screen.getByTestId('sonar-offline-engines');
+    expect(legend.textContent).toContain('Gemini · 采集失败（9）无有效数据');
+    expect(screen.getByText('采集失败（9）')).toBeTruthy();
+  });
 });

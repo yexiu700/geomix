@@ -15,6 +15,7 @@ import {
   type VisibilityOverviewResponse,
   type VisibilityRunDetailRecord,
   type VisibilityRunListResponse,
+  type VisibilityRunRetryInput,
   type VisibilityRunV2CreateInput,
 } from '@geomix/shared';
 import { authorizedV2Request } from './api';
@@ -213,6 +214,30 @@ export function cancelVisibilityRun(
     buildBrandVisPath(brandId, `/runs/${encodeURIComponent(runId)}/cancel`, query),
     {
       method: 'POST',
+      storage: options?.storage,
+      signal: options?.signal,
+    },
+  );
+}
+
+export function retryVisibilityRun(
+  brandId: string,
+  runId: string,
+  market: GeoMarket,
+  input?: VisibilityRunRetryInput,
+  options?: VisibilityClientOptions & { idempotencyKey?: string },
+): Promise<VisibilityRunDetailRecord> {
+  const query = new URLSearchParams({ market });
+  const headers: Record<string, string> = {};
+  if (options?.idempotencyKey) {
+    headers['Idempotency-Key'] = options.idempotencyKey;
+  }
+  return authorizedV2Request<VisibilityRunDetailRecord>(
+    buildBrandVisPath(brandId, `/runs/${encodeURIComponent(runId)}/retry`, query),
+    {
+      method: 'POST',
+      body: input ?? {},
+      headers,
       storage: options?.storage,
       signal: options?.signal,
     },

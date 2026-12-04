@@ -21,6 +21,7 @@ import type { VariantJobData, VariantJobEnqueuer } from '../distribution/variant
 import type { GeoBatchEnqueuer, GeoBatchJobData } from '../studio/geo-batch.runner';
 import type {
   VisibilityCheckJobData,
+  VisibilityEnqueueOptions,
   VisibilityRunEnqueuer,
 } from '../visibility/visibility-run.runner';
 import type { DriverJob, JobEnqueuer } from './job-enqueuer';
@@ -91,14 +92,28 @@ export class QueueProducer
     );
   }
 
-  async enqueueVisibilityRun(data: VisibilityCheckJobData): Promise<void> {
+  async enqueueVisibilityRun(
+    data: VisibilityCheckJobData,
+    options?: VisibilityEnqueueOptions,
+  ): Promise<void> {
     await this.connect();
     const queue = await this.queue('visibility-check');
+    const suffix = options?.dedupeSuffix?.trim();
+    const jobId = suffix
+      ? `visibility-run-${data.runId}-${suffix}`
+      : `visibility-run-${data.runId}`;
+    const delayMs =
+      typeof options?.delayMs === 'number' &&
+      Number.isFinite(options.delayMs) &&
+      options.delayMs > 0
+        ? Math.floor(options.delayMs)
+        : 0;
     await queue.add(
       'visibility-check',
       { tenantId: data.tenantId, runId: data.runId },
       {
-        jobId: `visibility-run-${data.runId}`,
+        jobId,
+        ...(delayMs > 0 ? { delay: delayMs } : {}),
         attempts: this.config.unitAttempts + 1,
         backoff: { type: 'exponential', delay: this.config.backoffMs },
         removeOnComplete: true,

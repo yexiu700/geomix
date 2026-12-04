@@ -270,25 +270,215 @@ export function resolveStructuredSubjectRanks(
 }
 
 const GENERIC_DISCOVERED_HEADING_RE =
-  /^(?:summary|conclusion|verdict|final\s+verdict|pros|cons|pros\s+(?:&|and)\s+cons|faq|faqs|frequently\s+asked\s+questions|comparison|comparison\s+table|buying\s+guide|how\s+to\s+choose|methodology|introduction|intro|overview|final\s+thoughts|key\s+takeaways|price|pricing|features|specs|specifications|best\s+overall|runner[\s-]up|honorable\s+mentions?|alternatives?|recommendations?|top\s+picks?|our\s+pick|bottom\s+line|what\s+to\s+look\s+for|who\s+should\s+buy|总结|结论|最终结论|优缺点|对比|对比表|选购建议|选购指南|常见问题|价格|参数|规格|评测|综合评价|推荐理由|适用人群)$/iu;
+  /^(?:summary|conclusion|verdict|final\s+verdict|pros|cons|pros\s*(?:&|and|\/)\s*cons|faq|faqs|frequently\s+asked\s+questions|comparison|comparison\s+table|quick\s+comparison|buying\s+guide|buying\s+checklist|important\s+buying\s+checklist|how\s+to\s+choose|methodology|introduction|intro|overview|final\s+thoughts|key\s+takeaways|key\s+specs?|key\s+features?|standout\s+features?|trade[\s-]?offs?|price|pricing|features|specs|specifications|best\s+overall|best\s+for|best\s+value|best\s+budget(?:\s+\w+){0,3}|best\s+large(?:\s+\w+){0,3}|best\s+small(?:\s+\w+){0,3}|best\s+portable(?:\s+\w+){0,3}|best\s+gaming(?:\s+\w+){0,3}|best\s+premium(?:\s+\w+){0,3}|runner[\s-]up|honorable\s+mentions?|alternatives?|recommendations?|top\s+recommendations?|top\s+picks?|our\s+pick|my\s+recommendation|bottom\s+line|one\s+question|what\s+to\s+look\s+for|who\s+should\s+buy|current\s+retail\s+offers?|retail\s+offers?|preloading|how\s+preloading\s+works|总结|结论|最终结论|优缺点|对比|对比表|选购建议|选购指南|选购清单|常见问题|价格|参数|规格|核心参数|亮点|核心亮点|评测|综合评价|推荐理由|适用人群|适用场景|综合推荐|性价比推荐|预算推荐)$/iu;
 
-function cleanDiscoveredCandidateName(rawHeader: string): string | null {
-  const cleaned = rawHeader
+const NON_BRAND_PRICE_RE =
+  /(?:^|[\s(（])(?:US|CA|AU|UK|HK)?\s*(?:\$|¥|€|£)\s*\d|^\d+(?:[.,]\d+)?\s*(?:usd|eur|gbp|rmb|cny|%|hz|khz|mhz|gb|tb|mb|inch|in|"|''|mm|cm|kg|lb|lbs|w|wh|mah|nits|ms)\b/iu;
+
+const NON_BRAND_PRONOUN_OR_SENTENCE_RE =
+  /\b(?:i|i'd|i’d|i'm|i’m|i've|i’ve|my|we|we'd|we’d|our|you|you'll|you’ll|you're|you’re|your|yourself|they|their|here|there|which|where|when|why|whether)\b/iu;
+
+const NON_BRAND_PREFIX_PHRASE_RE =
+  /^(?:top\s+(?:picks?|choices?|options?|recommendations?|models?|alternatives?|brands?)|best\s+(?:for|overall|budget|value|large|small|compact|portable|gaming|premium|pick|choice|option|alternative|screen|monitor|frame|calendar|display|all[\s-]?around)|most\s+|important\s+|quick\s+|how\s+|what\s+|why\s+|when\s+|where\s+|who\s+|one\s+question|brands?\s+(?:to|i'd|i’d|worth|you)|current\s+retail|retail\s+offers?|buying\s+(?:guide|checklist|tips?)|shopping\s+(?:guide|checklist)|key\s+(?:specs?|features?|takeaways?|differences?|points?|pros?|cons?)|standout\s+|trade[\s-]?offs?|things?\s+to\s+|notes?\s+(?:on|about)|tips?\s+(?:for|on)|caveats?|warnings?|avoid\s+|check\s+|consider\s+|compare\s+|choose\s+|buy\s+|for\s+(?:most|gaming|travel|office|home|kids|grandparents|families|budget))/iu;
+
+const NON_BRAND_TABLE_COL_RE =
+  /^(?:brand|model|product|name|category|price|rating|score|screen|size|resolution|refresh\s+rate|brightness|panel|connectivity|ports?|storage|subscription|app|battery|weight|dimensions?|warranty|pros|cons|notes?|verdict|summary|best\s+for|standout\s+features?|key\s+specs?|trade[\s-]?offs?|why\s+it\s+wins?|why\s+buy|who\s+it'?s?\s+for)$/iu;
+
+const MODEL_SUFFIX_TOKEN_RE =
+  /^(?:pro|max|plus|lite|mini|ultra|air|se|fe|hd|fhd|qhd|uhd|2k|4k|5k|oled|ips|lcd|led|wifi|wi-fi|smart|digital|portable|touch|touchscreen|gaming|monitor|frame|calendar|display|screen|series|gen|edition|version|v\d+|\d+(?:\.\d+)?(?:"|''|in|inch|hz|k|p|gb|tb)?|[a-z]{1,3}\d[a-z0-9-]*|\d+[a-z][a-z0-9-]*)$/iu;
+
+/**
+ * 清洗并严格校验「新发现竞品」名称（#505）：
+ * 过滤转义价格、Markdown 章节标题、人称引导语、表格列名、泛分类/奖项标签与长句。
+ */
+export function sanitizeDiscoveredCompetitorName(rawHeader: string): string | null {
+  if (typeof rawHeader !== 'string') return null;
+  const unescaped = rawHeader
+    .replace(/\\([$¥€£&*_`[\]()#+.!-])/g, '$1')
     .replace(/\*\*|__|`/g, '')
+    .replace(/^#{1,6}\s*/, '')
     .replace(/^#?\d{1,2}[.)、:]?\s*/, '')
     .replace(/\s*\([^)]{0,80}\)\s*$/g, '')
     .replace(/\s*（[^）]{0,80}）\s*$/g, '')
     .replace(/\s*\[[^\]]{0,40}\]\s*$/g, '')
-    .replace(/\s*[-—–|]\s*(?:\$|¥|€|£)\s*\d[\d,.]*.*$/i, '')
-    .replace(/\s+(?:for|at|around|under)\s+(?:\$|¥|€|£)\d[\d,.]*.*$/i, '')
+    .replace(/\s*[-—–|]\s*(?:US|CA|AU|UK|HK)?\s*(?:\$|¥|€|£)\s*\d[\d,.]*.*$/i, '')
+    .replace(/\s+(?:for|at|around|under)\s+(?:\$|¥|€|£)\s*\d[\d,.]*.*$/i, '')
     .replace(/\s+/g, ' ')
     .trim();
 
-  if (!cleaned) return null;
-  if (cleaned.length < 2 || cleaned.length > 60) return null;
-  if (/^\d+(?:\.\d+)?$/.test(cleaned)) return null;
-  if (GENERIC_DISCOVERED_HEADING_RE.test(cleaned)) return null;
-  return cleaned;
+  if (!unescaped) return null;
+  if (unescaped.length < 2 || unescaped.length > 60) return null;
+  if (/^\d+(?:[.,]\d+)?$/.test(unescaped)) return null;
+  if (/[|?？!！;；]/.test(unescaped)) return null;
+  if (NON_BRAND_PRICE_RE.test(unescaped)) return null;
+  if (GENERIC_DISCOVERED_HEADING_RE.test(unescaped)) return null;
+  if (NON_BRAND_TABLE_COL_RE.test(unescaped)) return null;
+  if (NON_BRAND_PRONOUN_OR_SENTENCE_RE.test(unescaped)) return null;
+  if (NON_BRAND_PREFIX_PHRASE_RE.test(unescaped)) return null;
+
+  // Reject multi-word English sentences / clauses (>5 words)
+  const latinWords = unescaped.match(/[a-zA-Z0-9]+(?:['’-][a-zA-Z0-9]+)*/g) ?? [];
+  if (latinWords.length > 5) return null;
+
+  return unescaped;
+}
+
+function cleanDiscoveredCandidateName(rawHeader: string): string | null {
+  return sanitizeDiscoveredCompetitorName(rawHeader);
+}
+
+function tokenizeBrandName(name: string): string[] {
+  return name
+    .toLowerCase()
+    .replace(/["'’`()（）[\]【】]/g, ' ')
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/gu, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function isModelVariantOf(
+  shorterTokens: readonly string[],
+  longerTokens: readonly string[],
+): boolean {
+  if (shorterTokens.length === 0 || longerTokens.length <= shorterTokens.length) return false;
+  for (let i = 0; i < shorterTokens.length; i += 1) {
+    if (shorterTokens[i] !== longerTokens[i]) return false;
+  }
+  const tail = longerTokens.slice(shorterTokens.length);
+  if (shorterTokens.length >= 2) return true;
+  const root = shorterTokens[0] ?? '';
+  if (root.length < 2) return false;
+  return tail.every((tok) => MODEL_SUFFIX_TOKEN_RE.test(tok) || tok.length <= 4);
+}
+
+function sharedBrandRoot(aTokens: readonly string[], bTokens: readonly string[]): string | null {
+  if (aTokens.length < 2 || bTokens.length < 2) return null;
+  if (aTokens[0] !== bTokens[0]) return null;
+  const root = aTokens[0] ?? '';
+  if (root.length < 3 || !/^[a-z0-9\u4e00-\u9fff]+$/u.test(root)) return null;
+  const aTail = aTokens.slice(1);
+  const bTail = bTokens.slice(1);
+  const aLooksModel = aTail.every((tok) => MODEL_SUFFIX_TOKEN_RE.test(tok) || /\d/.test(tok));
+  const bLooksModel = bTail.every((tok) => MODEL_SUFFIX_TOKEN_RE.test(tok) || /\d/.test(tok));
+  return aLooksModel && bLooksModel ? root : null;
+}
+
+/**
+ * 统一清洗、排除已配置实体（主品牌/别名 + 全产品线竞品/别名），并将同品牌型号碎片折叠为品牌级实体（#505）。
+ */
+export function collapseDiscoveredCompetitorModels<
+  T extends {
+    name: string;
+    position: number | null;
+    sentiment?: 'positive' | 'neutral' | 'mixed' | 'negative' | null;
+  },
+>(items: readonly T[], excludeSubjects?: readonly TrackedSubject[], maxItems = 20): T[] {
+  const excludedMatchers = (excludeSubjects ?? []).map((subj) =>
+    collectSubjectTerms(subj).map((term) => wholeWordPattern(term)),
+  );
+  const isExcluded = (candidateName: string): boolean =>
+    excludedMatchers.some((patterns) =>
+      patterns.some((re) => {
+        re.lastIndex = 0;
+        return re.test(candidateName);
+      }),
+    );
+
+  type Entry = {
+    item: T;
+    tokens: string[];
+    order: number;
+  };
+  const valid: Entry[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const raw = items[i]!;
+    const cleaned = sanitizeDiscoveredCompetitorName(raw.name);
+    if (!cleaned || isExcluded(cleaned)) continue;
+    const tokens = tokenizeBrandName(cleaned);
+    if (tokens.length === 0) continue;
+    valid.push({
+      item: { ...raw, name: cleaned },
+      tokens,
+      order: i,
+    });
+  }
+
+  // Sort shorter token lists first so canonical brand names ("BrandX") absorb longer model variants ("BrandX 10.1\"")
+  const byTokenLen = [...valid].sort(
+    (a, b) =>
+      a.tokens.length - b.tokens.length ||
+      a.item.name.length - b.item.name.length ||
+      a.order - b.order,
+  );
+
+  const merged: Entry[] = [];
+  const mergeInto = (target: Entry, incoming: Entry) => {
+    const nextPos =
+      target.item.position === null
+        ? incoming.item.position
+        : incoming.item.position === null
+          ? target.item.position
+          : Math.min(target.item.position, incoming.item.position);
+    const nextSentiment =
+      target.item.sentiment && target.item.sentiment !== 'neutral'
+        ? target.item.sentiment
+        : (incoming.item.sentiment ?? target.item.sentiment);
+    target.item = {
+      ...target.item,
+      position: nextPos,
+      ...(nextSentiment !== undefined ? { sentiment: nextSentiment } : {}),
+    };
+    target.order = Math.min(target.order, incoming.order);
+  };
+
+  for (const entry of byTokenLen) {
+    const exactMatch = merged.find(
+      (m) => m.item.name.toLowerCase() === entry.item.name.toLowerCase(),
+    );
+    if (exactMatch) {
+      mergeInto(exactMatch, entry);
+      continue;
+    }
+
+    const prefixParent = merged.find((m) => isModelVariantOf(m.tokens, entry.tokens));
+    if (prefixParent) {
+      if (sharedBrandRoot(prefixParent.tokens, entry.tokens) !== null) {
+        const rootWord = prefixParent.item.name.split(/\s+/)[0] ?? prefixParent.item.name;
+        const rootCleaned = sanitizeDiscoveredCompetitorName(rootWord);
+        if (rootCleaned && !isExcluded(rootCleaned)) {
+          prefixParent.item = { ...prefixParent.item, name: rootCleaned };
+          prefixParent.tokens = tokenizeBrandName(rootCleaned);
+        }
+      }
+      mergeInto(prefixParent, entry);
+      continue;
+    }
+
+    const siblingModel = merged.find((m) => sharedBrandRoot(m.tokens, entry.tokens) !== null);
+    if (siblingModel) {
+      // Fold sibling model variants (e.g. "BrandY Pro" + "BrandY Pro 10") into their shared brand root if shorter, else shortest variant
+      const rootWord = siblingModel.item.name.split(/\s+/)[0] ?? siblingModel.item.name;
+      const rootCleaned = sanitizeDiscoveredCompetitorName(rootWord);
+      if (rootCleaned && !isExcluded(rootCleaned)) {
+        siblingModel.item = { ...siblingModel.item, name: rootCleaned };
+        siblingModel.tokens = tokenizeBrandName(rootCleaned);
+      }
+      mergeInto(siblingModel, entry);
+      continue;
+    }
+
+    merged.push(entry);
+  }
+
+  return merged
+    .sort((a, b) => {
+      const aPos = a.item.position ?? Number.MAX_SAFE_INTEGER;
+      const bPos = b.item.position ?? Number.MAX_SAFE_INTEGER;
+      return aPos - bPos || a.order - b.order;
+    })
+    .slice(0, maxItems)
+    .map((e) => e.item);
 }
 
 export type DiscoveredStructuredCompetitor = {
@@ -299,7 +489,7 @@ export type DiscoveredStructuredCompetitor = {
 };
 
 /**
- * 从主要推荐清单中识别未被用户配置的新发现竞品及真实绝对顺位（#456），
+ * 从主要推荐清单中识别未被用户配置的新发现竞品及真实绝对顺位（#456 / #505），
  * 防止未配置竞品被直接丢弃后导致后续品牌顺位被前移篡改。
  */
 export function extractDiscoveredStructuredCompetitors(
@@ -328,8 +518,7 @@ export function extractDiscoveredStructuredCompetitors(
     promptText: options?.promptText,
   };
 
-  const seenNames = new Set<string>();
-  const discovered: DiscoveredStructuredCompetitor[] = [];
+  const rawDiscovered: DiscoveredStructuredCompetitor[] = [];
 
   for (const item of blockItems) {
     const position = Math.max(1, item.explicitRank ?? item.ordinal);
@@ -345,11 +534,7 @@ export function extractDiscoveredStructuredCompetitors(
     );
     if (alsoMatchesBodyTracked) continue;
 
-    const key = candidateName.toLowerCase();
-    if (seenNames.has(key)) continue;
-    seenNames.add(key);
-
-    discovered.push({
+    rawDiscovered.push({
       name: candidateName,
       position,
       firstMention: item.startOffset,
@@ -357,7 +542,7 @@ export function extractDiscoveredStructuredCompetitors(
     });
   }
 
-  return discovered;
+  return collapseDiscoveredCompetitorModels(rawDiscovered, trackedSubjects);
 }
 
 export type RankedSubjectInput = {

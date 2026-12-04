@@ -3,6 +3,7 @@ import { BillingService } from '../billing/billing.service';
 import { CrawlProbeService } from '../distribution/crawl-probe.service';
 import { RetestSchedulerService } from '../distribution/retest-scheduler.service';
 import { VisibilityEngineHealthService } from '../visibility/visibility-engine-health.service';
+import { VisibilityRunRunner } from '../visibility/visibility-run.runner';
 import { WorkDriver } from './work-driver';
 
 /**
@@ -24,6 +25,9 @@ export class MaintenanceRunner {
     @Optional()
     @Inject(RetestSchedulerService)
     private readonly retestScheduler?: RetestSchedulerService,
+    @Optional()
+    @Inject(VisibilityRunRunner)
+    private readonly visibilityRunner?: VisibilityRunRunner,
   ) {}
 
   async run(kind: string): Promise<string> {
@@ -36,7 +40,21 @@ export class MaintenanceRunner {
     }
     if (kind === 'recover') {
       const queued = await this.driver.recover();
+      if (this.visibilityRunner) {
+        await this.visibilityRunner.sweepStalledRuns().catch((err: unknown) => {
+          this.logger.warn(
+            `visibility watchdog during recover skipped: ${err instanceof Error ? err.message : 'unknown'}`,
+          );
+        });
+      }
       return `recover:${queued}`;
+    }
+    if (kind === 'visibility-watchdog') {
+      if (!this.visibilityRunner) {
+        return 'visibility-watchdog-skipped';
+      }
+      const res = await this.visibilityRunner.sweepStalledRuns();
+      return `visibility-watchdog:${res.resetObservations}/${res.failedObservations}/${res.reenqueuedRuns}`;
     }
     if (kind === 'visibility-engine-health') {
       if (!this.visibilityEngineHealth) {

@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
   assessAnswerTopicRelevance,
+  collapseDiscoveredCompetitorModels,
   extractDiscoveredStructuredCompetitors,
   extractEvidencePassages,
   extractStructuredRecommendationItems,
@@ -12,6 +13,7 @@ import {
   matchesBrandOrCompetitorDomain,
   rankTrackedSubjects,
   resolveStructuredSubjectRanks,
+  sanitizeDiscoveredCompetitorName,
   wholeWordPattern,
   type CompetitorHit,
   type DiscoveredCompetitorHit,
@@ -308,6 +310,12 @@ export type VisibilityJudgeInput = {
       aliases?: readonly string[];
       domains?: readonly string[];
     }>;
+    /** 跨产品线已配置竞品（用于排除新发现竞品误报，不参与当前产品线 SoV 统计，#505） */
+    excludeDiscoveredSubjects?: ReadonlyArray<{
+      name: string;
+      aliases?: readonly string[];
+      domains?: readonly string[];
+    }>;
   };
   idempotencyKey?: string;
   signal?: AbortSignal;
@@ -404,14 +412,30 @@ export class VisibilityJudgeService {
       }
     }
     const matchedCandidates = allCandidates.filter((item) => item.offsets.length > 0);
+    const excludeDiscoveredSubjects: TrackedSubject[] = [
+      ...allCandidates.map((c) => c.subject),
+      ...(input.profile.excludeDiscoveredSubjects ?? []).map((s) => ({
+        name: s.name,
+        aliases: s.aliases ?? [],
+        domains: s.domains ?? [],
+      })),
+    ];
     const deterministicDiscovered = extractDiscoveredStructuredCompetitors(
       answerText,
-      allCandidates.map((c) => c.subject),
+      excludeDiscoveredSubjects,
       { promptText: input.promptText },
     );
 
     // Stage 1: 零命中快速短路，不消耗任何 LLM Token
     if (matchedCandidates.length === 0) {
+      const cleanedStage1Discovered = collapseDiscoveredCompetitorModels(
+        deterministicDiscovered.map((d) => ({
+          name: d.name,
+          position: d.position,
+          sentiment: d.passage ? classifyPassageSentiment(d.passage) : ('neutral' as const),
+        })),
+        excludeDiscoveredSubjects,
+      );
       return {
         brandMentioned: false,
         brandPosition: null,
@@ -425,11 +449,7 @@ export class VisibilityJudgeService {
           position: null,
           sentiment: null,
         })),
-        discoveredCompetitors: deterministicDiscovered.map((d) => ({
-          name: d.name,
-          position: d.position,
-          sentiment: d.passage ? classifyPassageSentiment(d.passage) : 'neutral',
-        })),
+        discoveredCompetitors: cleanedStage1Discovered,
         judgeModel: 'deterministic-skip',
         tokensIn: 0,
         tokensOut: 0,
@@ -448,6 +468,7 @@ export class VisibilityJudgeService {
         competitorCandidates,
         verdictMap: new Map(),
         deterministicDiscovered,
+        excludeDiscoveredSubjects,
         answerText,
         useDeterministicFallback: true,
         topicRelevant: relevance.relevant,
@@ -491,7 +512,7 @@ export class VisibilityJudgeService {
           content: [
             '你是企业品牌可见性与声誉评测裁判（Mention, Rank & Sentiment Judge）。',
             '请根据用户问题、候选实体证据片段及整体选购结论，判断每个候选词是否确指目标品牌/公司，并给出情感倾向与语义推荐顺位：',
-            '- positive：明确正面推荐、肯定核心优势、列为首选/综合最优选或强对比胜出（严禁将「综合最优选」「#1 首选推荐」「Top Pick」压平为 neutral）；',
+            '- positive：明确正面推荐、肯定核心优势、列为首选/综合最优选或强对比胜出（严禁将「综合最优选」「#1 首选推荐」「Top Pick」压平为 neutral；当某品牌本身就是明确 #1 首选推荐时，即使评测附带常规优缺点或适用场景提示，仍应判为 positive 而非 mixed）；',
             '- neutral：纯客观参数陈述、无明显褒贬倾向；',
             '- mixed：针对主力型号同时明确指出显著优点与实质缺陷；对比评测中若竞品被评为 Best overall / Winner 且该品牌被列为第 2 名或明确指出了具体缺点（如反光、偏色、软件卡顿、性价比弱等），最高只能判为 mixed，严禁判为 positive；若仅因对比表中顺带提到入门款的基础定位，而最终结论明确将该品牌旗舰列为首选推荐，仍应判为 positive 而非 mixed；',
             '- negative：负面批评、对比明显落败、明确指出当前场景相对劣势/短板、风险警示或不建议选择（严禁将「相对劣势」「不推荐」「慎选」压平为 neutral）；',
@@ -501,7 +522,7 @@ export class VisibilityJudgeService {
             '- no_info：未真正提及该实体，或仅在复述/转述用户提问词时顺带出现而正文未对该品牌进行推荐、评价或对比。',
             '关于 recommendedRank（可选 1-50 整数，无明确推荐顺位时填 null）：必须保留原文推荐清单中的真实绝对顺位（例如清单为 #1 BrandA、#2 未配置竞品、#3 BrandB 时，BrandB 必须填 3，严禁前移篡改为 2）；严禁机械照搬按价格升序/字母顺序排列的参数对比表出现顺位。',
             '重要区分：在排障/设置/兼容性问题中，若原文仅是泛举适用或常见品牌示例（如 "For example: BrandA, CompX, CompY, etc." 或 "常见于 A、B、C 等品牌"），而非明确选购推荐榜单，所有对应主体的 recommendedRank 必须填 null（严禁按出现先后编造 #1/#2/#3 顺位），也不要在 discoveredCompetitors 中赋予虚构顺位。',
-            '若原文主要推荐清单中出现了未在待判定列表中的其他品牌（如第 2 名 Acer Nitro），请在 discoveredCompetitors 中补充其名称、绝对顺位与情感（最多 10 个）。',
+            '若原文主要推荐清单中出现了未在待判定列表中的其他真实竞品品牌（如第 2 名 Acer Nitro），请在 discoveredCompetitors 中补充其品牌级名称、绝对顺位与情感（最多 10 个）；严禁将 Markdown 章节标题、表格列名、价格、泛分类标签（如 Best Budget Pick / Top recommendations / $199）写入 discoveredCompetitors，同一品牌的多个尺寸/型号请合并为品牌名称。',
             '若候选片段明显跑题（未围绕用户提问的实际主题展开），请将 topicRelevant 设为 false。',
             '仅输出严格 JSON：{"topicRelevant":true,"verdicts":[{"subjectKey":"brand","portrayal":"positive","recommendedRank":1,"evidence":"原文关键句"}],"discoveredCompetitors":[{"name":"Acer Nitro","recommendedRank":2,"portrayal":"positive"}]}',
           ].join('\n'),
@@ -591,6 +612,7 @@ export class VisibilityJudgeService {
         competitorCandidates,
         verdictMap: new Map(),
         deterministicDiscovered,
+        excludeDiscoveredSubjects,
         answerText,
         useDeterministicFallback: true,
         topicRelevant: relevance.relevant,
@@ -626,6 +648,7 @@ export class VisibilityJudgeService {
       verdictMap,
       deterministicDiscovered,
       llmDiscovered: parsedVerdicts.data.discoveredCompetitors,
+      excludeDiscoveredSubjects,
       answerText,
       useDeterministicFallback: false,
       topicRelevant: finalTopicRelevant,
@@ -703,8 +726,14 @@ function selectDeterministicSentimentSource(cand: CandidateScan): string {
 const EXPLICIT_WINNER_SENTENCE_RE =
   /(?:best\s+overall|overall\s+winner|clear\s+winner|winner\s*[:：]|takes?\s+(?:first|1st|#1)\s+place|综合最优选|综合胜出|首选推荐|最终胜出)/i;
 
+const EXPLICIT_TOP_PICK_EVIDENCE_RE =
+  /\b(?:my\s+top\s+pick|top\s+pick|best\s+overall|overall\s+winner|clear\s+winner|personally\s+choose|first\s+choice|#1\s+(?:pick|choice|recommendation))\b|综合最优选|首选推荐|第一推荐|最推荐/i;
+
+const GENERIC_BEST_OVERALL_INTRO_RE =
+  /\b(?:here\s+are|top|best)\s+(?:the\s+)?best\s+overall\s+[a-z0-9\s-]{2,40}s\b|^\s*(?:#{1,6}\s*)?(?:\*\*)?(?:best\s+overall|overall\s+winner|winner)\s*[:：]?(?:\*\*)?\s*$/i;
+
 const EXPLICIT_CONS_CUE_RE =
-  /(?:cons\s*[:：]|drawbacks?|weaknesses?|downsides?|weaker|weak\b|poor\b|bulky\b|glare|reflective|clunky|sluggish|inferior|missing\b|lacks?\b|falls?\s+short|loses?\s+to|beaten\s+by|outperformed\s+by|not\s+as\s+good|shortcomings?|缺点|短板|不足|劣势|反光|偏弱|不如)/i;
+  /(?:cons\s*[:：]|drawbacks?|weaknesses?|downsides?|weaker|weak\b|poor\b|bulky\b|(?<!no\s)(?<!without\s)(?<!anti[- ])glare|reflective|clunky|sluggish|inferior|missing\b|lacks?\b|falls?\s+short|loses?\s+to|beaten\s+by|outperformed\s+by|not\s+as\s+good|shortcomings?|缺点|短板|不足|劣势|反光|偏弱|不如)/i;
 
 function enforceComparisonLossSentimentGuard(input: {
   cand: CandidateScan;
@@ -723,6 +752,14 @@ function enforceComparisonLossSentimentGuard(input: {
     .filter(Boolean)
     .join(' ');
 
+  // Protect explicit #1 top-pick recommendations from false downgrade to mixed (#505)
+  if (
+    input.position === 1 &&
+    (input.cand.structuredRank === 1 || EXPLICIT_TOP_PICK_EVIDENCE_RE.test(combinedSubjectText))
+  ) {
+    return input.sentiment;
+  }
+
   if (!EXPLICIT_CONS_CUE_RE.test(combinedSubjectText)) {
     return input.sentiment;
   }
@@ -733,10 +770,17 @@ function enforceComparisonLossSentimentGuard(input: {
   const subjectPatterns = subjectNames.map((t) => wholeWordPattern(t));
   const sentences = input.answerText.split(/(?<=[。！？.!?\n])/u);
   const otherDeclaredWinner = sentences.some((sentence) => {
-    if (!EXPLICIT_WINNER_SENTENCE_RE.test(sentence)) return false;
+    const trimmed = sentence.trim();
+    if (!trimmed || TABLE_PIPE_LINE_RE.test(trimmed)) return false;
+    if (!EXPLICIT_WINNER_SENTENCE_RE.test(trimmed)) return false;
+    if (GENERIC_BEST_OVERALL_INTRO_RE.test(trimmed)) return false;
+    // Ignore bare Markdown headings without an entity body (e.g. "### Best Overall")
+    if (/^#{1,6}\s+/.test(trimmed) && !/[:：—–-]/.test(trimmed) && trimmed.length < 40) {
+      return false;
+    }
     return !subjectPatterns.some((re) => {
       re.lastIndex = 0;
-      return re.test(sentence);
+      return re.test(trimmed);
     });
   });
 
@@ -761,6 +805,7 @@ function finalizeVerdicts(input: {
     recommendedRank?: number | null;
     portrayal?: VisibilitySentiment;
   }>;
+  excludeDiscoveredSubjects?: readonly TrackedSubject[];
   answerText?: string;
   useDeterministicFallback: boolean;
   topicRelevant: boolean;
@@ -771,50 +816,34 @@ function finalizeVerdicts(input: {
   skippedLlm: boolean;
 }): VisibilityJudgeResult {
   const all = [input.brandCandidate, ...input.competitorCandidates];
+  const excludeSubjects: TrackedSubject[] = input.excludeDiscoveredSubjects
+    ? [...input.excludeDiscoveredSubjects]
+    : all.map((c) => c.subject);
 
-  // Merge deterministic & LLM-discovered unconfigured competitors (#456)
-  const trackedMatchers = all.map((c) =>
-    [c.subject.name, ...c.subject.aliases].filter(Boolean).map((t) => wholeWordPattern(t)),
-  );
-  const isTrackedSubjectName = (name: string): boolean =>
-    trackedMatchers.some((patterns) =>
-      patterns.some((re) => {
-        re.lastIndex = 0;
-        return re.test(name);
-      }),
-    );
-
-  const discoveredMap = new Map<
-    string,
-    { name: string; position: number | null; sentiment: VisibilitySentiment | null }
-  >();
-  for (const det of input.deterministicDiscovered ?? []) {
-    if (isTrackedSubjectName(det.name)) continue;
-    const key = det.name.toLowerCase();
-    if (!discoveredMap.has(key)) {
-      discoveredMap.set(key, {
-        name: det.name,
+  // When LLM judge succeeded, trust sanitized LLM discoveredCompetitors ONLY — never pollute
+  // user-facing discoveredCompetitors with regex deterministicDiscovered headings (#505).
+  const rawDiscoveredForUsers: DiscoveredCompetitorHit[] = [];
+  if (input.useDeterministicFallback) {
+    for (const det of input.deterministicDiscovered ?? []) {
+      const cleaned = sanitizeDiscoveredCompetitorName(det.name);
+      if (!cleaned) continue;
+      rawDiscoveredForUsers.push({
+        name: cleaned,
         position: det.position,
         sentiment: det.passage ? classifyPassageSentiment(det.passage) : 'neutral',
       });
     }
-  }
-  for (const llmItem of input.llmDiscovered ?? []) {
-    const cleaned = llmItem.name.trim();
-    if (!cleaned || isTrackedSubjectName(cleaned)) continue;
-    const key = cleaned.toLowerCase();
-    const existing = discoveredMap.get(key);
-    const llmPos =
-      typeof llmItem.recommendedRank === 'number' &&
-      Number.isInteger(llmItem.recommendedRank) &&
-      llmItem.recommendedRank >= 1
-        ? llmItem.recommendedRank
-        : null;
-    if (existing) {
-      if (existing.position === null && llmPos !== null) existing.position = llmPos;
-      if (llmItem.portrayal) existing.sentiment = llmItem.portrayal;
-    } else if (discoveredMap.size < 20) {
-      discoveredMap.set(key, {
+  } else {
+    for (const llmItem of input.llmDiscovered ?? []) {
+      const cleaned = sanitizeDiscoveredCompetitorName(llmItem.name);
+      if (!cleaned) continue;
+      const llmPos =
+        typeof llmItem.recommendedRank === 'number' &&
+        Number.isInteger(llmItem.recommendedRank) &&
+        llmItem.recommendedRank >= 1
+          ? llmItem.recommendedRank
+          : null;
+      rawDiscoveredForUsers.push({
         name: cleaned,
         position: llmPos,
         sentiment: llmItem.portrayal ?? 'neutral',
@@ -822,12 +851,24 @@ function finalizeVerdicts(input: {
     }
   }
 
-  const discoveredList = [...discoveredMap.values()];
+  const discoveredList = collapseDiscoveredCompetitorModels(
+    rawDiscoveredForUsers,
+    excludeSubjects,
+    20,
+  );
   const occupiedRanks = new Set<number>(
     discoveredList
       .map((d) => d.position)
       .filter((p): p is number => typeof p === 'number' && Number.isInteger(p) && p >= 1),
   );
+  // Preserve occupied rank slots from sanitized deterministic structured list items if LLM omitted them
+  if (occupiedRanks.size === 0) {
+    for (const det of input.deterministicDiscovered ?? []) {
+      if (sanitizeDiscoveredCompetitorName(det.name) && det.position >= 1) {
+        occupiedRanks.add(det.position);
+      }
+    }
+  }
   let maxStructuredRank = 0;
   for (const cand of all) {
     if (cand.structuredRank && cand.structuredRank > maxStructuredRank) {

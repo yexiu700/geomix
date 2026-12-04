@@ -916,8 +916,9 @@ export class BillingService {
       } else if (reservation.refType === 'geo_variant') {
         sourceLabel = `渠道变体改写(${reservation.refId.slice(-8)})`;
       } else if (reservation.refType === 'visibility_run') {
+        const baseRunId = reservation.refId.split(':')[0] ?? reservation.refId;
         const run = await tx.visibilityRun.findFirst({
-          where: { id: reservation.refId, tenantId },
+          where: { id: baseRunId, tenantId },
           select: { name: true },
         });
         sourceLabel = run?.name

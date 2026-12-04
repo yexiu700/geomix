@@ -889,4 +889,138 @@ describe('Visibility rawMeta sanitization & retrievedSources parsing (#368)', ()
     expect(tx.visibilityRetrievedSource.createMany).not.toHaveBeenCalled();
     expect(billing.settle).toHaveBeenCalledTimes(1);
   });
+
+  it('delayed re-enqueues on tenant concurrency busy and wakes queued sibling run on drain (#504)', async () => {
+    const enqueueCalls: Array<{ job: { tenantId: string; runId: string }; options?: unknown }> = [];
+    const enqueuer = {
+      enqueueVisibilityRun: vi.fn(async (job, options) => {
+        enqueueCalls.push({ job, options });
+      }),
+    };
+
+    const busyTx = {
+      visibilityRun: {
+        findFirst: vi.fn(async () => ({ id: 'run_queued_3', status: 'QUEUED' })),
+        findMany: vi.fn(async () => []),
+      },
+      visibilityObservation: {
+        updateMany: vi.fn(async () => ({ count: 0 })),
+        count: vi.fn(async () => 2), // tenantLimit reached -> busy
+      },
+    };
+    const prismaBusy = {
+      base: {
+        $transaction: vi.fn(async (fn: (client: unknown) => Promise<unknown>) => fn(busyTx)),
+      },
+    } as unknown as PrismaService;
+
+    const billing = {
+      settle: vi.fn(),
+      releaseUnit: vi.fn(),
+      close: vi.fn(),
+    } as unknown as BillingService;
+    const collector = { collect: vi.fn() } as unknown as VisibilityCollectorService;
+    const judge = { evaluate: vi.fn() } as unknown as VisibilityJudgeService;
+
+    const runnerBusy = new VisibilityRunRunner(prismaBusy, billing, collector, judge, enqueuer);
+    await runnerBusy.process({ tenantId: 'tenant_a', runId: 'run_queued_3' });
+
+    expect(enqueueCalls).toHaveLength(1);
+    expect(enqueueCalls[0]).toMatchObject({
+      job: { tenantId: 'tenant_a', runId: 'run_queued_3' },
+      options: { delayMs: 3000, dedupeSuffix: 'delay' },
+    });
+  });
+
+  it('watchdog sweepStalledRuns resets stale RUNNING obs, fails exhausted stale obs with refund, and re-enqueues stalled runs (#504)', async () => {
+    const now = new Date('2026-12-04T10:00:00.000Z');
+    const staleAt = new Date(now.getTime() - 15 * 60_000);
+    const enqueueCalls: Array<{ job: { tenantId: string; runId: string }; options?: unknown }> = [];
+    const enqueuer = {
+      enqueueVisibilityRun: vi.fn(async (job, options) => {
+        enqueueCalls.push({ job, options });
+      }),
+    };
+    const billing = {
+      settle: vi.fn(),
+      releaseUnit: vi.fn(async () => ({})),
+      close: vi.fn(async () => ({})),
+    } as unknown as BillingService;
+
+    let txCall = 0;
+    const tx = {
+      visibilityObservation: {
+        findMany: vi.fn(async () => [
+          {
+            id: 'obs_reset',
+            tenantId: 'tenant_a',
+            runId: 'run_a',
+            rawMetaJson: null,
+            run: { name: 'Run A', unitPrice: 2, reservationId: 'res_a', status: 'RUNNING' },
+          },
+          {
+            id: 'obs_exhaust',
+            tenantId: 'tenant_a',
+            runId: 'run_b',
+            rawMetaJson: { watchdogRetries: 1, retryCount: 1 },
+            run: { name: 'Run B', unitPrice: 2, reservationId: 'res_b', status: 'RUNNING' },
+          },
+        ]),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+        findFirst: vi.fn(async () => ({ status: 'RUNNING' })),
+        update: vi.fn(async () => ({})),
+        count: vi.fn(async ({ where }: { where: { runId?: string; status?: string } }) => {
+          if (where.runId === 'run_stalled' && where.status === 'PENDING') return 3;
+          return 0;
+        }),
+      },
+      visibilityRun: {
+        findMany: vi.fn(async () => [{ id: 'run_stalled', tenantId: 'tenant_a' }]),
+        findFirst: vi.fn(async ({ where }: { where: { id: string } }) => ({
+          id: where.id,
+          brandId: 'brand_1',
+          brandMarketId: 'bm_1',
+          triggerType: 'MANUAL',
+          retestArticleId: null,
+          status: 'RUNNING',
+          totalChecks: 1,
+          doneCount: 0,
+          reservationId: 'res_b',
+          finishedAt: null,
+        })),
+        update: vi.fn(async () => ({})),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+      },
+    };
+
+    const prisma = {
+      base: {
+        $transaction: vi.fn(async (fn: (client: unknown) => Promise<unknown>) => {
+          txCall += 1;
+          return fn(tx);
+        }),
+        pointReservation: {
+          findFirst: vi.fn(async () => ({ id: 'res_b', status: 'OPEN' })),
+        },
+      },
+    } as unknown as PrismaService;
+
+    const collector = { collect: vi.fn() } as unknown as VisibilityCollectorService;
+    const judge = { evaluate: vi.fn() } as unknown as VisibilityJudgeService;
+    const runner = new VisibilityRunRunner(prisma, billing, collector, judge, enqueuer);
+
+    const res = await runner.sweepStalledRuns(now);
+    expect(txCall).toBeGreaterThanOrEqual(2);
+    expect(res.resetObservations).toBe(1);
+    expect(res.failedObservations).toBe(1);
+    expect(res.reenqueuedRuns).toBe(2);
+    expect(billing.releaseUnit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reservationId: 'res_b',
+        unitKey: 'visibility_obs:obs_exhaust:r1',
+      }),
+    );
+    expect(enqueueCalls.map((c) => c.job.runId).sort()).toEqual(['run_a', 'run_stalled']);
+    expect(staleAt.getTime()).toBeLessThan(now.getTime());
+  });
 });

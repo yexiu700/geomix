@@ -177,13 +177,16 @@ function extractRedirectTargetFromUrl(parsed: URL): string | null {
   let candidates: string[] = [];
   if (
     isGoogleMainHost(host) &&
-    (path === '/url' || path === '/goto' || path === '/imgres' || path === '/amp/s')
+    (matchesPathSegmentPrefix(path, '/url') ||
+      matchesPathSegmentPrefix(path, '/goto') ||
+      matchesPathSegmentPrefix(path, '/imgres') ||
+      matchesPathSegmentPrefix(path, '/amp/s'))
   ) {
     const rawQ = parsed.searchParams.get('q') ?? '';
     const rawUrl = parsed.searchParams.get('url') ?? '';
     const rawImg = parsed.searchParams.get('imgrefurl') ?? '';
     candidates = [rawQ, rawUrl, rawImg];
-    if (path === '/goto' || path === '/url') {
+    if (matchesPathSegmentPrefix(path, '/goto') || matchesPathSegmentPrefix(path, '/url')) {
       for (const encoded of [rawUrl, rawQ]) {
         if (encoded && !/^https?:\/\//i.test(encoded.trim())) {
           const decoded = decodeGoogleGotoProtobufUrl(encoded);
@@ -410,6 +413,43 @@ export function isNoiseCitationUrl(rawUrl: string | null | undefined): boolean {
     return true;
   }
 
+  // 8. Upstream image proxy CDN hosts & direct static image/asset links (#506)
+  // Keep explicit ecommerce CDN hosts (e.g. media-amazon.com) handled by ECOMMERCE_CITATION_DOMAINS (#458).
+  const isEcommerceMediaCdn =
+    host === 'media-amazon.com' ||
+    host.endsWith('.media-amazon.com') ||
+    host === 'images-amazon.com' ||
+    host.endsWith('.images-amazon.com') ||
+    host === 'ssl-images-amazon.com' ||
+    host.endsWith('.ssl-images-amazon.com') ||
+    host === 'ebayimg.com' ||
+    host.endsWith('.ebayimg.com') ||
+    host === 'walmartimages.com' ||
+    host.endsWith('.walmartimages.com');
+  if (
+    host === 'gstatic.com' ||
+    host.endsWith('.gstatic.com') ||
+    host === 'googleusercontent.com' ||
+    host.endsWith('.googleusercontent.com') ||
+    host === 'ggpht.com' ||
+    host.endsWith('.ggpht.com') ||
+    host === 'cdn.shopify.com' ||
+    host === 'ytimg.com' ||
+    host.endsWith('.ytimg.com') ||
+    host === 'imgix.net' ||
+    host.endsWith('.imgix.net') ||
+    host === 'cloudinary.com' ||
+    host.endsWith('.cloudinary.com') ||
+    host === 'ctfassets.net' ||
+    host.endsWith('.ctfassets.net') ||
+    /^i\d+\.wp\.com$/i.test(host)
+  ) {
+    return true;
+  }
+  if (!isEcommerceMediaCdn && /\.(?:jpg|jpeg|png|gif|webp|svg|ico|avif)(?:$|[?#])/i.test(path)) {
+    return true;
+  }
+
   return false;
 }
 
@@ -465,10 +505,16 @@ export function extractGoogleShoppingCardInfo(
 
   const ibp = params.get('ibp')?.toLowerCase() ?? '';
   const tbm = params.get('tbm')?.toLowerCase() ?? '';
+  const udm = params.get('udm')?.toLowerCase() ?? '';
   const hasPrds = params.has('prds');
   const isShoppingPath = matchesPathSegmentPrefix(path, '/shopping');
   const isShopping =
-    isShoppingHost || isShoppingPath || ibp.includes('oshop') || tbm === 'shop' || hasPrds;
+    isShoppingHost ||
+    isShoppingPath ||
+    ibp.includes('oshop') ||
+    tbm === 'shop' ||
+    udm === '28' ||
+    hasPrds;
   if (!isShopping) {
     return null;
   }
@@ -598,11 +644,42 @@ function cleanCitationHashFragment(rawHash: string): string {
   return hash;
 }
 
+const CITATION_TRACKING_PARAM_EXACT = new Set([
+  'srsltid',
+  'gclid',
+  'gbraid',
+  'wbraid',
+  'fbclid',
+  'msclkid',
+  'mc_cid',
+  'mc_eid',
+  'igshid',
+  'spm',
+  'ved',
+  'usg',
+  'ei',
+  'opi',
+  'sa',
+  'yclid',
+  'ttclid',
+  'twclid',
+]);
+
+function stripCitationTrackingParams(url: URL): void {
+  const keys = [...url.searchParams.keys()];
+  for (const key of keys) {
+    const lower = key.toLowerCase();
+    if (lower.startsWith('utm_') || CITATION_TRACKING_PARAM_EXACT.has(lower)) {
+      url.searchParams.delete(key);
+    }
+  }
+}
+
 /**
  * 规范化引文 URL：
  * - 自动解包常见搜索引擎/社区外链中转重定向（Google/Bing/知乎/掘金/CSDN/DuckDuckGo/QQ 等），仅允许公网 http(s)；
- * - 剥离末尾重复无意义 `#1#1#1`、`/#respond#1` 评论/计数锚点与 Scroll-to-Text 片段；
- * - 保留有意义的章节锚点与必要查询参数。输入非法时原样返回 trim 后字符串。
+ * - 剥离 UTM / 广告追踪参数（utm_*、srsltid、gclid、fbclid 等）与无意义锚点；
+ * - 保留有意义的章节锚点与业务查询参数。输入非法时原样返回 trim 后字符串。
  */
 export function normalizeCitationUrl(rawUrl: string): string {
   if (typeof rawUrl !== 'string') return '';
@@ -614,6 +691,7 @@ export function normalizeCitationUrl(rawUrl: string): string {
       return trimmed;
     }
     const unwrapped = unwrapSearchRedirectUrlObject(parsed);
+    stripCitationTrackingParams(unwrapped);
     unwrapped.hash = cleanCitationHashFragment(unwrapped.hash);
     return unwrapped.toString();
   } catch {
@@ -754,7 +832,8 @@ const GOOGLE_SHOPPING_ARIA_NOISE_PATTERNS: readonly RegExp[] = [
 const GENERIC_SHOPPING_TITLE_RE = /^(?:google(?:\s+shopping)?|shopping|product|search)$/i;
 
 /**
- * 清洗 Google Shopping 商品卡标题，剥离抓取混入的 DOM 无障碍提示尾缀（#461）。
+ * 清洗 Google Shopping 商品卡标题，剥离抓取混入的 DOM 无障碍提示尾缀以及直接拼接的价格/渠道名/评分尾缀（#461 / #506）。
+ * 示例：`BrandA ModelX 16.1" 2.5K 180Hz Monitor$145.99ShopName4.8(608)` -> `BrandA ModelX 16.1" 2.5K 180Hz Monitor`
  */
 export function cleanShoppingCardTitle(rawTitle: string | null | undefined): string | null {
   if (typeof rawTitle !== 'string') return null;
@@ -762,7 +841,16 @@ export function cleanShoppingCardTitle(rawTitle: string | null | undefined): str
   for (const pattern of GOOGLE_SHOPPING_ARIA_NOISE_PATTERNS) {
     stripped = stripped.replace(pattern, ' ');
   }
-  stripped = stripped.replace(/\s+Sponsored\s*$/i, '').trim();
+  // Strip concatenated price + merchant + rating tails (e.g. "$145.99ShopName4.8(608)", "Was $199.99", "€129.00 Store 4.7 (1.2K)")
+  stripped = stripped
+    .replace(/\s*(?:Now\s+|Was\s+|From\s+|US|CA|AU|UK|HK)?(?:\$|¥|€|£)\s*\d[\d,.]*.*$/iu, '')
+    .replace(/\s*\d(?:\.\d)?\s*(?:★|⭐|out\s+of\s+5|\(\s*[\d,.]+\s*[kKmM]?\s*\)).*$/iu, '')
+    .replace(
+      /\s*(?:Free\s+(?:delivery|shipping)|In\s+stock|Get\s+it\s+by\b|Usually\s+ships\b).*$/iu,
+      '',
+    )
+    .replace(/\s+Sponsored\s*$/i, '')
+    .trim();
   return cleanCitationTitle(stripped);
 }
 
@@ -770,12 +858,23 @@ const SHOPPING_TRAILING_MERCHANT_RE =
   /\s*[-|–—·]\s*(?:amazon(?:\.[a-z.]+)?|best\s*buy|walmart|newegg(?:business)?|target|ebay|b&h(?:\s+photo(?:\s+video)?)?|adorama|micro\s*center|costco|rakuten)\s*$/i;
 
 /**
- * 清洗采集到的 AI 回答正文，剥离 Google AI Overviews 等引擎界面标注残留（#479）。
+ * 清洗采集到的 AI 回答正文，剥离 Google AI Overviews 等引擎界面标注残留（#479 / #506）。
  */
 export function cleanCollectedAnswerText(raw: string): string {
   if (typeof raw !== 'string') return '';
   return raw
-    .replace(/\[\s*Highlight\s+(?:start|end)\s*\]/gi, ' ')
+    .replace(
+      /\s*\[\s*Highlight\s+(?:start|end)\s*\]\s*/gi,
+      (match, offset: number, full: string) => {
+        const before = offset > 0 ? full[offset - 1] : '';
+        const after = offset + match.length < full.length ? full[offset + match.length] : '';
+        if (!before || !after) return '';
+        if (/[\s([{"'“‘（【]/.test(before) || /[\s.,!?;:)\]}"'”’）】。，！？；：]/.test(after)) {
+          return '';
+        }
+        return ' ';
+      },
+    )
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/ *\n */g, '\n')
     .replace(/\n{3,}/g, '\n\n')
