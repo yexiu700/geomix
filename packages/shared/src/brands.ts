@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { IMAGE_MAX_INPUT_BYTES, IMAGE_WARN_WIDTH } from './adapters';
 import { SUPPORTED_LOCALE_CODES, type SupportedLocale } from './locales';
+import {
+  BRAND_MEDIA_DESCRIPTION_MAX_CHARS,
+  MEDIA_SHOT_TYPES,
+  brandMediaTagsArraySchema,
+  type MediaShotType,
+  type MediaTagStatus,
+} from './media-tags';
 
 /**
  * GeoMix 2.0 品牌与双市场资产契约（Issue #326 / #328）。
@@ -977,11 +984,37 @@ export const extractBrandFactsSchema = z
 export type ExtractBrandFactsInput = z.input<typeof extractBrandFactsSchema>;
 export type ParsedExtractBrandFactsInput = z.output<typeof extractBrandFactsSchema>;
 
-export const updateBrandMediaSchema = z.object({
-  title: z.string().trim().min(1, '请填写图片说明').max(120, '图片说明不超过 120 字'),
-});
+export const updateBrandMediaSchema = z
+  .object({
+    title: z.string().trim().min(1, '请填写图片说明').max(120, '图片说明不超过 120 字').optional(),
+    shotType: z.enum(MEDIA_SHOT_TYPES).nullable().optional(),
+    tags: brandMediaTagsArraySchema.optional(),
+    description: z.preprocess(
+      (value) => (typeof value === 'string' && value.trim() === '' ? null : value),
+      z
+        .string()
+        .trim()
+        .max(
+          BRAND_MEDIA_DESCRIPTION_MAX_CHARS,
+          `画面描述不超过 ${BRAND_MEDIA_DESCRIPTION_MAX_CHARS} 字`,
+        )
+        .nullable()
+        .optional(),
+    ),
+    productLineId: optionalBrandFactProductLineIdSchema,
+  })
+  .refine(
+    (val) =>
+      val.title !== undefined ||
+      val.shotType !== undefined ||
+      val.tags !== undefined ||
+      val.description !== undefined ||
+      val.productLineId !== undefined,
+    '请至少修改一项图片信息',
+  );
 
-export type UpdateBrandMediaInput = z.infer<typeof updateBrandMediaSchema>;
+export type UpdateBrandMediaInput = z.input<typeof updateBrandMediaSchema>;
+export type ParsedUpdateBrandMediaInput = z.output<typeof updateBrandMediaSchema>;
 
 const optionalNonBlankString = (max: number) =>
   z
@@ -1047,8 +1080,13 @@ export type BrandFactRecord = {
 export type BrandMediaAssetRecord = {
   id: string;
   brandId: string;
+  productLineId?: string | null;
   origin: BrandMediaOrigin;
   title: string;
+  shotType?: MediaShotType | null;
+  tags?: string[];
+  description?: string | null;
+  tagStatus?: MediaTagStatus;
   objectKey: string;
   thumbKey: string | null;
   url: string;
@@ -1061,6 +1099,17 @@ export type BrandMediaAssetRecord = {
   aiModel: string | null;
   usedCount: number;
   createdAt: string;
+};
+
+export type BrandMediaMatchItem = BrandMediaAssetRecord & {
+  score: number;
+  matchedTags: string[];
+  matchSource: 'vector' | 'lexical' | 'hybrid';
+  markdownSnippet: string;
+};
+
+export type BrandMediaMatchResponse = {
+  items: BrandMediaMatchItem[];
 };
 
 export type BrandRecord = {

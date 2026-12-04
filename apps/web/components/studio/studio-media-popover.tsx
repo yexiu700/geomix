@@ -9,16 +9,21 @@ import {
   AI_IMAGE_RATIOS,
   AI_IMAGE_RATIO_LABELS,
   AI_IMAGE_STYLES,
+  MEDIA_SHOT_TYPES,
+  normalizeMediaTags,
   sanitizeEntityTitleSegment,
+  scoreBrandMediaRelevance,
   type AiImageRatio,
   type BrandMediaAssetRecord,
   type GeoMarket,
+  type MediaShotType,
 } from '@geomix/shared';
 import { Alert, Button, Input, Popover, Tabs } from 'antd';
 import type { JSX } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { generateBrandAiImage, resolveMediaUrl } from '../../lib/brands';
 import { GatewayApiError } from '../../lib/envelope';
+import { MEDIA_SHOT_TYPE_SHORT } from '../../lib/short-labels';
 import { createStudioIdempotencyKey } from '../../lib/studio';
 import { SignalSkeleton } from '../geo/primitives';
 import { CostChip, Explain } from '../ui';
@@ -27,6 +32,9 @@ export type StudioMediaPopoverProps = {
   brandId: string;
   market: GeoMarket;
   hasArticle: boolean;
+  articleTitle?: string;
+  targetPrompt?: string;
+  productLineId?: string | null;
   mediaItems: readonly BrandMediaAssetRecord[];
   mediaLoading: boolean;
   readOnly: boolean;
@@ -36,6 +44,8 @@ export type StudioMediaPopoverProps = {
   onAiImageGenerated: (asset: BrandMediaAssetRecord) => Promise<void>;
   onAiImageError?: () => void;
 };
+
+type ShotFilterValue = 'ALL' | MediaShotType;
 
 function isAbortError(err: unknown): boolean {
   return (
@@ -48,6 +58,9 @@ export function StudioMediaPopover({
   brandId,
   market,
   hasArticle,
+  articleTitle,
+  targetPrompt,
+  productLineId,
   mediaItems,
   mediaLoading,
   readOnly,
@@ -60,6 +73,8 @@ export function StudioMediaPopover({
   const [open, setOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'library' | 'ai-gen'>('library');
   const [insertingId, setInsertingId] = useState<string | null>(null);
+  const [shotFilter, setShotFilter] = useState<ShotFilterValue>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const [prompt, setPrompt] = useState('');
   const [title, setTitle] = useState('');
@@ -73,6 +88,59 @@ export function StudioMediaPopover({
   const generatingRef = useRef(false);
   const insertSeqRef = useRef(0);
 
+  const articleContextQuery = useMemo(
+    () => [articleTitle?.trim() ?? '', targetPrompt?.trim() ?? ''].filter(Boolean).join(' '),
+    [articleTitle, targetPrompt],
+  );
+
+  const rankedMedia = useMemo(() => {
+    const cleanSearch = searchQuery.trim().toLowerCase();
+    const activeLineId = productLineId?.trim() || null;
+
+    const filtered = mediaItems.filter((asset) => {
+      if (activeLineId && asset.productLineId && asset.productLineId !== activeLineId) {
+        return false;
+      }
+      if (shotFilter !== 'ALL' && asset.shotType !== shotFilter) {
+        return false;
+      }
+      if (!cleanSearch) return true;
+      const tags = normalizeMediaTags(asset.tags);
+      const haystack = [asset.title, asset.description ?? '', ...tags].join(' ').toLowerCase();
+      return haystack.includes(cleanSearch);
+    });
+
+    const scored = filtered.map((asset, index) => {
+      const result = articleContextQuery
+        ? scoreBrandMediaRelevance(
+            articleContextQuery,
+            {
+              title: asset.title,
+              shotType: asset.shotType ?? null,
+              tags: normalizeMediaTags(asset.tags),
+              description: asset.description ?? null,
+              productLineId: asset.productLineId ?? null,
+              usedCount: asset.usedCount,
+            },
+            { productLineId: activeLineId },
+          )
+        : { score: 0, matchedTags: [] as string[], matchSource: 'lexical' as const };
+      return {
+        asset,
+        index,
+        score: result.score,
+        recommended: result.score >= 0.25,
+      };
+    });
+
+    scored.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return a.index - b.index;
+    });
+
+    return scored;
+  }, [articleContextQuery, mediaItems, productLineId, searchQuery, shotFilter]);
+
   useEffect(() => {
     aiCtrlRef.current?.abort();
     aiCtrlRef.current = null;
@@ -83,6 +151,8 @@ export function StudioMediaPopover({
     setAiError(null);
     setGenerating(false);
     setInsertingId(null);
+    setShotFilter('ALL');
+    setSearchQuery('');
   }, [brandId, market]);
 
   useEffect(() => {
@@ -226,7 +296,7 @@ export function StudioMediaPopover({
                   <span className="gm-studio-explain-row">
                     <span>点击插入</span>
                     <CostChip points={0} />
-                    <Explain text="双市场共享品牌实拍图，点击即插入正文（0 点）" />
+                    <Explain text="按当前文章主题与标签自动优先推荐品牌实拍图，点击即插入正文（0 点）" />
                   </span>
                   <Button
                     size="small"
@@ -239,6 +309,48 @@ export function StudioMediaPopover({
                     刷新
                   </Button>
                 </div>
+                {mediaItems.length > 0 ? (
+                  <div className="gm-studio-media-filter-bar">
+                    <Input
+                      size="small"
+                      allowClear
+                      aria-label="筛选实拍图"
+                      data-testid="studio-media-search-input"
+                      placeholder="搜标签或说明"
+                      value={searchQuery}
+                      onChange={(event) => setSearchQuery(event.target.value)}
+                    />
+                    <div className="gm-studio-media-pills" role="group" aria-label="按类型筛选">
+                      <button
+                        type="button"
+                        data-testid="studio-media-filter-ALL"
+                        className={
+                          shotFilter === 'ALL'
+                            ? 'gm-studio-media-pill is-active'
+                            : 'gm-studio-media-pill'
+                        }
+                        onClick={() => setShotFilter('ALL')}
+                      >
+                        全部
+                      </button>
+                      {MEDIA_SHOT_TYPES.slice(0, 5).map((shot) => (
+                        <button
+                          key={shot}
+                          type="button"
+                          data-testid={`studio-media-filter-${shot}`}
+                          className={
+                            shotFilter === shot
+                              ? 'gm-studio-media-pill is-active'
+                              : 'gm-studio-media-pill'
+                          }
+                          onClick={() => setShotFilter(shot)}
+                        >
+                          {MEDIA_SHOT_TYPE_SHORT[shot]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
                 {mediaLoading && mediaItems.length === 0 ? (
                   <SignalSkeleton variant="row" rows={2} />
                 ) : mediaItems.length === 0 ? (
@@ -246,11 +358,17 @@ export function StudioMediaPopover({
                     <span>暂无图片</span>
                     <Explain text="可在「品牌」上传产品实拍图，或切至右侧「AI 配图」按需生成。" />
                   </div>
+                ) : rankedMedia.length === 0 ? (
+                  <div className="gm-studio-media-empty">无匹配图</div>
                 ) : (
                   <div className="gm-studio-media-grid">
-                    {mediaItems.map((asset) => {
+                    {rankedMedia.map(({ asset, recommended }) => {
                       const displayTitle = sanitizeEntityTitleSegment(asset.title, '产品图片');
                       const thumbSrc = resolveMediaUrl(asset.thumbUrl || asset.url);
+                      const tags = normalizeMediaTags(asset.tags);
+                      const shotLabel = asset.shotType
+                        ? MEDIA_SHOT_TYPE_SHORT[asset.shotType]
+                        : null;
                       return (
                         <button
                           key={asset.id}
@@ -260,18 +378,43 @@ export function StudioMediaPopover({
                           disabled={readOnly || Boolean(insertingId)}
                           onClick={() => void handleSelectPhoto(asset)}
                         >
-                          <img
-                            src={thumbSrc}
-                            alt={displayTitle}
-                            loading="lazy"
-                            className="gm-studio-media-thumb"
-                          />
+                          <span className="gm-studio-media-thumb-wrap">
+                            <img
+                              src={thumbSrc}
+                              alt={displayTitle}
+                              loading="lazy"
+                              className="gm-studio-media-thumb"
+                            />
+                            {recommended ? (
+                              <span
+                                className="gm-studio-media-badge is-rec"
+                                data-testid={`studio-media-rec-${asset.id}`}
+                              >
+                                推荐
+                              </span>
+                            ) : shotLabel ? (
+                              <span className="gm-studio-media-badge">{shotLabel}</span>
+                            ) : null}
+                          </span>
                           <span className="gm-studio-media-item-title" title={displayTitle}>
                             {displayTitle}
                           </span>
+                          {tags.length > 0 ? (
+                            <span className="gm-studio-media-item-tags">
+                              {tags.slice(0, 2).map((tag) => (
+                                <span key={tag} className="gm-studio-media-tag">
+                                  {tag}
+                                </span>
+                              ))}
+                            </span>
+                          ) : null}
                           <span className="gm-studio-media-item-meta">
-                            {asset.origin === 'AI_INLINE_GEN' ? 'AI 配图' : '实拍'} · 已用{' '}
-                            {asset.usedCount} 次
+                            {asset.origin === 'AI_INLINE_GEN'
+                              ? 'AI 配图'
+                              : shotLabel
+                                ? `实拍 · ${shotLabel}`
+                                : '实拍'}{' '}
+                            · 已用 {asset.usedCount} 次
                           </span>
                         </button>
                       );

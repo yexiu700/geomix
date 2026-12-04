@@ -25,7 +25,10 @@ import {
   BRAND_MEDIA_FILE_TOO_LARGE_MSG,
   BRAND_MEDIA_UPLOAD_MAX_FILES,
   IMAGE_MAX_INPUT_BYTES,
+  autoTagBrandMediaBatchSchema,
+  brandMediaListQuerySchema,
   inlineAiImageGenSchema,
+  matchBrandMediaSchema,
   ok,
   readIdempotencyKey,
   updateBrandMediaSchema,
@@ -82,10 +85,15 @@ export class BrandMediaController {
   ) {}
 
   @Get(':id/media')
-  async list(@Req() request: unknown, @Param('id') id: string) {
+  async list(
+    @Req() request: unknown,
+    @Param('id') id: string,
+    @Query() query: Record<string, unknown>,
+  ) {
     const auth = requireAuth(request);
     const brandId = parseBrandId(id);
-    return ok(await this.brandMedia.listMedia(auth.tenantId, brandId));
+    const parsedQuery = parseBody(brandMediaListQuerySchema, query ?? {});
+    return ok(await this.brandMedia.listMedia(auth.tenantId, brandId, parsedQuery));
   }
 
   @Post(':id/media')
@@ -122,10 +130,13 @@ export class BrandMediaController {
       originalname: decodeUploadFilename(file.originalname),
     }));
 
-    const title =
-      body && typeof body === 'object' && typeof (body as { title?: unknown }).title === 'string'
-        ? (body as { title: string }).title
+    const record = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+    const title = typeof record.title === 'string' ? record.title : undefined;
+    const productLineId =
+      typeof record.productLineId === 'string' && record.productLineId.trim()
+        ? record.productLineId.trim()
         : undefined;
+    const autoTag = record.autoTag === 'false' || record.autoTag === false ? false : true;
 
     return ok(
       await this.brandMedia.uploadMedia(
@@ -134,6 +145,7 @@ export class BrandMediaController {
         brandId,
         normalizedFiles,
         title,
+        { productLineId, autoTag },
       ),
     );
   }
@@ -155,6 +167,43 @@ export class BrandMediaController {
         idempotencyKey,
       ),
     );
+  }
+
+  @Post(':id/media/auto-tag-batch')
+  @HttpCode(200)
+  @UseGuards(TenantActiveGuard)
+  async autoTagBatch(@Req() request: unknown, @Param('id') id: string, @Body() body: unknown) {
+    const auth = requireAuth(request);
+    const brandId = parseBrandId(id);
+    const input = parseBody(autoTagBrandMediaBatchSchema, body ?? {});
+    return ok(await this.brandMedia.autoTagMediaBatch(auth.tenantId, brandId, input));
+  }
+
+  @Post(':id/media/match')
+  @HttpCode(200)
+  async matchMedia(@Req() request: unknown, @Param('id') id: string, @Body() body: unknown) {
+    const auth = requireAuth(request);
+    const brandId = parseBrandId(id);
+    const input = parseBody(matchBrandMediaSchema, body);
+    return ok(await this.brandMedia.matchMedia(auth.tenantId, brandId, input));
+  }
+
+  @Post(':id/media/:mediaId/auto-tag')
+  @HttpCode(200)
+  @UseGuards(TenantActiveGuard)
+  async autoTagSingle(
+    @Req() request: unknown,
+    @Param('id') id: string,
+    @Param('mediaId') rawMediaId: string,
+    @Body() body: unknown,
+  ) {
+    const auth = requireAuth(request);
+    const brandId = parseBrandId(id);
+    const mediaId = parseMediaId(rawMediaId);
+    const forceTitle = Boolean(
+      body && typeof body === 'object' && (body as { forceTitle?: unknown }).forceTitle === true,
+    );
+    return ok(await this.brandMedia.autoTagMedia(auth.tenantId, brandId, mediaId, { forceTitle }));
   }
 
   @Patch(':id/media/:mediaId')

@@ -12,6 +12,7 @@ import {
 import { Queue } from 'bullmq';
 import IORedis from 'ioredis';
 import type { FactIndexEnqueuer, FactIndexJobData } from '../brands/brand-fact-index.runner';
+import type { MediaTagEnqueuer, MediaTagJobData } from '../brands/brand-media-tag.runner';
 import type {
   DistributionEnqueuer,
   DistributionJobData,
@@ -28,6 +29,7 @@ export type {
   DistributionJobData,
   FactIndexJobData,
   GeoBatchJobData,
+  MediaTagJobData,
   VariantJobData,
   VisibilityCheckJobData,
 };
@@ -51,6 +53,7 @@ export class QueueProducer
     JobEnqueuer,
     VisibilityRunEnqueuer,
     FactIndexEnqueuer,
+    MediaTagEnqueuer,
     GeoBatchEnqueuer,
     DistributionEnqueuer,
     VariantJobEnqueuer,
@@ -111,6 +114,27 @@ export class QueueProducer
       'fact-index',
       { tenantId: data.tenantId, brandId: data.brandId },
       {
+        attempts: this.config.unitAttempts + 1,
+        backoff: { type: 'exponential', delay: this.config.backoffMs },
+        removeOnComplete: true,
+        removeOnFail: { count: 200 },
+      },
+    );
+  }
+
+  async enqueueMediaTag(data: MediaTagJobData): Promise<void> {
+    await this.connect();
+    const queue = await this.queue('fact-index');
+    await queue.add(
+      'media-tag',
+      {
+        tenantId: data.tenantId,
+        brandId: data.brandId,
+        mediaId: data.mediaId,
+        ...(data.forceTitle ? { forceTitle: true } : {}),
+      },
+      {
+        jobId: `media-tag-${data.mediaId}`,
         attempts: this.config.unitAttempts + 1,
         backoff: { type: 'exponential', delay: this.config.backoffMs },
         removeOnComplete: true,

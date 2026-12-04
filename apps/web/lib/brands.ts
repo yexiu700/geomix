@@ -1,13 +1,17 @@
 import {
   requiresBrandFactVectorIndex,
+  type AutoTagBrandMediaBatchInput,
   type BrandDeleteResponse,
   type BrandFactsResponse,
   type BrandListResponse,
   type BrandMarketAiSuggestInput,
   type BrandMarketAiSuggestResponse,
   type BrandMediaAssetRecord,
+  type BrandMediaAutoTagBatchResponse,
   type BrandMediaDeleteResponse,
+  type BrandMediaListQuery,
   type BrandMediaListResponse,
+  type BrandMediaMatchResponse,
   type BrandMediaUploadResponse,
   type BrandProductLineDeleteResponse,
   type BrandProductLineDto,
@@ -19,6 +23,7 @@ import {
   type ExtractBrandFactsResponse,
   type GeoMarket,
   type InlineAiImageGenInput,
+  type MatchBrandMediaInput,
   type UpdateBrandInput,
   type UpdateBrandMarketInput,
   type UpdateBrandMediaInput,
@@ -30,17 +35,22 @@ import { authorizedV2Request } from './api';
 import { apiBase, type SessionStorageLike } from './session';
 
 export type {
+  AutoTagBrandMediaBatchInput,
   BrandDeleteResponse,
   BrandFactsResponse,
   BrandMarketAiSuggestInput,
   BrandMarketAiSuggestResponse,
+  BrandMediaAutoTagBatchResponse,
   BrandMediaDeleteResponse,
+  BrandMediaListQuery,
   BrandMediaListResponse,
+  BrandMediaMatchResponse,
   BrandMediaUploadResponse,
   BrandProductLineDeleteResponse,
   BrandProductLineDto,
   BrandProductLineListResponse,
   ExtractBrandFactsResponse,
+  MatchBrandMediaInput,
 };
 
 export type BrandClientOptions = {
@@ -326,10 +336,16 @@ export function extractBrandFacts(
 
 export function listBrandMedia(
   brandId: string,
-  options?: BrandClientOptions,
+  options?: BrandClientOptions & Partial<BrandMediaListQuery>,
 ): Promise<BrandMediaListResponse> {
+  const qs = new URLSearchParams();
+  if (options?.productLineId?.trim()) qs.set('productLineId', options.productLineId.trim());
+  if (options?.shotType) qs.set('shotType', options.shotType);
+  if (options?.tag?.trim()) qs.set('tag', options.tag.trim());
+  if (options?.q?.trim()) qs.set('q', options.q.trim());
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
   return authorizedV2Request<BrandMediaListResponse>(
-    `/brands/${encodeURIComponent(brandId)}/media`,
+    `/brands/${encodeURIComponent(brandId)}/media${suffix}`,
     {
       method: 'GET',
       storage: options?.storage,
@@ -340,13 +356,19 @@ export function listBrandMedia(
 
 export function uploadBrandMedia(
   brandId: string,
-  input: { file: File; title?: string },
+  input: { file: File; title?: string; productLineId?: string | null; autoTag?: boolean },
   options?: BrandClientOptions,
 ): Promise<BrandMediaUploadResponse> {
   const formData = new FormData();
   formData.append('file', input.file);
   if (input.title && input.title.trim()) {
     formData.append('title', input.title.trim());
+  }
+  if (input.productLineId && input.productLineId.trim()) {
+    formData.append('productLineId', input.productLineId.trim());
+  }
+  if (input.autoTag === false) {
+    formData.append('autoTag', 'false');
   }
   return authorizedV2Request<BrandMediaUploadResponse>(
     `/brands/${encodeURIComponent(brandId)}/media`,
@@ -369,6 +391,54 @@ export function updateBrandMediaAlt(
     `/brands/${encodeURIComponent(brandId)}/media/${encodeURIComponent(mediaId)}`,
     {
       method: 'PATCH',
+      body: input,
+      storage: options?.storage,
+      signal: options?.signal,
+    },
+  );
+}
+
+export function autoTagBrandMedia(
+  brandId: string,
+  mediaId: string,
+  options?: BrandClientOptions & { forceTitle?: boolean },
+): Promise<BrandMediaAssetRecord> {
+  return authorizedV2Request<BrandMediaAssetRecord>(
+    `/brands/${encodeURIComponent(brandId)}/media/${encodeURIComponent(mediaId)}/auto-tag`,
+    {
+      method: 'POST',
+      body: options?.forceTitle ? { forceTitle: true } : {},
+      storage: options?.storage,
+      signal: options?.signal,
+    },
+  );
+}
+
+export function autoTagBrandMediaBatch(
+  brandId: string,
+  input: AutoTagBrandMediaBatchInput = {},
+  options?: BrandClientOptions,
+): Promise<BrandMediaAutoTagBatchResponse> {
+  return authorizedV2Request<BrandMediaAutoTagBatchResponse>(
+    `/brands/${encodeURIComponent(brandId)}/media/auto-tag-batch`,
+    {
+      method: 'POST',
+      body: input,
+      storage: options?.storage,
+      signal: options?.signal,
+    },
+  );
+}
+
+export function matchBrandMedia(
+  brandId: string,
+  input: MatchBrandMediaInput,
+  options?: BrandClientOptions,
+): Promise<BrandMediaMatchResponse> {
+  return authorizedV2Request<BrandMediaMatchResponse>(
+    `/brands/${encodeURIComponent(brandId)}/media/match`,
+    {
+      method: 'POST',
       body: input,
       storage: options?.storage,
       signal: options?.signal,

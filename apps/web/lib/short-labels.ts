@@ -8,6 +8,8 @@ import type {
   GeoTargetFormat,
   HumanizePreset,
   L1ChannelProvider,
+  MediaShotType,
+  MediaTagStatus,
   NearMissTier,
 } from '@geomix/shared';
 
@@ -101,4 +103,20 @@ export const WORKSPACE_NAV_SHORT: Record<
   '/visibility': '诊断',
   '/studio': '写作',
   '/publish': '发布',
+};
+
+export const MEDIA_SHOT_TYPE_SHORT: Record<MediaShotType, string> = {
+  PRODUCT: '产品',
+  DETAIL: '细节',
+  SCENARIO: '场景',
+  COMPARISON: '对比',
+  PROOF: '背书',
+  OTHER: '其他',
+};
+
+export const MEDIA_TAG_STATUS_SHORT: Record<MediaTagStatus, string> = {
+  NONE: '待补标',
+  TAGGING: '打标中',
+  READY: '已打标',
+  FAILED: '失败',
 };

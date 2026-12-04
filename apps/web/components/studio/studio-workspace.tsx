@@ -675,6 +675,9 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
                   brandId={activeBrand.id}
                   market={activeMarket}
                   hasArticle={Boolean(activeArticle)}
+                  articleTitle={draftTitle || activeArticle?.title}
+                  targetPrompt={activeArticle?.targetPrompt || targetPrompt}
+                  productLineId={activeArticle?.productLineId ?? activeProductLineId}
                   mediaItems={brandMedia}
                   mediaLoading={brandMediaLoading}
                   readOnly={readOnly}

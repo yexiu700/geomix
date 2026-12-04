@@ -1,9 +1,12 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import {
+  BRAND_MEDIA_WRITING_MIN_SCORE,
   GEO_BRIEF_SOURCES,
   defaultTargetFormatForMarket,
   finishStatus,
+  isMediaShotType,
+  normalizeMediaTags,
   readProductLineMarketCompetitors,
   targetFormatsForMarket,
   type GeoBriefSource,
@@ -12,12 +15,16 @@ import {
   type GeoTargetFormat,
   type SupportedLocale,
 } from '@geomix/shared';
+import { BrandMediaTagRunner } from '../brands/brand-media-tag.runner';
 import { BillingService } from '../billing/billing.service';
 import { QuotaService } from '../billing/quota.service';
 import { ComplianceService } from '../infra/compliance';
 import { ProviderError } from '../infra/provider-error';
 import { PrismaService } from '../prisma/prisma.service';
-import { StudioGenerationService } from './studio-generation.service';
+import {
+  StudioGenerationService,
+  type StudioBrandMediaAssetContext,
+} from './studio-generation.service';
 import {
   deriveGeoArticleId,
   extractCompetitorNames,
@@ -58,6 +65,9 @@ export class GeoBatchRunner implements GeoBatchHandler {
     @Inject(QuotaService) private readonly quota: QuotaService,
     @Inject(StudioGenerationService) private readonly generation: StudioGenerationService,
     @Inject(ComplianceService) private readonly compliance: ComplianceService,
+    @Optional()
+    @Inject(BrandMediaTagRunner)
+    private readonly mediaTagRunner?: BrandMediaTagRunner,
   ) {}
 
   async process(payload: GeoBatchJobData): Promise<void> {
@@ -104,7 +114,16 @@ export class GeoBatchRunner implements GeoBatchHandler {
         typeof tx.brandMediaAsset?.findMany === 'function'
           ? await tx.brandMediaAsset.findMany({
               where: { tenantId, brandId: job.brandId },
-              select: { id: true, title: true, url: true, origin: true },
+              select: {
+                id: true,
+                title: true,
+                url: true,
+                origin: true,
+                productLineId: true,
+                shotType: true,
+                tags: true,
+                description: true,
+              },
               orderBy: { createdAt: 'desc' },
               take: 8,
             })
@@ -231,6 +250,42 @@ export class GeoBatchRunner implements GeoBatchHandler {
           ? (brief.sourceType as GeoBriefSource)
           : undefined;
         const overrideRaw = recipeOverrides?.[recipe];
+        const briefMediaAssets: StudioBrandMediaAssetContext[] = this.mediaTagRunner
+          ? (
+              await this.mediaTagRunner
+                .retrieveRelevantBrandMedia({
+                  tenantId,
+                  brandId: job.brandId,
+                  query: queryText,
+                  productLineId: briefProductLineId,
+                  limit: 6,
+                  minScore: BRAND_MEDIA_WRITING_MIN_SCORE,
+                })
+                .catch(() => [])
+            ).map((m) => ({
+              id: m.id,
+              title: m.title,
+              url: m.url,
+              origin: m.origin,
+              shotType: m.shotType,
+              tags: m.tags,
+              description: m.description,
+            }))
+          : brandMediaAssets
+              .filter(
+                (m) =>
+                  !briefProductLineId || !m.productLineId || m.productLineId === briefProductLineId,
+              )
+              .map((m) => ({
+                id: m.id,
+                title: m.title,
+                url: m.url,
+                origin: m.origin,
+                shotType: isMediaShotType(m.shotType) ? m.shotType : null,
+                tags: normalizeMediaTags(m.tags),
+                description: m.description ?? null,
+              }));
+
         const generated = await this.generation.generateArticle({
           tenantId,
           articleId,
@@ -260,7 +315,7 @@ export class GeoBatchRunner implements GeoBatchHandler {
           targetFanOuts: brief.targetFanOuts,
           factSnippets,
           matchedFactIds,
-          brandMediaAssets,
+          brandMediaAssets: briefMediaAssets,
           customToneNote: pref?.customToneNote ?? null,
           customForbiddenWords: pref?.customForbiddenWords ?? [],
           recipeOverride: typeof overrideRaw === 'string' ? overrideRaw : null,

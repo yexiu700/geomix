@@ -1,10 +1,12 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   AI_IMAGE_DEFAULT_RATIO,
   API_ERROR,
   AUTH_ERROR,
   BILLING_ERROR,
+  BRAND_MEDIA_AUTO_TAG_BATCH_MAX,
+  BRAND_MEDIA_DESCRIPTION_MAX_CHARS,
   BRAND_MEDIA_FILE_FORMAT_MSG,
   BRAND_MEDIA_FILE_TOO_LARGE_MSG,
   BRAND_MEDIA_THUMB_MAX_EDGE,
@@ -14,31 +16,55 @@ import {
   IMAGE_MAX_PIXELS,
   IMAGE_WARN_WIDTH,
   QUOTA_DEFAULTS,
+  buildMediaMarkdownSnippet,
   buildStorageSummary,
   checkImageWidthWarning,
+  isMediaShotType,
+  isMediaTagStatus,
+  normalizeMediaTags,
   parseEnv,
   sanitizeMediaOriginalName,
+  scoreBrandMediaRelevance,
   type BrandMediaAssetRecord,
+  type BrandMediaAutoTagBatchResponse,
   type BrandMediaDeleteResponse,
+  type BrandMediaListQuery,
   type BrandMediaListResponse,
+  type BrandMediaMatchItem,
+  type BrandMediaMatchResponse,
   type BrandMediaOrigin,
   type BrandMediaUploadResponse,
+  type MediaShotType,
   type MediaStorageSummary,
+  type MediaTagStatus,
+  type ParsedAutoTagBrandMediaBatchInput,
   type ParsedInlineAiImageGenInput,
-  type UpdateBrandMediaInput,
+  type ParsedMatchBrandMediaInput,
+  type ParsedUpdateBrandMediaInput,
 } from '@geomix/shared';
 import sharp from 'sharp';
 import { BillingService } from '../billing/billing.service';
 import { TX_OPTIONS } from '../billing/billing.sql';
 import { QuotaService } from '../billing/quota.service';
 import { ApiError } from '../common/api-error';
+import {
+  FreeActionRateLimiter,
+  readMediaAutoTagRateLimit,
+} from '../common/free-action-rate-limiter';
 import { ComplianceService } from '../infra/compliance';
 import { compressImage, placeholderPng, type CompressedImage } from '../infra/compress';
 import { ImageService } from '../infra/image';
 import { PROVIDER_KIND, ProviderError } from '../infra/provider-error';
 import { StorageService } from '../infra/storage';
+import { VisionService } from '../infra/vision';
 import { PrismaService } from '../prisma/prisma.service';
 import { runInTenant } from '../tenant/tenant-context';
+import {
+  BrandMediaTagRunner,
+  MEDIA_TAG_ENQUEUER,
+  type MediaTagEnqueuer,
+} from './brand-media-tag.runner';
+import { BrandProductLinesService } from './brand-product-lines.service';
 import {
   GALLERY_MAX_INPUT_BYTES_TOKEN,
   objectNameFromKey,
@@ -56,8 +82,13 @@ const ALLOWED_DECLARED_MIMES = new Set([
 type BrandMediaRow = {
   id: string;
   brandId: string;
+  productLineId?: string | null;
   origin: string;
   title: string;
+  shotType?: string | null;
+  tags?: string[];
+  description?: string | null;
+  tagStatus?: string;
   objectKey: string;
   thumbKey: string | null;
   url: string;
@@ -94,6 +125,13 @@ export class BrandMediaService {
     @Inject(ComplianceService) private readonly compliance: ComplianceService,
     @Inject(ImageService) private readonly image: ImageService,
     @Inject(GALLERY_MAX_INPUT_BYTES_TOKEN) private readonly maxInputBytes: () => number,
+    @Optional() @Inject(BrandMediaTagRunner) private readonly tagRunner?: BrandMediaTagRunner,
+    @Optional() @Inject(MEDIA_TAG_ENQUEUER) private readonly mediaTagEnqueuer?: MediaTagEnqueuer,
+    @Optional() @Inject(VisionService) private readonly vision?: VisionService,
+    @Optional() @Inject(FreeActionRateLimiter) private readonly rateLimiter?: FreeActionRateLimiter,
+    @Optional()
+    @Inject(BrandProductLinesService)
+    private readonly productLines?: BrandProductLinesService,
   ) {}
 
   computeMediaExpiry(
@@ -144,7 +182,11 @@ export class BrandMediaService {
     return timingSafeEqual(actualBuf, expectedBuf);
   }
 
-  async listMedia(tenantId: string, brandId: string): Promise<BrandMediaListResponse> {
+  async listMedia(
+    tenantId: string,
+    brandId: string,
+    query?: BrandMediaListQuery,
+  ): Promise<BrandMediaListResponse> {
     const brand = await this.prisma.scoped.brand.findFirst({
       where: { id: brandId },
       select: { id: true },
@@ -153,14 +195,38 @@ export class BrandMediaService {
       throw new ApiError(404, AUTH_ERROR.NOT_FOUND, '品牌不存在');
     }
 
-    const rows = await this.prisma.scoped.brandMediaAsset.findMany({
+    const rows = (await this.prisma.scoped.brandMediaAsset.findMany({
       where: { brandId },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    });
+    })) as BrandMediaRow[];
+
+    let filtered = rows;
+    if (query?.productLineId) {
+      const targetLineId = query.productLineId.trim();
+      filtered = filtered.filter((row) => !row.productLineId || row.productLineId === targetLineId);
+    }
+    if (query?.shotType) {
+      filtered = filtered.filter((row) => row.shotType === query.shotType);
+    }
+    if (query?.tag) {
+      const tagLower = query.tag.trim().toLowerCase();
+      filtered = filtered.filter((row) =>
+        normalizeMediaTags(row.tags).some((item) => item.toLowerCase().includes(tagLower)),
+      );
+    }
+    if (query?.q) {
+      const qLower = query.q.trim().toLowerCase();
+      filtered = filtered.filter((row) => {
+        const haystack = [row.title, row.description ?? '', ...normalizeMediaTags(row.tags)]
+          .join(' ')
+          .toLowerCase();
+        return haystack.includes(qLower);
+      });
+    }
 
     const storage = await this.readStorageSummary(tenantId);
     return {
-      items: rows.map((row) => this.presentAsset(tenantId, row)),
+      items: filtered.map((row) => this.presentAsset(tenantId, row)),
       storage,
     };
   }
@@ -171,6 +237,7 @@ export class BrandMediaService {
     brandId: string,
     files: readonly UploadedFileLike[],
     defaultTitle?: string,
+    options?: { productLineId?: string | null; autoTag?: boolean },
   ): Promise<BrandMediaUploadResponse> {
     const brand = await this.prisma.scoped.brand.findFirst({
       where: { id: brandId },
@@ -178,6 +245,11 @@ export class BrandMediaService {
     });
     if (!brand) {
       throw new ApiError(404, AUTH_ERROR.NOT_FOUND, '品牌不存在');
+    }
+
+    const productLineId = options?.productLineId?.trim() || null;
+    if (productLineId) {
+      await this.assertProductLineBelongsToBrand(brandId, productLineId);
     }
 
     if (!Array.isArray(files) || files.length === 0) {
@@ -257,6 +329,8 @@ export class BrandMediaService {
         userId,
       });
 
+      const shouldAutoTag = options?.autoTag !== false && Boolean(this.tagRunner);
+      const shouldEnqueueAsync = shouldAutoTag && this.canEnqueueAsyncTagging();
       const assetId = `bma_${Date.now().toString(36)}_${randomBytes(6).toString('hex')}`;
       const created = await this.persistCompressedAsset({
         tenantId,
@@ -266,9 +340,48 @@ export class BrandMediaService {
         title,
         compressed,
         thumbBuffer,
+        ...(productLineId ? { productLineId } : {}),
+        ...(shouldEnqueueAsync ? { tagStatus: 'TAGGING' as const } : {}),
       });
 
-      uploadedItems.push(this.presentAsset(tenantId, created));
+      let finalRow: BrandMediaRow = created;
+      if (shouldAutoTag && this.tagRunner) {
+        if (shouldEnqueueAsync && this.mediaTagEnqueuer) {
+          try {
+            await this.mediaTagEnqueuer.enqueueMediaTag({
+              tenantId,
+              brandId,
+              mediaId: created.id,
+            });
+          } catch {
+            const inlineTagged = await this.tagRunner
+              .tagAsset({
+                tenantId,
+                brandId,
+                mediaId: created.id,
+                imageBuffer: compressed.body,
+              })
+              .catch(() => null);
+            if (inlineTagged) {
+              finalRow = inlineTagged;
+            }
+          }
+        } else {
+          const inlineTagged = await this.tagRunner
+            .tagAsset({
+              tenantId,
+              brandId,
+              mediaId: created.id,
+              imageBuffer: compressed.body,
+            })
+            .catch(() => null);
+          if (inlineTagged) {
+            finalRow = inlineTagged;
+          }
+        }
+      }
+
+      uploadedItems.push(this.presentAsset(tenantId, finalRow));
     }
 
     const storage = await this.readStorageSummary(tenantId);
@@ -439,6 +552,8 @@ export class BrandMediaService {
           thumbBuffer,
           aiPrompt: prompt,
           aiModel: rawItem.model,
+          description: prompt.slice(0, BRAND_MEDIA_DESCRIPTION_MAX_CHARS),
+          tagStatus: 'READY',
         });
 
         try {
@@ -460,6 +575,17 @@ export class BrandMediaService {
         await this.billing
           .close({ tenantId, reservationId: reservation.id })
           .catch(() => undefined);
+
+        if (this.tagRunner) {
+          await this.tagRunner
+            .refreshEmbeddingForAsset(tenantId, brandId, created.id, {
+              title,
+              shotType: null,
+              tags: style ? [style] : [],
+              description: prompt.slice(0, BRAND_MEDIA_DESCRIPTION_MAX_CHARS),
+            })
+            .catch(() => undefined);
+        }
 
         return this.presentAsset(tenantId, created);
       } catch (error) {
@@ -501,6 +627,9 @@ export class BrandMediaService {
     thumbBuffer: Buffer;
     aiPrompt?: string;
     aiModel?: string;
+    productLineId?: string | null;
+    description?: string | null;
+    tagStatus?: MediaTagStatus;
   }): Promise<BrandMediaRow> {
     const {
       tenantId,
@@ -512,6 +641,9 @@ export class BrandMediaService {
       thumbBuffer,
       aiPrompt,
       aiModel,
+      productLineId,
+      description,
+      tagStatus,
     } = params;
     const mainName = `brand-media-${assetId}.jpg`;
     const thumbName = `brand-media-${assetId}-thumb.jpg`;
@@ -561,6 +693,9 @@ export class BrandMediaService {
             height: compressed.height,
             ...(aiPrompt !== undefined ? { aiPrompt } : {}),
             ...(aiModel !== undefined ? { aiModel } : {}),
+            ...(productLineId !== undefined ? { productLineId } : {}),
+            ...(description !== undefined ? { description } : {}),
+            ...(tagStatus !== undefined ? { tagStatus } : {}),
           },
         });
       }, TX_OPTIONS);
@@ -578,15 +713,26 @@ export class BrandMediaService {
     userId: string,
     brandId: string,
     mediaId: string,
-    input: UpdateBrandMediaInput,
+    input: ParsedUpdateBrandMediaInput,
   ): Promise<BrandMediaAssetRecord> {
-    const title = input.title.trim();
-    await this.compliance.assertAllowed({
-      text: title,
-      action: 'brand_media_update',
-      tenantId,
-      userId,
-    });
+    const textToCheck = [
+      input.title?.trim() ?? '',
+      input.description?.trim() ?? '',
+      ...(input.tags ?? []),
+    ].filter((part) => part.length > 0);
+
+    if (textToCheck.length > 0) {
+      await this.compliance.assertAllowed({
+        text: textToCheck.join('\n'),
+        action: 'brand_media_update',
+        tenantId,
+        userId,
+      });
+    }
+
+    if (input.productLineId) {
+      await this.assertProductLineBelongsToBrand(brandId, input.productLineId);
+    }
 
     const existing = await this.prisma.scoped.brandMediaAsset.findFirst({
       where: { id: mediaId, brandId },
@@ -596,11 +742,264 @@ export class BrandMediaService {
       throw new ApiError(404, AUTH_ERROR.NOT_FOUND, '图片不存在');
     }
 
-    const updated = await this.prisma.scoped.brandMediaAsset.update({
+    const data: {
+      title?: string;
+      shotType?: MediaShotType | null;
+      tags?: string[];
+      description?: string | null;
+      productLineId?: string | null;
+      tagStatus?: MediaTagStatus;
+    } = {};
+
+    if (input.title !== undefined) {
+      data.title = input.title.trim();
+    }
+    if (input.shotType !== undefined) {
+      data.shotType = input.shotType;
+    }
+    if (input.tags !== undefined) {
+      data.tags = normalizeMediaTags(input.tags);
+    }
+    if (input.description !== undefined) {
+      data.description = input.description;
+    }
+    if (input.productLineId !== undefined) {
+      data.productLineId = input.productLineId;
+    }
+    if (
+      input.shotType !== undefined ||
+      input.tags !== undefined ||
+      input.description !== undefined
+    ) {
+      data.tagStatus = 'READY';
+    }
+
+    const updated = (await this.prisma.scoped.brandMediaAsset.update({
       where: { id: mediaId },
-      data: { title },
-    });
+      data,
+    })) as BrandMediaRow;
+
+    if (this.tagRunner) {
+      await this.tagRunner
+        .refreshEmbeddingForAsset(tenantId, brandId, mediaId, {
+          title: updated.title,
+          shotType: isMediaShotType(updated.shotType) ? updated.shotType : null,
+          tags: normalizeMediaTags(updated.tags),
+          description: updated.description ?? null,
+        })
+        .catch(() => undefined);
+    }
+
     return this.presentAsset(tenantId, updated);
+  }
+
+  async autoTagMedia(
+    tenantId: string,
+    brandId: string,
+    mediaId: string,
+    options?: { forceTitle?: boolean },
+  ): Promise<BrandMediaAssetRecord> {
+    this.rateLimiter?.assertAllowed('brand_media_auto_tag', tenantId, readMediaAutoTagRateLimit());
+
+    const existing = await this.prisma.scoped.brandMediaAsset.findFirst({
+      where: { id: mediaId, brandId },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new ApiError(404, AUTH_ERROR.NOT_FOUND, '图片不存在');
+    }
+    if (!this.tagRunner) {
+      throw new ApiError(503, API_ERROR.UPSTREAM_UNAVAILABLE, '图片自动打标服务暂未就绪');
+    }
+
+    const tagged = await this.tagRunner.tagAsset({
+      tenantId,
+      brandId,
+      mediaId,
+      forceTitle: options?.forceTitle,
+    });
+    if (!tagged) {
+      throw new ApiError(404, AUTH_ERROR.NOT_FOUND, '图片不存在');
+    }
+    return this.presentAsset(tenantId, tagged);
+  }
+
+  async autoTagMediaBatch(
+    tenantId: string,
+    brandId: string,
+    input: ParsedAutoTagBrandMediaBatchInput,
+  ): Promise<BrandMediaAutoTagBatchResponse> {
+    this.rateLimiter?.assertAllowed('brand_media_auto_tag', tenantId, readMediaAutoTagRateLimit());
+
+    const brand = await this.prisma.scoped.brand.findFirst({
+      where: { id: brandId },
+      select: { id: true },
+    });
+    if (!brand) {
+      throw new ApiError(404, AUTH_ERROR.NOT_FOUND, '品牌不存在');
+    }
+    if (!this.tagRunner) {
+      throw new ApiError(503, API_ERROR.UPSTREAM_UNAVAILABLE, '图片自动打标服务暂未就绪');
+    }
+
+    const rows = (await this.prisma.scoped.brandMediaAsset.findMany({
+      where: {
+        brandId,
+        ...(input.mediaIds && input.mediaIds.length > 0
+          ? { id: { in: input.mediaIds } }
+          : input.onlyUntagged
+            ? { tagStatus: { in: ['NONE', 'FAILED'] } }
+            : {}),
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: BRAND_MEDIA_AUTO_TAG_BATCH_MAX,
+    })) as BrandMediaRow[];
+
+    let queued = 0;
+    let tagged = 0;
+    let failed = 0;
+    const resultItems: Array<{ id: string; tagStatus: MediaTagStatus }> = [];
+    const useAsync = this.canEnqueueAsyncTagging();
+
+    for (const row of rows) {
+      if (useAsync && this.mediaTagEnqueuer) {
+        try {
+          await this.prisma.scoped.brandMediaAsset.update({
+            where: { id: row.id },
+            data: { tagStatus: 'TAGGING' },
+          });
+          await this.mediaTagEnqueuer.enqueueMediaTag({
+            tenantId,
+            brandId,
+            mediaId: row.id,
+            forceTitle: input.forceTitle,
+          });
+          queued += 1;
+          resultItems.push({ id: row.id, tagStatus: 'TAGGING' });
+          continue;
+        } catch {
+          // Fall through to inline tagging when queue is unavailable
+        }
+      }
+
+      const updated = await this.tagRunner.tagAsset({
+        tenantId,
+        brandId,
+        mediaId: row.id,
+        forceTitle: input.forceTitle,
+      });
+      const status: MediaTagStatus =
+        updated && isMediaTagStatus(updated.tagStatus) ? updated.tagStatus : 'FAILED';
+      if (status === 'READY') tagged += 1;
+      else failed += 1;
+      resultItems.push({ id: row.id, tagStatus: status });
+    }
+
+    return { queued, tagged, failed, items: resultItems };
+  }
+
+  async matchMedia(
+    tenantId: string,
+    brandId: string,
+    input: ParsedMatchBrandMediaInput,
+  ): Promise<BrandMediaMatchResponse> {
+    const brand = await this.prisma.scoped.brand.findFirst({
+      where: { id: brandId },
+      select: { id: true },
+    });
+    if (!brand) {
+      throw new ApiError(404, AUTH_ERROR.NOT_FOUND, '品牌不存在');
+    }
+
+    if (this.tagRunner) {
+      const matched = await this.tagRunner.retrieveRelevantBrandMedia({
+        tenantId,
+        brandId,
+        query: input.query,
+        productLineId: input.productLineId ?? null,
+        shotTypes: input.shotTypes,
+        excludeIds: input.excludeIds,
+        limit: input.limit,
+        minScore: input.minScore,
+      });
+      const items: BrandMediaMatchItem[] = matched.map((row) => ({
+        ...this.presentAsset(tenantId, row),
+        score: row.score,
+        matchedTags: row.matchedTags,
+        matchSource: row.matchSource,
+        markdownSnippet: row.markdownSnippet,
+      }));
+      return { items };
+    }
+
+    // Fallback lexical matching when tagRunner is not wired in isolated unit tests
+    const rows = (await this.prisma.scoped.brandMediaAsset.findMany({
+      where: { brandId },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    })) as BrandMediaRow[];
+
+    const excludeSet = new Set(input.excludeIds ?? []);
+    const shotSet = input.shotTypes?.length ? new Set(input.shotTypes) : null;
+    const scored: BrandMediaMatchItem[] = [];
+
+    for (const row of rows) {
+      if (excludeSet.has(row.id)) continue;
+      if (input.productLineId && row.productLineId && row.productLineId !== input.productLineId) {
+        continue;
+      }
+      const shot = isMediaShotType(row.shotType) ? row.shotType : null;
+      if (shotSet && (!shot || !shotSet.has(shot))) continue;
+      const res = scoreBrandMediaRelevance(
+        input.query,
+        {
+          title: row.title,
+          shotType: shot,
+          tags: normalizeMediaTags(row.tags),
+          description: row.description ?? null,
+          productLineId: row.productLineId ?? null,
+          usedCount: row.usedCount,
+        },
+        { productLineId: input.productLineId ?? null, preferredShotTypes: input.shotTypes },
+      );
+      if (res.score < input.minScore) continue;
+      scored.push({
+        ...this.presentAsset(tenantId, row),
+        score: res.score,
+        matchedTags: res.matchedTags,
+        matchSource: res.matchSource,
+        markdownSnippet: buildMediaMarkdownSnippet({
+          brandId: row.brandId,
+          id: row.id,
+          title: row.title,
+        }),
+      });
+    }
+
+    scored.sort((a, b) => b.score - a.score || a.usedCount - b.usedCount);
+    return { items: scored.slice(0, input.limit) };
+  }
+
+  private canEnqueueAsyncTagging(): boolean {
+    if (!this.mediaTagEnqueuer || !this.vision) return false;
+    if (this.vision.isFake()) return false;
+    return (process.env.STORAGE_DRIVER ?? 'memory').trim().toLowerCase() !== 'memory';
+  }
+
+  private async assertProductLineBelongsToBrand(
+    brandId: string,
+    productLineId: string,
+  ): Promise<void> {
+    if (this.productLines) {
+      await this.productLines.assertBelongsToBrand(brandId, productLineId);
+      return;
+    }
+    const line = await this.prisma.scoped.brandProductLine.findFirst({
+      where: { id: productLineId, brandId },
+      select: { id: true },
+    });
+    if (!line) {
+      throw new ApiError(404, AUTH_ERROR.NOT_FOUND, '产品线不存在');
+    }
   }
 
   async removeMedia(
@@ -715,8 +1114,13 @@ export class BrandMediaService {
     return {
       id: row.id,
       brandId: row.brandId,
+      productLineId: row.productLineId ?? null,
       origin,
       title: row.title,
+      shotType: isMediaShotType(row.shotType) ? row.shotType : null,
+      tags: normalizeMediaTags(row.tags),
+      description: row.description ?? null,
+      tagStatus: isMediaTagStatus(row.tagStatus) ? row.tagStatus : 'NONE',
       objectKey: row.objectKey,
       thumbKey: row.thumbKey,
       url: `${row.url}?tid=${tidParam}&exp=${exp}&sig=${fileSig}`,

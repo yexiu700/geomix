@@ -9,6 +9,7 @@ import { OUTBOUND_HTTP_DEPS, OutboundHttpClient, type OutboundHttpDeps } from '.
 import { fetchPublicPage, type FetchDeps } from './public-fetch';
 import { SearchService } from './search';
 import { StorageService } from './storage';
+import { VisionService } from './vision';
 
 export type PublicFetchOptions = {
   signal?: AbortSignal;
@@ -111,6 +112,10 @@ export class PublicFetchService {
       },
     },
     {
+      provide: VisionService,
+      useFactory: () => VisionService.fromEnv(process.env),
+    },
+    {
       provide: OutboundHttpClient,
       inject: [{ token: OUTBOUND_HTTP_DEPS, optional: true }],
       useFactory: (deps?: OutboundHttpDeps) => new OutboundHttpClient(deps),
@@ -124,6 +129,7 @@ export class PublicFetchService {
     SearchService,
     PublicFetchService,
     ImageService,
+    VisionService,
     OutboundHttpClient,
   ],
 })

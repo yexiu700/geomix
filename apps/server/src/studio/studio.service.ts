@@ -4,14 +4,17 @@ import {
   API_ERROR,
   AUTH_ERROR,
   BILLING_ERROR,
+  BRAND_MEDIA_WRITING_MIN_SCORE,
   GEO_BRIEF_SOURCES,
   buildArticleSeoMetadata,
   decodeBasicHtmlEntities,
   defaultTargetFormatForMarket,
   evaluateGeoArticle,
   filterRelevantFanOutQueries,
+  isMediaShotType,
   markdownToSanitizedHtml,
   normalizeLatinFullwidthPunctuation,
+  normalizeMediaTags,
   readProductLineMarketCompetitors,
   replaceComplianceInTextSegments,
   resolveEffectiveCategory,
@@ -47,6 +50,7 @@ import {
   type SupportedLocale,
 } from '@geomix/shared';
 import type { RetrievedBrandFactSnippet } from '../brands/brand-fact-index.runner';
+import { BrandMediaTagRunner } from '../brands/brand-media-tag.runner';
 import { BrandsService } from '../brands/brands.service';
 import { BillingService, type ReservationView } from '../billing/billing.service';
 import { isUniqueViolation } from '../billing/billing.sql';
@@ -64,6 +68,7 @@ import { GEO_BATCH_ENQUEUER, type GeoBatchEnqueuer } from './geo-batch.runner';
 import {
   StudioGenerationService,
   type StudioBrandContext,
+  type StudioBrandMediaAssetContext,
   type StudioMarketContext,
   type StudioProductLineContext,
 } from './studio-generation.service';
@@ -135,7 +140,7 @@ export type PreparedStudioStream =
       targetFanOuts: string[];
       factSnippets: RetrievedBrandFactSnippet[];
       matchedFactIds: string[];
-      brandMediaAssets?: Array<{ id: string; title: string; url: string; origin?: string }>;
+      brandMediaAssets?: StudioBrandMediaAssetContext[];
       customToneNote: string | null;
       customForbiddenWords: string[];
       recipeOverride: string | null;
@@ -166,6 +171,9 @@ export class StudioService {
     @Optional()
     @Inject(GEO_BATCH_ENQUEUER)
     private readonly batchEnqueuer?: GeoBatchEnqueuer,
+    @Optional()
+    @Inject(BrandMediaTagRunner)
+    private readonly mediaTagRunner?: BrandMediaTagRunner,
   ) {}
 
   async listArticles(brandId: string, query: GeoArticleListQuery): Promise<GeoArticleListResponse> {
@@ -746,15 +754,62 @@ export class StudioService {
         allowedProductLineIds,
       );
       const matchedFactIds = [...new Set(factSnippets.map((f) => f.factId))];
-      const brandMediaAssets =
+      let brandMediaAssets: StudioBrandMediaAssetContext[] = [];
+      if (this.mediaTagRunner) {
+        const retrievedMedia = await this.mediaTagRunner
+          .retrieveRelevantBrandMedia({
+            tenantId: auth.tenantId,
+            brandId: resolved.brand.id,
+            query: queryText,
+            productLineId: effectiveProductLineId,
+            limit: 6,
+            minScore: BRAND_MEDIA_WRITING_MIN_SCORE,
+          })
+          .catch(() => []);
+        brandMediaAssets = retrievedMedia.map((m) => ({
+          id: m.id,
+          title: m.title,
+          url: m.url,
+          origin: m.origin,
+          shotType: m.shotType,
+          tags: m.tags,
+          description: m.description,
+        }));
+      }
+      if (
+        brandMediaAssets.length === 0 &&
+        !this.mediaTagRunner &&
         typeof this.prisma.scoped.brandMediaAsset?.findMany === 'function'
-          ? await this.prisma.scoped.brandMediaAsset.findMany({
-              where: { brandId: resolved.brand.id },
-              select: { id: true, title: true, url: true, origin: true },
-              orderBy: { createdAt: 'desc' },
-              take: 8,
-            })
-          : [];
+      ) {
+        const rawMedia = await this.prisma.scoped.brandMediaAsset.findMany({
+          where: {
+            brandId: resolved.brand.id,
+            ...(effectiveProductLineId
+              ? { OR: [{ productLineId: effectiveProductLineId }, { productLineId: null }] }
+              : {}),
+          },
+          select: {
+            id: true,
+            title: true,
+            url: true,
+            origin: true,
+            shotType: true,
+            tags: true,
+            description: true,
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 8,
+        });
+        brandMediaAssets = rawMedia.map((m) => ({
+          id: m.id,
+          title: m.title,
+          url: m.url,
+          origin: m.origin,
+          shotType: isMediaShotType(m.shotType) ? m.shotType : null,
+          tags: normalizeMediaTags(m.tags),
+          description: m.description ?? null,
+        }));
+      }
 
       const reservation = await this.billing.reserve({
         tenantId: auth.tenantId,
@@ -1070,6 +1125,26 @@ export class StudioService {
           .updateMany({
             where: { id: prepared.briefId },
             data: { status: 'DONE' },
+          })
+          .catch(() => undefined);
+      }
+
+      const generatedMediaIds = diffNewlyEmbeddedBrandMediaIds(
+        '',
+        generated.contentMarkdown,
+        prepared.brand.id,
+      );
+      if (
+        generatedMediaIds.length > 0 &&
+        typeof this.prisma.scoped.brandMediaAsset?.updateMany === 'function'
+      ) {
+        await this.prisma.scoped.brandMediaAsset
+          .updateMany({
+            where: {
+              brandId: prepared.brand.id,
+              id: { in: generatedMediaIds },
+            },
+            data: { usedCount: { increment: 1 } },
           })
           .catch(() => undefined);
       }
