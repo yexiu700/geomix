@@ -359,6 +359,11 @@ export const PREFLIGHT_CODE_LABELS: Record<
       summary:
         'Internal knowledge-card labels or prompt markers appeared verbatim in the body text; rewrite into natural editorial prose.',
     },
+    SELF_UNDERMINING_DISCLAIMER: {
+      title: 'Self-Undermining Disclaimer or Non-Hands-On Confession',
+      summary:
+        'Detected conversion-hurting caveats or non-hands-on meta-disclaimers; rewrite into direct, objective first-party prose.',
+    },
     MISSING_META_DESCRIPTION: {
       title: 'Missing Meta Description',
       summary: 'L1 storefront connectors require a concise meta description.',
@@ -414,6 +419,11 @@ export const PREFLIGHT_CODE_LABELS: Record<
     INTERNAL_FACT_TITLE_LEAK: {
       title: '正文泄露内部事实卡标题',
       summary: '正文中直接出现了内部事实卡标签或提示词标记，请改写为面向读者的自然表述。',
+    },
+    SELF_UNDERMINING_DISCLAIMER: {
+      title: '正文存在自伤式免责或自曝非实测表述',
+      summary:
+        '检测到会削弱官网转化与 E-E-A-T 可信度的自我削弱型免责声明或非实测元表述，建议润色为直接客观陈述。',
     },
     MISSING_META_DESCRIPTION: {
       title: '缺少 Meta Description',

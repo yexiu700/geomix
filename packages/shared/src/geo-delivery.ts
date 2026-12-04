@@ -10,6 +10,7 @@ import {
 import { findCnLingeringSuperlatives, type GeoComplianceFlag } from './compliance';
 import {
   detectLeakedBrandFactTitles,
+  detectSelfUnderminingDisclaimers,
   extractEmptyDisclaimerTableCells,
   extractEmptyMarkdownLinks,
   extractMissingFactSlots,
@@ -4803,6 +4804,13 @@ export function evaluateGeoArticle(input: EvaluateGeoArticleInput): GeoEvaluatio
     deAiScore -= Math.min(6, leakedFactTitles.length * 4);
     deAiHints.push(
       `正文疑似泄露内部事实卡标题或内部核验口径（如 "${leakedFactTitles[0]!}"），请改写为面向读者的自然表述`,
+    );
+  }
+  const selfUnderminingHits = detectSelfUnderminingDisclaimers(md);
+  if (selfUnderminingHits.length > 0) {
+    deAiScore -= Math.min(6, selfUnderminingHits.length * 3);
+    deAiHints.push(
+      `检测到 ${selfUnderminingHits.length} 处自伤式免责或自曝非实测表述（如 "${selfUnderminingHits[0]!.matchedText}"），会削弱转化与 E-E-A-T 可信度，请改写为直接客观陈述`,
     );
   }
   const manualHedgeMatches = md.match(MANUAL_HEDGE_RE) ?? [];

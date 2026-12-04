@@ -1800,8 +1800,232 @@ export function detectLeakedBrandFactTitles(
   return found;
 }
 
+export type SelfUnderminingDisclaimerKind =
+  'NO_HANDS_ON_EXPERIENCE' | 'CONVERSION_KILLER_DISCLAIMER';
+
+export type SelfUnderminingDisclaimerHit = {
+  kind: SelfUnderminingDisclaimerKind;
+  matchedText: string;
+  line: number;
+};
+
+type SelfUnderminingRule = {
+  kind: SelfUnderminingDisclaimerKind;
+  pattern: RegExp;
+};
+
+const SELF_UNDERMINING_DISCLAIMER_RULES: readonly SelfUnderminingRule[] = [
+  // 1. Self-sabotaging non-hands-on / no-experience confessions (EN)
+  {
+    kind: 'NO_HANDS_ON_EXPERIENCE',
+    pattern:
+      /\bnot\s+(?:a\s+)?hands[- ]on\s+(?:measurements?|tests?|testing|results?|reviews?|experience)\b/gi,
+  },
+  {
+    kind: 'NO_HANDS_ON_EXPERIENCE',
+    pattern:
+      /\bnot\s+(?:a\s+)?real[- ]world\s+(?:measurements?|tests?|testing|results?|benchmarks?)\b/gi,
+  },
+  {
+    kind: 'NO_HANDS_ON_EXPERIENCE',
+    pattern:
+      /\bnot\s+(?:independent(?:ly)?\s+)?measured\s+(?:color|brightness|results?|performance|figures?|numbers?|data|specs?|benchmarks?)\b/gi,
+  },
+  {
+    kind: 'NO_HANDS_ON_EXPERIENCE',
+    pattern:
+      /\b(?:purely|solely|strictly)\s+(?:based\s+on|derived\s+from)\s+(?:manufacturer|published|official|vendor)\s+(?:specs?|specifications?|data|claims?)\b/gi,
+  },
+  {
+    kind: 'NO_HANDS_ON_EXPERIENCE',
+    pattern:
+      /\b(?:published|manufacturer)\s+specs?\s+rather\s+than\s+(?:hands[- ]on|real[- ]world|measured)\b/gi,
+  },
+  {
+    kind: 'NO_HANDS_ON_EXPERIENCE',
+    pattern:
+      /\b(?:we\s+have\s+not|have\s+not|did\s+not|haven't|didn't)\s+(?:personally\s+|physically\s+)?(?:tested|measured|benchmarked)\s+(?:this|these|the)\s+(?:units?|models?|devices?|products?|monitors?|frames?)\b/gi,
+  },
+  // 2. Self-sabotaging non-hands-on confessions (ZH)
+  {
+    kind: 'NO_HANDS_ON_EXPERIENCE',
+    pattern:
+      /(?:本文|本篇|本评测|本指南|以下数据|上述数据)?(?:并非|不是)(?:真实|真机|上手|实际)?(?:实测|测试结果|测量结果|上手体验)/g,
+  },
+  {
+    kind: 'NO_HANDS_ON_EXPERIENCE',
+    pattern:
+      /(?:仅|纯粹|完全)(?:基于|依据|来自)(?:厂商|官方|公开)(?:标称|参数|规格)(?:推演|整理|对比)?[，,]?(?:非|而非|并非)(?:实测|真机体验|实际测量)/g,
+  },
+  {
+    kind: 'NO_HANDS_ON_EXPERIENCE',
+    pattern: /(?:未经过|未经|并未进行|没有进行)(?:真实|真机|实际|上手)?(?:实测|真机体验|上手测试)/g,
+  },
+  // 3. Conversion-killing first-party disclaimers & "ask support before ordering" (EN)
+  {
+    kind: 'CONVERSION_KILLER_DISCLAIMER',
+    pattern: /\bnot\s+a\s+(?:promise|guarantee)\s+that\s+[^.!?\n]{0,60}\bfree\s+forever\b/gi,
+  },
+  {
+    kind: 'CONVERSION_KILLER_DISCLAIMER',
+    pattern:
+      /\b(?:confirm|verify|check)\b[^.!?\n]{0,40}\b(?:with\s+(?:customer\s+)?(?:support|service|sales|the\s+(?:brand|seller|vendor|merchant))|directly\s+with\s+(?:the\s+)?(?:brand|seller|vendor))\b[^.!?\n]{0,25}\bbefore\s+(?:ordering|buying|purchasing|checkout)\b/gi,
+  },
+  {
+    kind: 'CONVERSION_KILLER_DISCLAIMER',
+    pattern:
+      /\b(?:contact|ask|reach\s+out\s+to)\s+(?:customer\s+)?(?:support|service|the\s+(?:brand|seller|vendor))\s+to\s+(?:confirm|verify|check)\b[^.!?\n]{0,45}\bbefore\s+(?:ordering|buying|purchasing)\b/gi,
+  },
+  {
+    kind: 'CONVERSION_KILLER_DISCLAIMER',
+    pattern:
+      /\b(?:confirm|verify)\s+[^.!?\n]{0,35}\b(?:model|sku|variant|wall\s+mount|mounting\s+hardware|mount|box\s+contents|in[- ]box\s+accessories|accessories|packaging|regional|region|specs?|specifications?|warranty|subscription\s+terms|availability)\b[^.!?\n]{0,25}\bbefore\s+(?:ordering|buying|purchasing)\b/gi,
+  },
+  // 4. Conversion-killing disclaimers (ZH)
+  {
+    kind: 'CONVERSION_KILLER_DISCLAIMER',
+    pattern:
+      /(?:不|并不|并非)(?:承诺|保证)(?:未来|所有|全部|永久)[^。！？\n]{0,16}(?:永远免费|永久免费|一直免费)/g,
+  },
+  {
+    kind: 'CONVERSION_KILLER_DISCLAIMER',
+    pattern:
+      /(?:下单前|购买前)(?:请)?(?:自行)?(?:联系客服|向客服|向商家|自行)?(?:核实|确认)[^。！？\n]{0,24}(?:型号|配置|配件|壁挂|包装|地区|版本|参数|是否包含)/g,
+  },
+  {
+    kind: 'CONVERSION_KILLER_DISCLAIMER',
+    pattern: /(?:联系客服|向客服|向商家)(?:核实|确认)[^。！？\n]{0,20}(?:后再下单|后再购买)/g,
+  },
+];
+
 /**
- * 从品牌自有域名与事实卡文本中提取去重且合法的自有官网 https:// 白名单链接。
+ * 检测正文中会伤害第一方官网转化率或 E-E-A-T 可信度的自伤式免责声明与自曝非实测元表述（#500）。
+ * 自动跳过围栏代码块与行内代码，线性扫描避免 ReDoS。
+ */
+export function detectSelfUnderminingDisclaimers(markdown: string): SelfUnderminingDisclaimerHit[] {
+  if (!markdown || !markdown.trim()) return [];
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const results: SelfUnderminingDisclaimerHit[] = [];
+  const seen = new Set<string>();
+  let inFence = false;
+  let fenceChar = '';
+
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+    const line = lines[lineIdx] ?? '';
+    const trimmed = line.trim();
+    if (!inFence && (trimmed.startsWith('```') || trimmed.startsWith('~~~'))) {
+      inFence = true;
+      fenceChar = trimmed.slice(0, 3);
+      continue;
+    }
+    if (inFence) {
+      if (trimmed.startsWith(fenceChar)) {
+        inFence = false;
+        fenceChar = '';
+      }
+      continue;
+    }
+    if (!trimmed) continue;
+
+    for (const seg of splitInlineCodeSegments(line)) {
+      if (seg.isCode || !seg.text.trim()) continue;
+      for (const rule of SELF_UNDERMINING_DISCLAIMER_RULES) {
+        const re = new RegExp(rule.pattern.source, rule.pattern.flags);
+        for (const match of seg.text.matchAll(re)) {
+          const matchedText = match[0].replace(/\s+/g, ' ').trim();
+          if (!matchedText) continue;
+          const dedupKey = `${lineIdx + 1}::${matchedText.toLowerCase()}`;
+          if (seen.has(dedupKey)) continue;
+          seen.add(dedupKey);
+          results.push({
+            kind: rule.kind,
+            matchedText: matchedText.slice(0, 120),
+            line: lineIdx + 1,
+          });
+        }
+      }
+    }
+  }
+
+  return results;
+}
+
+export type OwnedUrlRole = 'PRODUCT_PAGE' | 'HOMEPAGE_FALLBACK';
+
+const OWNED_URL_LOCALE_SEGMENT_RE = /^[a-z]{2}(?:-[a-z]{2})?$/i;
+const OWNED_URL_HOMEPAGE_SEGMENTS = new Set([
+  'home',
+  'index',
+  'index.html',
+  'index.htm',
+  'default.aspx',
+]);
+const OWNED_URL_PDP_ROOT_RE = /^(?:products?|items?|models?|sku|pdp)$/i;
+const OWNED_URL_COLLECTION_PAGE_ROOT_RE = /^(?:collections?|shop|store|series|pages?|compare)$/i;
+
+function inspectOwnedUrlSpecificity(rawUrl: string): {
+  role: OwnedUrlRole;
+  tier: number;
+  depth: number;
+} {
+  try {
+    const parsed = new URL(rawUrl);
+    const segments = parsed.pathname
+      .split('/')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (segments.length === 0) {
+      return { role: 'HOMEPAGE_FALLBACK', tier: 0, depth: 0 };
+    }
+    const firstLower = segments[0]!.toLowerCase();
+    if (
+      segments.length === 1 &&
+      (OWNED_URL_HOMEPAGE_SEGMENTS.has(firstLower) || OWNED_URL_LOCALE_SEGMENT_RE.test(firstLower))
+    ) {
+      return { role: 'HOMEPAGE_FALLBACK', tier: 0, depth: 0 };
+    }
+    if (
+      segments.length === 2 &&
+      OWNED_URL_LOCALE_SEGMENT_RE.test(firstLower) &&
+      OWNED_URL_HOMEPAGE_SEGMENTS.has(segments[1]!.toLowerCase())
+    ) {
+      return { role: 'HOMEPAGE_FALLBACK', tier: 0, depth: 0 };
+    }
+
+    const meaningful =
+      segments.length >= 2 && OWNED_URL_LOCALE_SEGMENT_RE.test(firstLower)
+        ? segments.slice(1)
+        : segments;
+    const head = meaningful[0] ?? '';
+
+    if (meaningful.length >= 2 && OWNED_URL_PDP_ROOT_RE.test(head)) {
+      return { role: 'PRODUCT_PAGE', tier: 4, depth: meaningful.length };
+    }
+    if (meaningful.length >= 2 && OWNED_URL_COLLECTION_PAGE_ROOT_RE.test(head)) {
+      return { role: 'PRODUCT_PAGE', tier: 3, depth: meaningful.length };
+    }
+    if (
+      meaningful.length >= 1 &&
+      (OWNED_URL_PDP_ROOT_RE.test(head) || OWNED_URL_COLLECTION_PAGE_ROOT_RE.test(head))
+    ) {
+      return { role: 'PRODUCT_PAGE', tier: 2, depth: meaningful.length };
+    }
+    return { role: 'PRODUCT_PAGE', tier: 1, depth: meaningful.length };
+  } catch {
+    return { role: 'HOMEPAGE_FALLBACK', tier: 0, depth: 0 };
+  }
+}
+
+/**
+ * 判断自有官网白名单 URL 属于具体产品/专题落地页还是根域名首页兜底（#500）。
+ */
+export function classifyOwnedUrlRole(rawUrl: string): OwnedUrlRole {
+  return inspectOwnedUrlSpecificity(rawUrl).role;
+}
+
+/**
+ * 从品牌自有域名与事实卡文本中提取去重且合法的自有官网 https:// 白名单链接，
+ * 并按具体度降序排序（单品 PDP / 集合页 / 专题页优先排在根域名首页之前，#500）。
  */
 export function extractVerifiedOwnedUrls(
   ownedDomains: readonly string[],
@@ -1824,7 +2048,7 @@ export function extractVerifiedOwnedUrls(
     return normalizedDomains.some((d) => cleanHost === d || cleanHost.endsWith(`.${d}`));
   };
 
-  const results: string[] = [];
+  const candidates: Array<{ url: string; tier: number; depth: number; order: number }> = [];
   const seenUrls = new Set<string>();
   const addUrl = (rawUrl: string) => {
     const cleaned = rawUrl.trim().replace(/[.,;:!?]+$/, '');
@@ -1836,7 +2060,13 @@ export function extractVerifiedOwnedUrls(
       const canonical = parsed.toString();
       if (!seenUrls.has(canonical)) {
         seenUrls.add(canonical);
-        results.push(canonical);
+        const spec = inspectOwnedUrlSpecificity(canonical);
+        candidates.push({
+          url: canonical,
+          tier: spec.tier,
+          depth: spec.depth,
+          order: candidates.length,
+        });
       }
     } catch {
       // ignore invalid URLs
@@ -1855,7 +2085,9 @@ export function extractVerifiedOwnedUrls(
     addUrl(`https://${domain}`);
   }
 
-  return results.slice(0, 10);
+  candidates.sort((a, b) => b.tier - a.tier || b.depth - a.depth || a.order - b.order);
+
+  return candidates.slice(0, 10).map((item) => item.url);
 }
 
 export type ArticleSeoMetadata = {

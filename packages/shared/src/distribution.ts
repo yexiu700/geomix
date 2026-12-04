@@ -3,6 +3,7 @@ import { GEO_MARKETS, containsCjk, type GeoMarket } from './brands';
 import { scanCnAdLawWarnings, type GeoComplianceFlag } from './compliance';
 import {
   detectLeakedBrandFactTitles,
+  detectSelfUnderminingDisclaimers,
   extractEmptyDisclaimerTableCells,
   extractEmptyMarkdownLinks,
   extractMissingFactSlots,
@@ -612,6 +613,7 @@ export const PREFLIGHT_ITEM_CODES = [
   'MISSING_FACT_CARDS',
   'EMPTY_DISCLAIMER_TABLE',
   'INTERNAL_FACT_TITLE_LEAK',
+  'SELF_UNDERMINING_DISCLAIMER',
   'MISSING_META_DESCRIPTION',
   'MISSING_SLUG',
 ] as const;
@@ -1626,6 +1628,41 @@ export function evaluateDistributionPreflight(
       severity: 'warning',
       message: '正文检测到疑似内部事实卡标题或内部核验口径泄露，建议改写为自然面向读者的表达',
       details: leakedFactTitles.slice(0, 10),
+    });
+  }
+
+  // 5.6 Soft Warning: Self-undermining disclaimers & non-hands-on confessions (#500)
+  const mdSelfUndermining = detectSelfUnderminingDisclaimers(input.contentMarkdown ?? '');
+  const metaSelfUndermining = detectSelfUnderminingDisclaimers(
+    [input.title ?? '', input.variantMetaDesc ?? ''].join('\n'),
+  );
+  const seenDisclaimerCounts = new Map<string, number>();
+  for (const hit of [...mdSelfUndermining, ...metaSelfUndermining]) {
+    const key = hit.matchedText.toLowerCase();
+    seenDisclaimerCounts.set(key, (seenDisclaimerCounts.get(key) ?? 0) + 1);
+  }
+  const htmlOnlySelfUndermining = variantHtmlText
+    ? detectSelfUnderminingDisclaimers(variantHtmlText).filter((hit) => {
+        const key = hit.matchedText.toLowerCase();
+        const remaining = seenDisclaimerCounts.get(key) ?? 0;
+        if (remaining > 0) {
+          seenDisclaimerCounts.set(key, remaining - 1);
+          return false;
+        }
+        return true;
+      })
+    : [];
+  const selfUnderminingDetails = [
+    ...metaSelfUndermining.map((hit) => `标题/摘要：${hit.matchedText}`),
+    ...mdSelfUndermining.map((hit) => `第 ${hit.line} 行：${hit.matchedText}`),
+    ...htmlOnlySelfUndermining.map((hit) => `HTML 正文：${hit.matchedText}`),
+  ];
+  if (selfUnderminingDetails.length > 0) {
+    warnings.push({
+      code: 'SELF_UNDERMINING_DISCLAIMER',
+      severity: 'warning',
+      message: `检测到 ${selfUnderminingDetails.length} 处自伤式免责或自曝非实测表述，可能削弱转化与 E-E-A-T 可信度，建议润色后再发布`,
+      details: selfUnderminingDetails.slice(0, 10),
     });
   }
 

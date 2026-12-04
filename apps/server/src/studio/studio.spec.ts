@@ -1906,5 +1906,135 @@ describe('StudioGenerationService & GeoBatchRunner unit tests', () => {
       const resNoH1 = await genNoH1.generateArticle(baseParams);
       expect(resNoH1.title).not.toContain('check solar wattage');
     });
+
+    it('isolates briefMissingFactHints as internal editorial notes, splits first-party affirmative vs third-party conservative rules, forbids non-hands-on confessions, and prioritizes PDP URLs (#500)', () => {
+      const enMsgs = buildGeoWriteMessages({
+        tenantId: 't1',
+        articleId: 'ga_500_en',
+        brand: { id: 'b1', name: 'AuraFrame', category: 'Digital Photo Frame' },
+        market: {
+          id: 'm_global',
+          market: 'GLOBAL',
+          locale: 'en-US',
+          region: 'US',
+          localBrandName: 'AuraFrame',
+          localCategory: 'Digital Photo Frame',
+          aliases: [],
+          ownedDomains: ['auraframe.example'],
+          competitors: ['Skylight'],
+        },
+        recipe: 'AUTHORITY_GUIDE',
+        targetFormat: 'GLOBAL_AUTHORITY_GUIDE',
+        targetLocale: 'en-US',
+        targetPrompt: 'best subscription-free digital photo frame 2026',
+        title: 'Best Subscription-Free Digital Photo Frames (2026)',
+        outlineH2: [],
+        targetFanOuts: [],
+        factSnippets: [
+          {
+            factId: 'f1',
+            slot: 'PRODUCT_SPECS',
+            title: 'AuraFrame Flagship Specs',
+            content:
+              'Official homepage https://auraframe.example/ and flagship PDP https://auraframe.example/products/p10-pro (300 nits, 64GB, no subscription).',
+            sourceUrl: 'https://auraframe.example/collections/frames',
+            source: 'direct',
+          },
+        ],
+        matchedFactIds: ['f1'],
+        briefSourceType: 'AUTO_GAP',
+        briefMissingFactHints: [
+          '将核心功能免订阅与“所有功能永久免费”区分开',
+          '明确标注非实测/厂商标称',
+          '下单前核实壁挂件或地区型号',
+        ],
+        reservationShadow: true,
+        onDelta: () => undefined,
+      });
+
+      const enSys = enMsgs[0]!.content;
+      const enUsr = enMsgs[1]!.content;
+
+      // System rules: first-party affirmative vs third-party conservative, zero non-hands-on confessions, PDP priority, zero CJK
+      expect(enSys).toContain(
+        'First-Party Affirmative Facts vs. Third-Party Conservative Boundaries',
+      );
+      expect(enSys).toContain('not a promise that every present or future service is free forever');
+      expect(enSys).toContain('Zero Self-Undermining Non-Hands-On Confessions');
+      expect(enSys).toContain('not hands-on measurements');
+      expect(enSys).toContain('Product PDP Priority');
+      expect(enSys).toContain('[Product/Page]');
+      expect(enSys).toContain('[Homepage Fallback]');
+      expect(enSys).not.toMatch(/[\u4e00-\u9fff]/);
+
+      // User prompt: briefMissingFactHints isolated as internal editorial notes
+      expect(enUsr).toContain('Internal Editorial Verification Notes');
+      expect(enUsr).toContain(
+        'NEVER turn these internal notes into reader-facing legal disclaimers',
+      );
+
+      // Whitelist places PDP before collection before root homepage fallback with role tags
+      const whitelistSection =
+        enUsr.split('Allowed Official Website URLs (Whitelist):')[1]?.split('\n\n')[0] ?? '';
+      const pdpIdx = whitelistSection.indexOf(
+        '[Product/Page] https://auraframe.example/products/p10-pro',
+      );
+      const colIdx = whitelistSection.indexOf(
+        '[Product/Page] https://auraframe.example/collections/frames',
+      );
+      const homeIdx = whitelistSection.indexOf('[Homepage Fallback] https://auraframe.example/');
+      expect(pdpIdx).toBeGreaterThan(-1);
+      expect(colIdx).toBeGreaterThan(pdpIdx);
+      expect(homeIdx).toBeGreaterThan(colIdx);
+
+      // ZH prompt also enforces isolation, first-party affirmative statements, and localized role tags
+      const zhMsgs = buildGeoWriteMessages({
+        tenantId: 't1',
+        articleId: 'ga_500_zh',
+        brand: { id: 'b1', name: '星辰相框', category: '电子相框' },
+        market: {
+          id: 'm_cn',
+          market: 'CN',
+          locale: 'zh-CN',
+          region: 'CN',
+          localBrandName: '星辰相框',
+          localCategory: '电子相框',
+          aliases: [],
+          ownedDomains: ['starframe.example'],
+          competitors: ['竞品A'],
+        },
+        recipe: 'AUTHORITY_GUIDE',
+        targetFormat: 'CN_DEEP_REVIEW',
+        targetLocale: 'zh-CN',
+        targetPrompt: '免订阅电子相框推荐',
+        title: '2026 免订阅电子相框选购指南',
+        outlineH2: [],
+        targetFanOuts: [],
+        factSnippets: [
+          {
+            factId: 'f1',
+            slot: 'PRODUCT_SPECS',
+            title: '核心参数',
+            content:
+              '官网首页 https://starframe.example/，单品页 https://starframe.example/products/p10',
+            source: 'direct',
+          },
+        ],
+        matchedFactIds: ['f1'],
+        briefSourceType: 'AUTO_GAP',
+        briefMissingFactHints: ['下单前核实壁挂件或地区型号'],
+        reservationShadow: true,
+        onDelta: () => undefined,
+      });
+
+      const zhSys = zhMsgs[0]!.content;
+      const zhUsr = zhMsgs[1]!.content;
+      expect(zhSys).toContain('第一方肯定陈述 vs 第三方保守边界');
+      expect(zhSys).toContain('严禁自曝非实测元表述');
+      expect(zhSys).toContain('单品 PDP 优先转化');
+      expect(zhUsr).toContain('内部审稿核验清单');
+      expect(zhUsr).toContain('[单品/专题页] https://starframe.example/products/p10');
+      expect(zhUsr).toContain('[首页兜底] https://starframe.example/');
+    });
   });
 });

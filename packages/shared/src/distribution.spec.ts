@@ -1232,4 +1232,63 @@ describe('evaluateDistributionPreflight()', () => {
     expect(replaced.ok).toBe(true);
     expect(replaced.blockers).toEqual([]);
   });
+
+  it('emits SELF_UNDERMINING_DISCLAIMER soft warning for EN/ZH self-undermining disclaimers without blocking and stays silent on objective specs (#500)', () => {
+    const enWarned = evaluateDistributionPreflight({
+      market: 'GLOBAL',
+      targetLocale: 'en-US',
+      title: 'AuraFrame P10 Pro Buying Guide',
+      contentMarkdown: [
+        'AuraFrame P10 Pro delivers 300 nits brightness and 64GB local storage.',
+        'These figures are not hands-on measurements and are not measured results.',
+        'Core features are free, though this is not a promise that every present or future service is free forever.',
+        'Confirm the regional model with support before ordering.',
+      ].join('\n'),
+      variantHtml:
+        '<p>These figures are not hands-on measurements.</p><p>Purely based on manufacturer specs.</p>',
+      geoScore: 84,
+      matchedFactCount: 2,
+    });
+    expect(enWarned.ok).toBe(true);
+    expect(enWarned.blockers).toEqual([]);
+    const enWarn = enWarned.warnings.find((w) => w.code === 'SELF_UNDERMINING_DISCLAIMER');
+    expect(enWarn?.severity).toBe('warning');
+    expect(enWarn?.details).toEqual(
+      expect.arrayContaining([
+        '第 2 行：not hands-on measurements',
+        '第 2 行：not measured results',
+        expect.stringContaining('第 3 行：not a promise that'),
+        expect.stringContaining('第 4 行：Confirm the regional model with support before ordering'),
+        'HTML 正文：Purely based on manufacturer specs',
+      ]),
+    );
+    // Deduplicates "not hands-on measurements" already reported from Markdown
+    expect(enWarn?.details?.filter((d) => d.includes('not hands-on measurements'))).toHaveLength(1);
+
+    const cnWarned = evaluateDistributionPreflight({
+      market: 'CN',
+      targetLocale: 'zh-CN',
+      title: '星辰相框选购指南',
+      contentMarkdown:
+        '核心相册功能免订阅，但本文并非实测，下单前请自行联系客服核实壁挂件或地区型号。',
+      geoScore: 86,
+      matchedFactCount: 2,
+    });
+    expect(cnWarned.ok).toBe(true);
+    const cnWarn = cnWarned.warnings.find((w) => w.code === 'SELF_UNDERMINING_DISCLAIMER');
+    expect(cnWarn?.severity).toBe('warning');
+    expect(cnWarn?.details?.length).toBeGreaterThanOrEqual(2);
+
+    const clean = evaluateDistributionPreflight({
+      market: 'GLOBAL',
+      targetLocale: 'en-US',
+      title: 'AuraFrame P10 Pro Buying Guide',
+      contentMarkdown:
+        'AuraFrame P10 Pro features a rated 300 nits brightness matte IPS screen, 64GB internal storage, and subscription-free core photo sharing.',
+      geoScore: 90,
+      matchedFactCount: 2,
+    });
+    expect(clean.ok).toBe(true);
+    expect(clean.warnings.find((w) => w.code === 'SELF_UNDERMINING_DISCLAIMER')).toBeUndefined();
+  });
 });
