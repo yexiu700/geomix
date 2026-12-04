@@ -150,6 +150,15 @@ export class RoiReportPublicService {
         ...item,
         channel: localizeRoiReportChannelLabel(item.channel, item.provider, locale),
       }));
+      if (sanitizedSummary.workSummary) {
+        sanitizedSummary.workSummary = {
+          ...sanitizedSummary.workSummary,
+          retestHits: sanitizedSummary.workSummary.retestHits.map((hit) => ({
+            ...hit,
+            channel: localizeRoiReportChannelLabel(hit.channel, hit.provider, locale),
+          })),
+        };
+      }
 
       const dto: PublicGeoRoiReportDto = {
         title: report.title,

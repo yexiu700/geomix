@@ -28,6 +28,7 @@ import {
   parseStoredSummaryJson,
 } from './roi-report-aggregator';
 import { RoiReportPublicService } from './roi-report-public.service';
+import { buildDefaultReportTitle, computePreviousPeriodBounds } from './roi-reports.service';
 
 type StoredReportRow = {
   id: string;
@@ -915,6 +916,264 @@ describe('buildGeoRoiReportSummary pure aggregation (#369)', () => {
     expect(dotsAndDel.filename).not.toContain('..');
     expect(dotsAndDel.filename).not.toContain('\u007f');
   });
+
+  it('computes ownedCitationShare, WoW pp deltas (and null on first-week baseline), product lines with top competitor, weekly gains/gaps, workSummary, and deterministic Top 3 nextActions (#498)', () => {
+    const prevBounds = computePreviousPeriodBounds(
+      new Date('2026-10-08T00:00:00.000Z'),
+      new Date('2026-10-14T23:59:59.999Z'),
+    );
+    expect(formatUtcDate(prevBounds.periodStart)).toBe('2026-10-01');
+    expect(formatUtcDate(prevBounds.periodEnd)).toBe('2026-10-07');
+
+    // <= 10 calendar days -> weekly title; > 10 days -> review title
+    expect(
+      buildDefaultReportTitle(
+        '星辰存储',
+        new Date('2026-10-08T00:00:00.000Z'),
+        new Date('2026-10-14T23:59:59.999Z'),
+        'zh-CN',
+      ),
+    ).toBe('星辰存储 GEO 周报（2026-10-08 ~ 2026-10-14）');
+    expect(
+      buildDefaultReportTitle(
+        'AstraVault',
+        new Date('2026-10-08T00:00:00.000Z'),
+        new Date('2026-10-14T23:59:59.999Z'),
+        'en-US',
+      ),
+    ).toBe('AstraVault Weekly GEO Report (2026-10-08 - 2026-10-14)');
+    expect(
+      buildDefaultReportTitle(
+        '星辰存储',
+        new Date('2026-10-01T00:00:00.000Z'),
+        new Date('2026-10-31T23:59:59.999Z'),
+        'zh-CN',
+      ),
+    ).toBe('星辰存储 GEO 复盘报告（2026-10-01 ~ 2026-10-31）');
+
+    const baseInput = {
+      market: 'GLOBAL' as const,
+      locale: 'en-US' as const,
+      brandMarket: {
+        localBrandName: 'AstraVault',
+        aliases: [],
+        ownedDomains: ['astravault.example'],
+        competitors: [
+          { name: 'Synology', domains: ['synology.com'] },
+          { name: 'QNAP', domains: ['qnap.com'] },
+        ],
+      },
+      productLines: [
+        {
+          id: 'pl_home',
+          name: 'Silent Home NAS',
+          nameEn: 'Silent Home NAS',
+          aliases: [],
+          competitors: [],
+        },
+        { id: 'pl_smb', name: 'SMB Backup', nameEn: 'SMB Backup', aliases: [], competitors: [] },
+      ],
+      observations: [
+        {
+          id: 'cur_1',
+          runId: 'run_w2_1',
+          engine: 'chatgpt',
+          promptText: 'Best silent 4-bay NAS',
+          status: 'SUCCESS',
+          answerText: '1. AstraVault X4 Pro is the quietest NAS.',
+          brandMentioned: true,
+          brandPosition: 1,
+          competitorHits: [{ name: 'Synology', mentioned: true }],
+          run: { productLineId: 'pl_home' },
+          createdAt: new Date('2026-10-10T00:00:00Z'),
+          citations: [
+            {
+              url: 'https://astravault.example/x4',
+              domain: 'astravault.example',
+              sourceKind: 'OWNED',
+            },
+            { url: 'https://synology.com/ds423', domain: 'synology.com', sourceKind: 'COMPETITOR' },
+          ],
+        },
+        {
+          id: 'cur_2',
+          runId: 'run_w2_1',
+          engine: 'chatgpt',
+          promptText: 'Best silent 4-bay NAS',
+          status: 'SUCCESS',
+          answerText: 'AstraVault X4 Pro and Synology DS423+ lead.',
+          brandMentioned: true,
+          brandPosition: 2,
+          competitorHits: [{ name: 'Synology', mentioned: true }],
+          run: { productLineId: 'pl_home' },
+          createdAt: new Date('2026-10-11T00:00:00Z'),
+          citations: [
+            { url: 'https://nascompares.com/best', domain: 'nascompares.com', sourceKind: 'OTHER' },
+          ],
+        },
+        {
+          id: 'cur_3',
+          runId: 'run_w2_1',
+          engine: 'chatgpt',
+          promptText: 'SMB rack backup appliance',
+          status: 'SUCCESS',
+          answerText: '1. QNAP TS-464 is recommended for SMB backup.',
+          brandMentioned: false,
+          brandPosition: null,
+          competitorHits: [{ name: 'QNAP', mentioned: true }],
+          run: { productLineId: 'pl_smb' },
+          createdAt: new Date('2026-10-12T00:00:00Z'),
+          citations: [
+            { url: 'https://qnap.com/ts464', domain: 'qnap.com', sourceKind: 'COMPETITOR' },
+            { url: 'https://qnap.com/smb', domain: 'qnap.com', sourceKind: 'COMPETITOR' },
+          ],
+        },
+      ],
+      previousObservations: [
+        {
+          id: 'prev_1',
+          runId: 'run_w1_1',
+          engine: 'chatgpt',
+          promptText: 'Best silent 4-bay NAS',
+          status: 'SUCCESS',
+          answerText: '1. Synology DS423+ 2. AstraVault',
+          brandMentioned: false,
+          brandPosition: null,
+          competitorHits: [{ name: 'Synology', mentioned: true }],
+          run: { productLineId: 'pl_home' },
+          createdAt: new Date('2026-10-03T00:00:00Z'),
+          citations: [],
+        },
+        {
+          id: 'prev_2',
+          runId: 'run_w1_1',
+          engine: 'chatgpt',
+          promptText: 'SMB rack backup appliance',
+          status: 'SUCCESS',
+          answerText: '1. QNAP TS-464 leads SMB.',
+          brandMentioned: false,
+          brandPosition: null,
+          competitorHits: [{ name: 'QNAP', mentioned: true }],
+          run: { productLineId: 'pl_smb' },
+          createdAt: new Date('2026-10-04T00:00:00Z'),
+          citations: [],
+        },
+      ],
+      periodRuns: [{ id: 'run_w2_1', status: 'COMPLETED', productLineId: 'pl_home' }],
+      periodBriefs: [{ id: 'b1' }, { id: 'b2' }],
+      periodArticles: [
+        {
+          id: 'art_new_1',
+          title: 'Silent Home NAS Guide',
+          status: 'READY',
+          geoScore: 86,
+          productLineId: 'pl_home',
+          createdAt: new Date('2026-10-12T10:00:00Z'),
+        },
+      ],
+      allBrandArticles: [
+        {
+          id: 'art_new_1',
+          title: 'Silent Home NAS Guide',
+          status: 'READY',
+          geoScore: 86,
+          productLineId: 'pl_home',
+          createdAt: new Date('2026-10-12T10:00:00Z'),
+        },
+      ],
+      uncitedRetrievedSources: [],
+      nearMissBoostBriefs: [],
+      periodPublishRecords: [],
+      periodCompletedSchedules: [],
+      pointLogs: [],
+    };
+
+    const withPrev = buildGeoRoiReportSummary(baseInput);
+    // Owned citations: 1 owned out of 5 total denoised citations -> 0.2
+    expect(withPrev.ownedCitationShare).toEqual({
+      ownedCitations: 1,
+      totalCitations: 5,
+      shareRate: 0.2,
+    });
+    // WoW deltas: mention 66.7% vs 0% => +66.7 pp; owned 33.3% vs 0% => +33.3 pp; top1 33.3% vs 0% => +33.3 pp
+    expect(withPrev.previousPeriod?.totalObservations).toBe(2);
+    expect(withPrev.previousPeriod?.mentionRateDeltaPp).toBe(66.7);
+    expect(withPrev.previousPeriod?.ownedCitationRateDeltaPp).toBe(33.3);
+    expect(withPrev.previousPeriod?.top1RateDeltaPp).toBe(33.3);
+
+    // Product lines with top competitor
+    expect(withPrev.byProductLine).toHaveLength(2);
+    const homeLine = withPrev.byProductLine?.find((pl) => pl.productLineId === 'pl_home');
+    const smbLine = withPrev.byProductLine?.find((pl) => pl.productLineId === 'pl_smb');
+    expect(homeLine).toMatchObject({
+      observations: 2,
+      mentionHits: 2,
+      mentionRate: 1,
+      mentionRateDeltaPp: 100,
+      topCompetitor: { name: 'Synology', mentionHits: 2, observations: 2, mentionRate: 1 },
+    });
+    expect(smbLine).toMatchObject({
+      observations: 1,
+      mentionHits: 0,
+      mentionRate: 0,
+      topCompetitor: { name: 'QNAP', mentionHits: 1, observations: 1, mentionRate: 1 },
+    });
+
+    // Weekly changes: Best silent 4-bay NAS lifted 0% -> 100%; SMB rack backup appliance is top gap
+    expect(withPrev.weeklyChanges?.improvements[0]).toMatchObject({
+      kind: 'PROMPT_LIFT',
+      promptText: 'Best silent 4-bay NAS',
+      previousMentionRate: 0,
+      currentMentionRate: 1,
+      mentionRateDeltaPp: 100,
+    });
+    expect(withPrev.weeklyChanges?.gaps[0]).toMatchObject({
+      promptText: 'SMB rack backup appliance',
+      mentionRate: 0,
+      topCompetitors: ['QNAP'],
+      topCitedDomains: [{ domain: 'qnap.com', count: 2 }],
+    });
+
+    // Work summary & Top 3 rule-based actions
+    expect(withPrev.workSummary).toMatchObject({
+      runsCompleted: 1,
+      promptsCovered: 2,
+      validObservations: 3,
+      briefsCreatedOrUpdated: 2,
+      articlesGenerated: 1,
+      readyUnpublishedArticles: 1,
+      highScoreReadyArticles: 1,
+      publishedArticles: 0,
+    });
+    expect(withPrev.nextActions?.map((a) => a.code)).toEqual([
+      'PUBLISH_READY_ARTICLES',
+      'BOOST_OWNED_CITATIONS',
+      'ATTACK_WEAK_LINE_OR_GAPS',
+    ]);
+
+    // Round-trip through parseStoredSummaryJson preserves all new fields
+    const reparsed = parseStoredSummaryJson(JSON.parse(JSON.stringify(withPrev)));
+    expect(reparsed.ownedCitationShare).toEqual(withPrev.ownedCitationShare);
+    expect(reparsed.previousPeriod).toEqual(withPrev.previousPeriod);
+    expect(reparsed.byProductLine).toEqual(withPrev.byProductLine);
+    expect(reparsed.weeklyChanges).toEqual(withPrev.weeklyChanges);
+    expect(reparsed.workSummary).toEqual(withPrev.workSummary);
+    expect(reparsed.nextActions).toEqual(withPrev.nextActions);
+
+    // First-week baseline (previousObservations empty) => ALL deltaPp MUST be null (never +100%)
+    const firstWeek = buildGeoRoiReportSummary({
+      ...baseInput,
+      previousObservations: [],
+    });
+    expect(firstWeek.previousPeriod).toMatchObject({
+      totalObservations: 0,
+      mentionRateDeltaPp: null,
+      ownedCitationRateDeltaPp: null,
+      top1RateDeltaPp: null,
+    });
+    expect(firstWeek.byEngine[0]?.mentionRateDeltaPp).toBeNull();
+    expect(firstWeek.byProductLine?.[0]?.mentionRateDeltaPp).toBeNull();
+  });
 });
 
 describe('Monthly GEO ROI Report & Public Share HTTP lifecycle (#369)', () => {
@@ -1019,6 +1278,9 @@ describe('Monthly GEO ROI Report & Public Share HTTP lifecycle (#369)', () => {
       },
       brandMarket: {
         findMany: vi.fn(async () => [{ ownedDomains: ['astravault.example'] }]),
+      },
+      brandProductLine: {
+        findMany: vi.fn(async () => []),
       },
       visibilityObservation: {
         findMany: vi.fn(async () => [...observationsData]),
@@ -1423,7 +1685,10 @@ describe('Monthly GEO ROI Report & Public Share HTTP lifecycle (#369)', () => {
     const exportHtml = await exportRes.text();
     expect(exportHtml).toContain('Northstar GEO Agency');
     expect(exportHtml).toContain('2026-10-01 ~ 2026-10-31');
-    expect(exportHtml).toContain('1/1 observations');
+    expect(exportHtml).toContain('1/1 obs');
+    expect(exportHtml).toContain('#090B0A');
+    expect(exportHtml).not.toContain('Points Spend');
+    expect(exportHtml).not.toContain('50 pts');
     expect(exportHtml).not.toMatch(/<script\b/i);
 
     // Issue share link (32-byte random base64url token, ONLY SHA-256 hash stored in DB)

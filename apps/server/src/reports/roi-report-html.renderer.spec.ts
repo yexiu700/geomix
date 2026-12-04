@@ -11,7 +11,8 @@ import {
   type RoiReportHtmlRenderInput,
 } from './roi-report-html.renderer';
 
-function buildRichSummary(): GeoRoiReportSummaryDto {
+function buildRichWeeklySummary(lang: 'en' | 'zh' = 'en'): GeoRoiReportSummaryDto {
+  const isZh = lang === 'zh';
   const did = computeDifferenceInDifferences({
     treatmentBaseline: 0.2,
     treatmentCurrent: 0.65,
@@ -26,31 +27,240 @@ function buildRichSummary(): GeoRoiReportSummaryDto {
       mentionHits: 26,
       mentionRate: 0.65,
       mentionWilson: computeWilsonInterval(26, 40),
-      citationHits: 18,
-      citationRate: 0.45,
+      citationHits: 36,
+      citationRate: 0.9,
       ownedCitationHits: 12,
       ownedCitationRate: 0.3,
       confidenceLevel: computeWilsonInterval(26, 40).confidenceLevel,
       did,
+      avgPosition: 1.6,
+      top1Hits: 16,
+      top1RatePct: 40,
+      top3Hits: 24,
+      top3RatePct: 60,
+      mrrScore: 48.5,
     },
+    ownedCitationShare: {
+      ownedCitations: 15,
+      totalCitations: 60,
+      shareRate: 0.25,
+    },
+    previousPeriod: {
+      periodStart: '2026-10-01T00:00:00.000Z',
+      periodEnd: '2026-10-07T23:59:59.999Z',
+      totalObservations: 35,
+      mentionHits: 19,
+      mentionRate: 0.5429,
+      ownedCitationHits: 8,
+      ownedCitationRate: 0.2286,
+      ownedCitationShare: 0.18,
+      top1Hits: 11,
+      top1RatePct: 31.4,
+      top3Hits: 18,
+      top3RatePct: 51.4,
+      mentionRateDeltaPp: 10.7,
+      ownedCitationRateDeltaPp: 7.1,
+      top1RateDeltaPp: 8.6,
+    },
+    byProductLine: [
+      {
+        productLineId: 'pl_nas',
+        productLineName: isZh ? '静音家用 NAS' : 'Silent Home NAS',
+        observations: 24,
+        mentionHits: 18,
+        mentionRate: 0.75,
+        mentionRateDeltaPp: 12.5,
+        top1Hits: 12,
+        top1RatePct: 50,
+        top3Hits: 17,
+        top3RatePct: 70.8,
+        ownedCitationHits: 9,
+        ownedCitationRate: 0.375,
+        ownedCitationRateDeltaPp: 8.3,
+        topCompetitor: {
+          name: 'Synology',
+          mentionHits: 14,
+          observations: 24,
+          mentionRate: 0.5833,
+        },
+      },
+      {
+        productLineId: 'pl_backup',
+        productLineName: isZh ? '企业备份阵列' : 'Enterprise Backup',
+        observations: 16,
+        mentionHits: 8,
+        mentionRate: 0.5,
+        mentionRateDeltaPp: -5.0,
+        top1Hits: 4,
+        top1RatePct: 25,
+        top3Hits: 7,
+        top3RatePct: 43.8,
+        ownedCitationHits: 3,
+        ownedCitationRate: 0.1875,
+        ownedCitationRateDeltaPp: 2.1,
+        topCompetitor: {
+          name: 'QNAP',
+          mentionHits: 12,
+          observations: 16,
+          mentionRate: 0.75,
+        },
+      },
+    ],
     byEngine: [
       {
         engine: 'chatgpt',
         observations: 20,
+        mentionHits: 14,
         mentionRate: 0.7,
-        citationRate: 0.5,
+        citationRate: 0.95,
+        ownedCitationHits: 7,
         ownedCitationRate: 0.35,
         avgPosition: 1.4,
         mentionWilson: computeWilsonInterval(14, 20),
+        top1Hits: 10,
+        top1RatePct: 50,
+        top3RatePct: 70,
+        mrrScore: 56.5,
+        mentionRateDeltaPp: 15.0,
+        ownedCitationRateDeltaPp: 10.0,
+        top1RateDeltaPp: 10.0,
       },
       {
         engine: 'doubao',
         observations: 20,
+        mentionHits: 12,
         mentionRate: 0.6,
-        citationRate: 0.4,
+        citationRate: 0.85,
+        ownedCitationHits: 5,
         ownedCitationRate: 0.25,
         avgPosition: 2.1,
         mentionWilson: computeWilsonInterval(12, 20),
+        top1Hits: 6,
+        top1RatePct: 30,
+        top3RatePct: 50,
+        mrrScore: 40.5,
+        mentionRateDeltaPp: -5.0,
+        ownedCitationRateDeltaPp: 0,
+        top1RateDeltaPp: -2.0,
+      },
+    ],
+    weeklyChanges: {
+      improvements: [
+        {
+          kind: 'PROMPT_LIFT',
+          promptText: isZh ? '家用静音 4 盘位 NAS 推荐' : 'Best silent 4-bay NAS for apartment',
+          productLineName: isZh ? '静音家用 NAS' : 'Silent Home NAS',
+          previousMentionRate: 0.25,
+          currentMentionRate: 0.75,
+          mentionRateDeltaPp: 50,
+          previousBestPosition: 3,
+          currentBestPosition: 1,
+          previousHits: 1,
+          previousObservations: 4,
+          currentHits: 3,
+          currentObservations: 4,
+        },
+        {
+          kind: 'RETEST_CITED',
+          promptText: isZh ? '18 dBA 静音 NAS 实测指南' : '18 dBA Silent NAS Benchmark Guide',
+          publishedUrl: 'https://astravault.example/guides/silent-nas',
+          previousMentionRate: 0.2,
+          currentMentionRate: 0.7,
+          mentionRateDeltaPp: 50,
+          previousBestPosition: null,
+          currentBestPosition: null,
+        },
+      ],
+      gaps: [
+        {
+          promptText: isZh ? '中小企业异地备份方案对比' : 'SMB offsite backup appliance comparison',
+          productLineName: isZh ? '企业备份阵列' : 'Enterprise Backup',
+          observations: 6,
+          mentionHits: 0,
+          mentionRate: 0,
+          topCompetitors: ['QNAP', 'Synology'],
+          topCitedDomains: [
+            { domain: 'qnap.com', count: 5 },
+            { domain: 'nascompares.com', count: 3 },
+          ],
+        },
+      ],
+      topCompetingDomains: [
+        { domain: 'qnap.com', count: 9 },
+        { domain: 'synology.com', count: 7 },
+      ],
+    },
+    workSummary: {
+      runsCompleted: 4,
+      promptsCovered: 12,
+      validObservations: 40,
+      briefsCreatedOrUpdated: 6,
+      articlesGenerated: 12,
+      readyUnpublishedArticles: 3,
+      highScoreReadyArticles: 2,
+      publishedArticles: 5,
+      completedRetests: 4,
+      retestNewCitationHits: 3,
+      articles: [
+        {
+          title: isZh ? '18 dBA 静音 NAS 实测指南' : '18 dBA Silent NAS Benchmark Guide',
+          productLineName: isZh ? '静音家用 NAS' : 'Silent Home NAS',
+          geoScore: 88,
+          status: 'PUBLISHED',
+          createdAt: '2026-10-14T08:00:00.000Z',
+        },
+        {
+          title: isZh ? 'SMB 异地备份方案深度对比' : 'SMB Offsite Backup Comparison',
+          productLineName: isZh ? '企业备份阵列' : 'Enterprise Backup',
+          geoScore: 82,
+          status: 'READY',
+          createdAt: '2026-10-13T08:00:00.000Z',
+        },
+      ],
+      retestHits: [
+        {
+          articleTitle: isZh ? '18 dBA 静音 NAS 实测指南' : '18 dBA Silent NAS Benchmark Guide',
+          channel: 'Shopify Blog',
+          provider: 'SHOPIFY',
+          publishedUrl: 'https://astravault.example/guides/silent-nas',
+          milestoneDay: 7,
+          beforeMentionRate: 0.2,
+          afterMentionRate: 0.7,
+          mentionRateDeltaPp: 50,
+          citationHit: true,
+        },
+      ],
+    },
+    nextActions: [
+      {
+        priority: 1,
+        code: 'PUBLISH_READY_ARTICLES',
+        title: isZh
+          ? '优先发布 2 篇待发高分成稿并开启 T+7 复测'
+          : 'Publish 2 ready articles and schedule D+7 retest',
+        detail: isZh
+          ? '当前有 3 篇未发布成稿（其中 2 篇已就绪/高分），建议优先发布并跟踪引用命中。'
+          : '3 generated articles remain unpublished (2 high-score/ready). Publish to owned channels first.',
+      },
+      {
+        priority: 2,
+        code: 'BOOST_OWNED_CITATIONS',
+        title: isZh
+          ? '补强「ChatGPT」官网结构化承接页'
+          : 'Strengthen owned landing pages for ChatGPT',
+        detail: isZh
+          ? 'ChatGPT 品牌提及率达 70.0%，但官网引用率仅 35.0%。'
+          : 'Brand mention rate on ChatGPT is 70.0% vs. 35.0% owned citation.',
+      },
+      {
+        priority: 3,
+        code: 'ATTACK_WEAK_LINE_OR_GAPS',
+        title: isZh
+          ? '攻坚「企业备份阵列」薄弱问句，直面 QNAP'
+          : 'Target weak prompts in Enterprise Backup vs. QNAP',
+        detail: isZh
+          ? '企业备份阵列本周提及率 50.0%，落后于头号竞品 QNAP（75.0%）。'
+          : 'Enterprise Backup recorded 50.0% mention rate behind top competitor QNAP (75.0%).',
       },
     ],
     nearMiss: {
@@ -65,34 +275,34 @@ function buildRichSummary(): GeoRoiReportSummaryDto {
       },
     },
     funnel: {
-      publishedTotal: 10,
-      l1Count: 5,
-      l2Count: 2,
-      l3Count: 3,
-      crawlCheckedCount: 8,
-      crawlOkCount: 7,
-      crawlOkRate: 0.875,
-      indexNowAttemptedCount: 6,
-      indexNowSuccessCount: 5,
-      indexNowRate: 0.8333,
+      publishedTotal: 5,
+      l1Count: 3,
+      l2Count: 1,
+      l3Count: 1,
+      crawlCheckedCount: 5,
+      crawlOkCount: 4,
+      crawlOkRate: 0.8,
+      indexNowAttemptedCount: 4,
+      indexNowSuccessCount: 3,
+      indexNowRate: 0.75,
     },
     channelRanking: [
       {
         channel: 'Shopify Blog',
         provider: 'SHOPIFY',
         mode: 'L1_API',
-        publishedCount: 5,
-        completedRetestCount: 4,
-        citationHitCount: 3,
-        citationHitRate: 0.75,
-        citationHitWilson: computeWilsonInterval(3, 4),
+        publishedCount: 3,
+        completedRetestCount: 2,
+        citationHitCount: 2,
+        citationHitRate: 1,
+        citationHitWilson: computeWilsonInterval(2, 2),
         avgMentionRateDelta: 0.25,
       },
       {
         channel: '微信公众号草稿箱',
         provider: 'WECHAT_OFFICIAL',
         mode: 'L1_API',
-        publishedCount: 3,
+        publishedCount: 2,
         completedRetestCount: 2,
         citationHitCount: 1,
         citationHitRate: 0.5,
@@ -100,103 +310,128 @@ function buildRichSummary(): GeoRoiReportSummaryDto {
         avgMentionRateDelta: 0.15,
       },
     ],
-    milestoneTrend: [
-      {
-        milestoneDay: 0,
-        trials: 10,
-        hits: 2,
-        mentionRate: 0.2,
-        wilson: computeWilsonInterval(2, 10),
-        controlMentionRate: 0.2,
-        did: null,
-      },
-      {
-        milestoneDay: 7,
-        trials: 12,
-        hits: 6,
-        mentionRate: 0.5,
-        wilson: computeWilsonInterval(6, 12),
-        controlMentionRate: 0.22,
-        did: computeDifferenceInDifferences({
-          treatmentBaseline: 0.2,
-          treatmentCurrent: 0.5,
-          controlBaseline: 0.2,
-          controlCurrent: 0.22,
-        }),
-      },
-      {
-        milestoneDay: 14,
-        trials: 12,
-        hits: 7,
-        mentionRate: 0.5833,
-        wilson: computeWilsonInterval(7, 12),
-        controlMentionRate: 0.24,
-        did: computeDifferenceInDifferences({
-          treatmentBaseline: 0.2,
-          treatmentCurrent: 0.5833,
-          controlBaseline: 0.2,
-          controlCurrent: 0.24,
-        }),
-      },
-      {
-        milestoneDay: 30,
-        trials: 20,
-        hits: 13,
-        mentionRate: 0.65,
-        wilson: computeWilsonInterval(13, 20),
-        controlMentionRate: 0.25,
-        did,
-      },
-    ],
+    milestoneTrend: [],
     pointsRoi: {
       totalPointsSpent: 480,
-      articlesPublished: 10,
-      citationHitsGained: 4,
-      pointsPerPublishedArticle: 48,
-      pointsPerCitationHit: 120,
+      articlesPublished: 5,
+      citationHitsGained: 3,
+      pointsPerPublishedArticle: 96,
+      pointsPerCitationHit: 160,
+    },
+  };
+}
+
+function buildLegacyV1Summary(): GeoRoiReportSummaryDto {
+  return {
+    version: 1,
+    overview: {
+      totalObservations: 10,
+      mentionHits: 4,
+      mentionRate: 0.4,
+      mentionWilson: computeWilsonInterval(4, 10),
+      citationHits: 9,
+      citationRate: 0.9,
+      ownedCitationHits: 2,
+      ownedCitationRate: 0.2,
+      confidenceLevel: 'LOW',
+      did: null,
+    },
+    byEngine: [
+      {
+        engine: 'chatgpt',
+        observations: 10,
+        mentionRate: 0.4,
+        citationRate: 0.9,
+        ownedCitationRate: 0.2,
+        avgPosition: 2.0,
+        mentionWilson: computeWilsonInterval(4, 10),
+      },
+    ],
+    nearMiss: {
+      totalOpportunities: 3,
+      boostBriefsCreated: 0,
+      convertedToCited: 0,
+      tierCounts: {
+        OPENED_NOT_CITED: 1,
+        RETRIEVED_NOT_CITED: 1,
+        CRAWLED_NOT_CITED: 0,
+        MENTIONED_NOT_OWNED: 1,
+      },
+    },
+    funnel: {
+      publishedTotal: 0,
+      l1Count: 0,
+      l2Count: 0,
+      l3Count: 0,
+      crawlCheckedCount: 0,
+      crawlOkCount: 0,
+      crawlOkRate: null,
+      indexNowAttemptedCount: 0,
+      indexNowSuccessCount: 0,
+      indexNowRate: null,
+    },
+    channelRanking: [],
+    milestoneTrend: [],
+    pointsRoi: {
+      totalPointsSpent: 98765,
+      articlesPublished: 0,
+      citationHitsGained: 0,
+      pointsPerPublishedArticle: null,
+      pointsPerCitationHit: null,
     },
   };
 }
 
 function makeInput(overrides: Partial<RoiReportHtmlRenderInput> = {}): RoiReportHtmlRenderInput {
   return {
-    title: 'AstraVault Monthly GEO ROI Report',
+    title: 'AstraVault Weekly GEO Report (2026-10-08 - 2026-10-14)',
     brandName: 'AstraVault',
     category: 'Home NAS Storage',
     market: 'GLOBAL',
     locale: 'en-US',
     whiteLabelOrg: null,
-    periodStart: '2026-10-01T00:00:00.000Z',
-    periodEnd: '2026-10-31T23:59:59.999Z',
-    generatedAt: '2026-11-01T08:30:00.000Z',
-    summary: buildRichSummary(),
+    periodStart: '2026-10-08T00:00:00.000Z',
+    periodEnd: '2026-10-14T23:59:59.999Z',
+    generatedAt: '2026-10-15T08:30:00.000Z',
+    summary: buildRichWeeklySummary('en'),
     includePointsRoi: true,
     ...overrides,
   };
 }
 
-describe('RoiReportHtmlRenderer (#369)', () => {
-  it('renders self-contained offline HTML5 with inline SVG trend + funnel charts, @media print A4 CSS, and ZERO external URLs or scripts', () => {
+describe('RoiReportHtmlRenderer — Sonar Ink 2.0 Weekly GEO Report (#498)', () => {
+  it('renders Sonar Ink 2.0 dark offline HTML5 with inline SVGs, dark @media print, zero legacy light-blue CSS, and zero external URLs/scripts', () => {
     const renderer = new RoiReportHtmlRenderer();
     const html = renderer.render(makeInput());
 
     expect(html.startsWith('<!DOCTYPE html>')).toBe(true);
     expect(html).toContain('<html lang="en-US">');
 
-    // Inline SVG charts (both milestone trend and distribution funnel)
+    // Sonar Ink 2.0 palette tokens
+    expect(html).toContain('#090B0A');
+    expect(html).toContain('#111513');
+    expect(html).toContain('#181D1B');
+    expect(html).toContain('#EEF2F0');
+    expect(html).toContain('#ADB6B2');
+    expect(html).toContain('#C5F04A');
+    expect(html).toContain('#3DE0C8');
+    expect(html).toContain('#FF7A59');
+
+    // Zero legacy Tailwind light-blue residuals
+    expect(html.toLowerCase()).not.toContain('#0284c7');
+    expect(html.toLowerCase()).not.toContain('#f8fafc');
+    expect(html.toLowerCase()).not.toContain('#0369a1');
+    expect(html.toLowerCase()).not.toContain('#e0f2fe');
+
+    // Inline SVGs (brand pulse mark + dark engine comparison bar chart)
     const svgMatches = html.match(/<svg\b/g) ?? [];
     expect(svgMatches.length).toBeGreaterThanOrEqual(2);
-    expect(html).toContain('<polygon points='); // Wilson 95% CI band
-    expect(html).toContain('<polyline points='); // Treatment & control lines
-    expect(html).toContain('T+0');
-    expect(html).toContain('T+7');
-    expect(html).toContain('T+14');
-    expect(html).toContain('T+30');
 
-    // @media print + A4 pagination CSS
+    // Dark @media print + A4 pagination CSS with print-color-adjust: exact
     expect(html).toContain('@page');
     expect(html).toContain('size: A4');
     expect(html).toContain('@media print');
+    expect(html).toContain('print-color-adjust: exact');
     expect(html).toContain('break-inside: avoid');
 
     // ZERO external resources, CDNs, or scripts
@@ -210,17 +445,166 @@ describe('RoiReportHtmlRenderer (#369)', () => {
     expect(html).not.toMatch(/cdn\./i);
   });
 
-  it('escapes all XSS payloads across whiteLabelOrg, title, brandName, category, engine, and channel names', () => {
+  it('globally hides pointsRoi AND removes pseudo total citation rate, Wilson CI, MRR, Near-Miss Tier, and fixed DiD blocks', () => {
+    const enHtml = renderRoiReportHtml(makeInput({ includePointsRoi: true }));
+    const zhHtml = renderRoiReportHtml(
+      makeInput({
+        locale: 'zh-CN',
+        market: 'CN',
+        title: '星辰存储 GEO 周报（2026-10-08 ~ 2026-10-14）',
+        brandName: '星辰存储',
+        category: '家用 NAS 存储',
+        summary: buildRichWeeklySummary('zh'),
+        includePointsRoi: true,
+      }),
+    );
+
+    for (const html of [enHtml, zhHtml]) {
+      // Points MUST be completely hidden even when includePointsRoi: true
+      expect(html).not.toContain('480 pts');
+      expect(html).not.toContain('480 点');
+      expect(html).not.toContain('Points Spend');
+      expect(html).not.toContain('点数投入');
+      expect(html).not.toContain('消耗点数');
+      expect(html).not.toContain('单篇点数');
+      expect(html).not.toContain('单次引用成本');
+
+      // Removed pseudo/jargon metrics
+      expect(html).not.toContain('总引用率');
+      expect(html).not.toContain('Total Citation');
+      expect(html).not.toContain('Wilson');
+      expect(html).not.toContain('95% CI');
+      expect(html).not.toContain('可信区间');
+      expect(html).not.toContain('顺位加权分');
+      expect(html).not.toContain('Rank Score');
+      expect(html).not.toContain('MRR');
+      expect(html).not.toContain('Tier 1');
+      expect(html).not.toContain('Tier 2');
+      expect(html).not.toContain('Tier 3A');
+      expect(html).not.toContain('Tier 3B');
+      expect(html).not.toContain('Near-Miss');
+      expect(html).not.toContain('候补机会');
+      expect(html).not.toContain('真实提升');
+      expect(html).not.toContain('高置信');
+      expect(html).not.toContain('High Confidence');
+    }
+  });
+
+  it('renders all 4 weekly report modules with real numerators/denominators, WoW deltas, product lines, 5-col engines, work summary, and Top 3 actions in ZH & pure EN (zero CJK)', () => {
+    const enHtml = renderRoiReportHtml(makeInput({ locale: 'en-US', market: 'GLOBAL' }));
+    expect(enHtml).toContain('1. Weekly Executive Snapshot');
+    expect(enHtml).toContain('65.0%');
+    expect(enHtml).toContain('26/40 obs');
+    expect(enHtml).toContain('WoW +10.7 pp');
+    expect(enHtml).toContain('40.0%');
+    expect(enHtml).toContain('16/40 obs · Top-3 Share 60.0%');
+    expect(enHtml).toContain('30.0%');
+    expect(enHtml).toContain('Owned Citation Share 25.0% (15/60)');
+    expect(enHtml).toContain('Silent Home NAS');
+    expect(enHtml).toContain('Enterprise Backup');
+    expect(enHtml).toContain('Synology');
+    expect(enHtml).toContain('QNAP');
+    expect(enHtml).toContain('Doubao');
+    expect(enHtml).toContain('WeChat Official Drafts');
+    expect(enHtml).toContain('18 dBA Silent NAS Benchmark Guide');
+    expect(enHtml).toContain('12 articles generated in total; showing latest 2.');
+    expect(enHtml).toContain('4. Next Week Priority Actions (Top 3)');
+    // >= 20 observations => no low-sample footer note
+    expect(enHtml).not.toContain('class="low-sample-note"');
+    // ZERO CJK in EN output
+    expect(enHtml).not.toMatch(/[\u4E00-\u9FFF]/);
+
+    const zhHtml = renderRoiReportHtml(
+      makeInput({
+        locale: 'zh-CN',
+        market: 'CN',
+        title: '星辰存储 GEO 周报（2026-10-08 ~ 2026-10-14）',
+        brandName: '星辰存储',
+        category: '家用 NAS 存储',
+        summary: buildRichWeeklySummary('zh'),
+      }),
+    );
+    expect(zhHtml).toContain('<html lang="zh-CN">');
+    expect(zhHtml).toContain('1. 本周核心大盘');
+    expect(zhHtml).toContain('26/40 观测');
+    expect(zhHtml).toContain('较上周 +10.7 pp');
+    expect(zhHtml).toContain('自有引文占比 25.0% (15/60)');
+    expect(zhHtml).toContain('静音家用 NAS');
+    expect(zhHtml).toContain('豆包');
+    expect(zhHtml).toContain('Shopify 博客');
+    expect(zhHtml).toContain(
+      '本周完成 4 轮监测（覆盖 12 个问句、40 次有效观测），新增/更新 6 条高优写作建议。',
+    );
+    expect(zhHtml).toContain('本周共生成 12 篇稿件，此处展示最近 2 篇。');
+    expect(zhHtml).toContain('4. 下周优先动作（Top 3）');
+    expect(zhHtml).toContain('由 GeoMix 提供支持');
+    expect(zhHtml).not.toContain('Powered by GeoMix');
+  });
+
+  it('collapses publishing/retest section to 1 line when published=0 & retests=0, shows first-week baseline and <20 low-sample footer note, and stays compatible with legacy v1 snapshots', () => {
+    const legacySummary = buildLegacyV1Summary();
+
+    const zhLegacy = renderRoiReportHtml(
+      makeInput({
+        locale: 'zh-CN',
+        market: 'CN',
+        title: '历史快照周报',
+        brandName: '星辰存储',
+        category: '家用存储',
+        summary: legacySummary,
+      }),
+    );
+    expect(zhLegacy).toContain('首周基准');
+    expect(zhLegacy).toContain('4/10 观测');
+    expect(zhLegacy).toContain('本周暂未对外发布，也暂无已完成复测记录。');
+    expect(zhLegacy).toContain('class="low-sample-note"');
+    expect(zhLegacy).toContain('样本较少，仅供参考');
+    // Must NOT render channel or retest tables when both are 0
+    expect(zhLegacy).not.toContain('分发渠道');
+    expect(zhLegacy).not.toContain('上线链接');
+    // Must NOT leak legacy pointsRoi
+    expect(zhLegacy).not.toContain('98765');
+    expect(zhLegacy).not.toContain('NaN');
+    expect(zhLegacy).not.toContain('Infinity');
+
+    // Also test collapsed message when highScoreReadyArticles > 0
+    const withReadyDrafts = buildRichWeeklySummary('zh');
+    withReadyDrafts.funnel.publishedTotal = 0;
+    withReadyDrafts.channelRanking = [];
+    withReadyDrafts.workSummary!.publishedArticles = 0;
+    withReadyDrafts.workSummary!.completedRetests = 0;
+    withReadyDrafts.workSummary!.retestHits = [];
+    withReadyDrafts.workSummary!.highScoreReadyArticles = 4;
+
+    const readyCollapsedHtml = renderRoiReportHtml(
+      makeInput({
+        locale: 'zh-CN',
+        market: 'CN',
+        title: '待发布成稿周报',
+        brandName: '星辰存储',
+        category: '家用存储',
+        summary: withReadyDrafts,
+      }),
+    );
+    expect(readyCollapsedHtml).toContain('本周暂未对外发布，当前有 4 篇高分成稿待发布。');
+    expect(readyCollapsedHtml).not.toContain('分发渠道');
+  });
+
+  it('escapes all XSS payloads across header, product lines, engines, changes, articles, channels, and actions', () => {
     expect(escapeHtml(`<script>alert("x")</script>'`)).toBe(
       '&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&#39;',
     );
 
-    const summary = buildRichSummary();
+    const summary = buildRichWeeklySummary('en');
     summary.byEngine[0]!.engine = `"><img src=x onerror=alert(1)>`;
+    summary.byProductLine![0]!.productLineName = `<script>alert('pl')</script>`;
+    summary.weeklyChanges!.gaps[0]!.promptText = `<svg onload=alert(2)>`;
+    summary.workSummary!.articles[0]!.title = `' onclick='alert(3)`;
+    summary.nextActions![0]!.title = `<img src=x onerror=alert(4)>`;
     summary.channelRanking[0] = {
       ...summary.channelRanking[0]!,
       provider: null,
-      channel: `' onmouseover='alert(2)<svg onload=alert(3)>`,
+      channel: `' onmouseover='alert(5)<svg onload=alert(6)>`,
     };
 
     const html = renderRoiReportHtml(
@@ -228,7 +612,7 @@ describe('RoiReportHtmlRenderer (#369)', () => {
         title: `<script>alert('title')</script>`,
         whiteLabelOrg: `"><img src=x onerror=alert('org')>`,
         brandName: `Brand <script>alert('brand')</script>`,
-        category: `Cat ' onclick='alert(4)`,
+        category: `Cat ' onclick='alert(7)`,
         summary,
       }),
     );
@@ -240,270 +624,43 @@ describe('RoiReportHtmlRenderer (#369)', () => {
 
     expect(html).toContain('&lt;script&gt;alert(&#39;title&#39;)&lt;/script&gt;');
     expect(html).toContain('&quot;&gt;&lt;img src=x onerror=alert(&#39;org&#39;)&gt;');
-    expect(html).toContain('&#39; onmouseover=&#39;alert(2)&lt;svg onload=alert(3)&gt;');
+    expect(html).toContain('&lt;script&gt;alert(&#39;pl&#39;)&lt;/script&gt;');
   });
 
-  it('enforces pure EN output (zero CJK characters even with domestic engines/channels) and pure CN output', () => {
-    const enHtml = renderRoiReportHtml(makeInput({ locale: 'en-US', market: 'GLOBAL' }));
-    expect(enHtml).toContain('Doubao');
-    expect(enHtml).toContain('WeChat Official Drafts');
-    expect(enHtml).toContain('Opened, Not Cited (Tier 1)');
-    expect(enHtml).not.toMatch(/[\u4E00-\u9FFF]/);
-
-    const zhHtml = renderRoiReportHtml(
-      makeInput({
-        locale: 'zh-CN',
-        market: 'CN',
-        title: '星辰存储月度 GEO 复盘报告',
-        brandName: '星辰存储',
-        category: '家用 NAS 存储',
-      }),
-    );
-    expect(zhHtml).toContain('<html lang="zh-CN">');
-    expect(zhHtml).toContain('由 GeoMix 提供支持');
-    expect(zhHtml).toContain('豆包');
-    expect(zhHtml).toContain('AI 点开未引用（Tier 1）');
-    expect(zhHtml).toContain('复测里程碑趋势');
-    expect(zhHtml).not.toContain('Powered by GeoMix');
-  });
-
-  it('handles whiteLabelOrg branding toggle and pointsRoi inclusion/omission cleanly', () => {
+  it('handles whiteLabelOrg toggle, UTC calendar period dates, NaN/Infinity safety, prototype keys, retired engines, and simulated observation banner', () => {
     const whiteLabeled = renderRoiReportHtml(
-      makeInput({ whiteLabelOrg: 'Apex Growth Partners', includePointsRoi: false }),
+      makeInput({
+        whiteLabelOrg: 'Apex Growth Partners',
+        periodStart: '2026-10-01T00:00:00.000Z',
+        periodEnd: '2026-10-31T23:59:59.999Z',
+      }),
     );
     expect(whiteLabeled).toContain('Apex Growth Partners');
     expect(whiteLabeled).not.toContain('Powered by GeoMix');
-    expect(whiteLabeled).not.toContain('Points Spend &amp; ROI Efficiency');
+    expect(whiteLabeled).toContain('2026-10-01 ~ 2026-10-31');
+    expect(whiteLabeled).toContain('GEO Review Report');
 
-    const defaultBranded = renderRoiReportHtml(
-      makeInput({ whiteLabelOrg: null, includePointsRoi: true }),
-    );
-    expect(defaultBranded).toContain('AstraVault · Powered by GeoMix');
-    expect(defaultBranded).toContain('Points Spend &amp; ROI Efficiency');
-    expect(defaultBranded).toContain('480 pts');
-  });
+    // Empty + NaN / Infinity safety (still keeps header pulse <svg>)
+    const nanSummary = buildLegacyV1Summary();
+    nanSummary.overview.totalObservations = 0;
+    nanSummary.overview.mentionRate = Number.NaN;
+    nanSummary.overview.ownedCitationRate = Number.POSITIVE_INFINITY;
+    nanSummary.byEngine = [];
+    const nanHtml = renderRoiReportHtml(makeInput({ summary: nanSummary }));
+    expect(nanHtml).not.toContain('NaN');
+    expect(nanHtml).not.toContain('Infinity');
+    expect(nanHtml).toContain('<svg');
 
-  it('handles empty arrays, single milestone point, zero funnel, and NaN/Infinity values without producing NaN or Infinity in SVG/HTML', () => {
-    const edgeSummary: GeoRoiReportSummaryDto = {
-      version: 1,
-      overview: {
-        totalObservations: 0,
-        mentionHits: 0,
-        mentionRate: Number.NaN,
-        mentionWilson: computeWilsonInterval(0, 0),
-        citationHits: 0,
-        citationRate: Number.POSITIVE_INFINITY,
-        ownedCitationHits: 0,
-        ownedCitationRate: 0,
-        confidenceLevel: 'INSUFFICIENT',
-        did: null,
-      },
-      byEngine: [],
-      nearMiss: {
-        totalOpportunities: 0,
-        boostBriefsCreated: 0,
-        convertedToCited: 0,
-        tierCounts: {
-          OPENED_NOT_CITED: 0,
-          RETRIEVED_NOT_CITED: 0,
-          CRAWLED_NOT_CITED: 0,
-          MENTIONED_NOT_OWNED: 0,
-        },
-      },
-      funnel: {
-        publishedTotal: 0,
-        l1Count: 0,
-        l2Count: 0,
-        l3Count: 0,
-        crawlCheckedCount: 0,
-        crawlOkCount: 0,
-        crawlOkRate: null,
-        indexNowAttemptedCount: 0,
-        indexNowSuccessCount: 0,
-        indexNowRate: null,
-      },
-      channelRanking: [],
-      milestoneTrend: [],
-    };
-
-    const emptyHtml = renderRoiReportHtml(makeInput({ summary: edgeSummary }));
-    expect(emptyHtml).not.toContain('NaN');
-    expect(emptyHtml).not.toContain('Infinity');
-    expect(emptyHtml).toContain('No completed retest milestone data');
-
-    // Single milestone point with non-finite controlMentionRate
-    edgeSummary.milestoneTrend = [
-      {
-        milestoneDay: 7,
-        trials: 3,
-        hits: 2,
-        mentionRate: 0.6667,
-        wilson: computeWilsonInterval(2, 3),
-        controlMentionRate: Number.NaN,
-        did: null,
-      },
-    ];
-    const singlePointHtml = renderRoiReportHtml(makeInput({ summary: edgeSummary }));
-    expect(singlePointHtml).not.toContain('NaN');
-    expect(singlePointHtml).not.toContain('Infinity');
-    expect(singlePointHtml).toContain('T+7');
-  });
-
-  it('renders DiD netLift beyond +-100pp (up to +-200pp), UTC period dates, zero-CJK EN manual channels, zh-CN provider labels, prototype-safe lookups, and zero L3 bar when l3=0 (#369 iter2)', () => {
-    // Defect 6: +1.2 -> +120.0pp and -1.35 -> -135.0pp
-    const posSummary = buildRichSummary();
-    posSummary.overview.did = {
-      treatmentDelta: 0.8,
-      controlDelta: -0.4,
-      netLift: 1.2,
-      direction: 'POSITIVE',
-    };
-    const posHtml = renderRoiReportHtml(
-      makeInput({
-        periodStart: '2026-10-01T00:00:00.000Z',
-        periodEnd: '2026-10-31T23:59:59.999Z',
-        summary: posSummary,
-      }),
-    );
-    expect(posHtml).toContain('+120.0pp');
-    // Defect 8: UTC periodEnd 2026-10-31T23:59:59.999Z must display as 2026-10-31 (NOT 2026-11-01)
-    expect(posHtml).toContain('2026-10-01 ~ 2026-10-31');
-
-    const negSummary = buildRichSummary();
-    negSummary.overview.did = {
-      treatmentDelta: -0.75,
-      controlDelta: 0.6,
-      netLift: -1.35,
-      direction: 'NEGATIVE',
-    };
-    const negHtml = renderRoiReportHtml(makeInput({ summary: negSummary }));
-    expect(negHtml).toContain('-135.0pp');
-
-    // Defect 7: EN with provider=null CN manual channels -> 0 CJK; zh-CN with SHOPIFY -> Shopify 博客
-    const channelSummary = buildRichSummary();
-    channelSummary.channelRanking = [
-      {
-        channel: '微信公众号草稿箱',
-        provider: null,
-        mode: 'L3_COMMUNITY_ASSIST',
-        publishedCount: 2,
-        completedRetestCount: 1,
-        citationHitCount: 1,
-        citationHitRate: 1,
-        citationHitWilson: computeWilsonInterval(1, 1),
-        avgMentionRateDelta: 0.1,
-      },
-      {
-        channel: '知乎',
-        provider: null,
-        mode: 'L3_COMMUNITY_ASSIST',
-        publishedCount: 1,
-        completedRetestCount: 0,
-        citationHitCount: 0,
-        citationHitRate: null,
-        citationHitWilson: null,
-        avgMentionRateDelta: null,
-      },
-      {
-        channel: '自定义中文外链',
-        provider: null,
-        mode: 'L3_COMMUNITY_ASSIST',
-        publishedCount: 1,
-        completedRetestCount: 0,
-        citationHitCount: 0,
-        citationHitRate: null,
-        citationHitWilson: null,
-        avgMentionRateDelta: null,
-      },
-      {
-        channel: 'Shopify Blog',
-        provider: 'SHOPIFY',
-        mode: 'L1_API',
-        publishedCount: 3,
-        completedRetestCount: 2,
-        citationHitCount: 1,
-        citationHitRate: 0.5,
-        citationHitWilson: computeWilsonInterval(1, 2),
-        avgMentionRateDelta: 0.2,
-      },
-    ];
-
-    const enManualHtml = renderRoiReportHtml(
-      makeInput({ locale: 'en-US', market: 'GLOBAL', summary: channelSummary }),
-    );
-    expect(enManualHtml).toContain('WeChat Official Drafts');
-    expect(enManualHtml).toContain('Zhihu');
-    expect(enManualHtml).toContain('External Channel');
-    expect(enManualHtml).not.toMatch(/[\u4E00-\u9FFF]/);
-
-    const zhProviderHtml = renderRoiReportHtml(
-      makeInput({
-        locale: 'zh-CN',
-        market: 'CN',
-        title: '中文渠道报告',
-        brandName: '星辰存储',
-        category: '家用存储',
-        summary: channelSummary,
-      }),
-    );
-    expect(zhProviderHtml).toContain('Shopify 博客');
-
-    // Defect 9a: Prototype keys ('constructor', 'toString', '__proto__') must NEVER leak [native code]
-    const protoSummary = buildRichSummary();
+    // Prototype keys & retired CN engines
+    const protoSummary = buildRichWeeklySummary('en');
     protoSummary.byEngine = [
       { ...protoSummary.byEngine[0]!, engine: 'constructor' },
       { ...protoSummary.byEngine[1]!, engine: 'toString' },
+      { ...protoSummary.byEngine[0]!, engine: 'wenxin' },
+      { ...protoSummary.byEngine[0]!, engine: 'zhipu' },
+      { ...protoSummary.byEngine[0]!, engine: 'nami' },
     ];
-    protoSummary.overview.confidenceLevel = 'toString' as never;
-    protoSummary.overview.did = {
-      treatmentDelta: 0.1,
-      controlDelta: 0,
-      netLift: 0.1,
-      direction: 'constructor' as never,
-    };
-    protoSummary.channelRanking = [
-      {
-        ...protoSummary.channelRanking[0]!,
-        mode: '__proto__' as never,
-      },
-    ];
-    const protoEnHtml = renderRoiReportHtml(makeInput({ summary: protoSummary }));
-    const protoZhHtml = renderRoiReportHtml(
-      makeInput({
-        locale: 'zh-CN',
-        market: 'CN',
-        title: '原型键测试',
-        brandName: '星辰',
-        category: '测试',
-        summary: protoSummary,
-      }),
-    );
-    expect(protoEnHtml).not.toContain('[native code]');
-    expect(protoEnHtml).not.toContain('function Object');
-    expect(protoZhHtml).not.toContain('[native code]');
-    expect(protoZhHtml).not.toContain('function Object');
-
-    // Defect 9c: SVG funnel must NOT draw orange L3 bar when l3Count === 0 (even when publishedTotal > 0)
-    const zeroTiersSummary = buildRichSummary();
-    zeroTiersSummary.funnel = {
-      publishedTotal: 5,
-      l1Count: 0,
-      l2Count: 0,
-      l3Count: 0,
-      crawlCheckedCount: 0,
-      crawlOkCount: 0,
-      crawlOkRate: null,
-      indexNowAttemptedCount: 0,
-      indexNowSuccessCount: 0,
-      indexNowRate: null,
-    };
-    const zeroTiersHtml = renderRoiReportHtml(makeInput({ summary: zeroTiersSummary }));
-    expect(zeroTiersHtml).not.toContain('fill="#d97706"');
-  });
-
-  it('guards channelRanking against Object.prototype keys paired with a valid provider in both en-US and zh-CN HTML exports (#369 iter3)', () => {
-    const protoChannelSummary = buildRichSummary();
-    protoChannelSummary.channelRanking = (
+    protoSummary.channelRanking = (
       ['constructor', 'toString', '__proto__', 'valueOf'] as const
     ).map((channel) => ({
       channel,
@@ -516,197 +673,33 @@ describe('RoiReportHtmlRenderer (#369)', () => {
       citationHitWilson: computeWilsonInterval(1, 1),
       avgMentionRateDelta: 0.1,
     }));
+    protoSummary.overview.hasSimulatedObservations = true;
 
-    const enHtml = renderRoiReportHtml(
-      makeInput({ locale: 'en-US', market: 'GLOBAL', summary: protoChannelSummary }),
-    );
-    const zhHtml = renderRoiReportHtml(
+    const protoEnHtml = renderRoiReportHtml(makeInput({ summary: protoSummary }));
+    expect(protoEnHtml).not.toContain('[native code]');
+    expect(protoEnHtml).not.toContain('function Object');
+    expect(protoEnHtml).toContain('ERNIE Bot');
+    expect(protoEnHtml).toContain('Zhipu GLM');
+    expect(protoEnHtml).toContain('Nami AI');
+    expect(protoEnHtml).toContain('class="simulated-banner"');
+    expect(protoEnHtml).toContain('simulated collector observations');
+    expect(protoEnHtml).not.toMatch(/[\u4E00-\u9FFF]/);
+
+    const protoZhHtml = renderRoiReportHtml(
       makeInput({
         locale: 'zh-CN',
         market: 'CN',
-        title: '原型键渠道报告',
-        brandName: '星辰存储',
-        category: '家用存储',
-        summary: protoChannelSummary,
+        title: '原型键与历史引擎测试',
+        brandName: '星辰',
+        category: '存储',
+        summary: protoSummary,
       }),
     );
-
-    for (const html of [enHtml, zhHtml]) {
-      expect(html).not.toContain('[native code]');
-      expect(html).not.toContain('[object Object]');
-      expect(html).not.toContain('function Object');
-      expect(html).not.toContain('function toString');
-      expect(html).not.toContain('function valueOf');
-    }
-
-    expect(enHtml).toContain('<td><strong>constructor</strong></td>');
-    expect(enHtml).toContain('<td><strong>toString</strong></td>');
-    expect(enHtml).toContain('<td><strong>__proto__</strong></td>');
-    expect(enHtml).toContain('<td><strong>valueOf</strong></td>');
-    expect(enHtml).not.toMatch(/[\u4E00-\u9FFF]/);
-
-    expect(zhHtml).toContain('<td><strong>Shopify 博客</strong></td>');
-  });
-
-  it('renders localized Chinese and English fallback labels for retired CN engines (wenxin/kimi/zhipu/nami) in historical reports (#411)', () => {
-    const legacySummary = buildRichSummary();
-    legacySummary.byEngine = [
-      {
-        engine: 'deepseek',
-        observations: 10,
-        mentionRate: 0.7,
-        citationRate: 0.5,
-        ownedCitationRate: 0.3,
-        avgPosition: 1.5,
-        mentionWilson: computeWilsonInterval(7, 10),
-      },
-      {
-        engine: 'wenxin',
-        observations: 8,
-        mentionRate: 0.5,
-        citationRate: 0.25,
-        ownedCitationRate: 0.125,
-        avgPosition: 2.2,
-        mentionWilson: computeWilsonInterval(4, 8),
-      },
-      {
-        engine: 'kimi',
-        observations: 6,
-        mentionRate: 0.5,
-        citationRate: 0.33,
-        ownedCitationRate: 0.16,
-        avgPosition: 2.0,
-        mentionWilson: computeWilsonInterval(3, 6),
-      },
-      {
-        engine: 'zhipu',
-        observations: 4,
-        mentionRate: 0.25,
-        citationRate: 0.25,
-        ownedCitationRate: 0,
-        avgPosition: 3.0,
-        mentionWilson: computeWilsonInterval(1, 4),
-      },
-      {
-        engine: 'nami',
-        observations: 4,
-        mentionRate: 0.25,
-        citationRate: 0,
-        ownedCitationRate: 0,
-        avgPosition: 3.5,
-        mentionWilson: computeWilsonInterval(1, 4),
-      },
-    ];
-
-    const zhHtml = renderRoiReportHtml(
-      makeInput({
-        locale: 'zh-CN',
-        market: 'CN',
-        title: '历史引擎兼容报告',
-        brandName: '星辰存储',
-        category: '家用 NAS',
-        summary: legacySummary,
-      }),
-    );
-    expect(zhHtml).toContain('DeepSeek');
-    expect(zhHtml).toContain('文心一言');
-    expect(zhHtml).toContain('Kimi');
-    expect(zhHtml).toContain('智谱');
-    expect(zhHtml).toContain('纳米');
-
-    const enHtml = renderRoiReportHtml(
-      makeInput({
-        locale: 'en-US',
-        market: 'GLOBAL',
-        summary: legacySummary,
-      }),
-    );
-    expect(enHtml).toContain('ERNIE Bot');
-    expect(enHtml).toContain('Zhipu GLM');
-    expect(enHtml).toContain('Nami AI');
-    expect(enHtml).not.toMatch(/[\u4E00-\u9FFF]/);
-  });
-
-  it('renders simulated observation notice banner in ZH and EN when hasSimulatedObservations is true', () => {
-    const cleanHtml = renderRoiReportHtml(makeInput());
-    expect(cleanHtml).not.toContain('class="simulated-banner"');
-
-    const base = buildRichSummary();
-    const simulatedSummary: GeoRoiReportSummaryDto = {
-      ...base,
-      overview: {
-        ...base.overview,
-        simulatedObservations: 12,
-        hasSimulatedObservations: true,
-      },
-    };
-
-    const zhHtml = renderRoiReportHtml(
-      makeInput({ locale: 'zh-CN', market: 'CN', summary: simulatedSummary }),
-    );
-    expect(zhHtml).toContain('class="simulated-banner"');
-    expect(zhHtml).toContain('包含模拟采集观测');
-
-    const enHtml = renderRoiReportHtml(
-      makeInput({ locale: 'en-US', market: 'GLOBAL', summary: simulatedSummary }),
-    );
-    expect(enHtml).toContain('class="simulated-banner"');
-    expect(enHtml).toContain('simulated collector observations');
-    expect(enHtml).not.toMatch(/[\u4E00-\u9FFF]/);
-  });
-
-  it('renders Top-1 primary KPI card and engine Top-1/Top-3/MRR columns with bilingual formula footnote (#443)', () => {
-    const base = buildRichSummary();
-    const upgraded: GeoRoiReportSummaryDto = {
-      ...base,
-      overview: {
-        ...base.overview,
-        avgPosition: 1.8,
-        top1RatePct: 40,
-        top3RatePct: 60,
-        mrrScore: 48.5,
-      },
-      byEngine: [
-        {
-          ...base.byEngine[0]!,
-          top1RatePct: 50,
-          top3RatePct: 70,
-          mrrScore: 56.5,
-        },
-        {
-          ...base.byEngine[1]!,
-          top1RatePct: 30,
-          top3RatePct: 50,
-          mrrScore: 40.5,
-        },
-      ],
-    };
-
-    const zhHtml = renderRoiReportHtml(
-      makeInput({
-        locale: 'zh-CN',
-        market: 'CN',
-        title: '星辰存储顺位升级月报',
-        brandName: '星辰存储',
-        category: '家用 NAS 存储',
-        summary: upgraded,
-      }),
-    );
-    expect(zhHtml).toContain('Top-1 首推率');
-    expect(zhHtml).toContain('40.0%');
-    expect(zhHtml).toContain('Top-3 占比 60.0% · 均位 #1.8 · 顺位加权分 48.5');
-    expect(zhHtml).toContain('顺位加权分（0–100）');
-    expect(zhHtml).toContain('56.5');
-    expect(zhHtml).toContain('#1=100、#2=50、#3=33、正文提及无名次=15、未提及=0');
-
-    const enHtml = renderRoiReportHtml(
-      makeInput({ locale: 'en-US', market: 'GLOBAL', summary: upgraded }),
-    );
-    expect(enHtml).toContain('Top-1 Share');
-    expect(enHtml).toContain('40.0%');
-    expect(enHtml).toContain('Top-3 60.0% · Avg Rank #1.8 · Rank Score 48.5');
-    expect(enHtml).toContain('Rank Score (0-100)');
-    expect(enHtml).toContain('56.5');
-    expect(enHtml).not.toMatch(/[\u4E00-\u9FFF]/);
+    expect(protoZhHtml).not.toContain('[native code]');
+    expect(protoZhHtml).toContain('文心一言');
+    expect(protoZhHtml).toContain('智谱');
+    expect(protoZhHtml).toContain('纳米');
+    expect(protoZhHtml).toContain('Shopify 博客');
+    expect(protoZhHtml).toContain('包含模拟采集观测');
   });
 });

@@ -28,16 +28,22 @@ import {
   parseStoredSummaryJson,
   presentGeoRoiReport,
   resolvePublicAppUrl,
+  type RoiReportArticleInput,
   type RoiReportBoostBriefInput,
   type RoiReportCompletedScheduleInput,
   type RoiReportObservationInput,
+  type RoiReportPeriodBriefInput,
+  type RoiReportPeriodRunInput,
   type RoiReportPointLogInput,
+  type RoiReportProductLineInput,
   type RoiReportPublishRecordInput,
   type RoiReportRetrievedSourceInput,
 } from './roi-report-aggregator';
 import { RoiReportHtmlRenderer } from './roi-report-html.renderer';
 
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_MS = 86_400_000;
+const WEEKLY_TITLE_MAX_DAYS = 10;
 const POINT_ROI_ACTIONS = [
   'geo_write',
   'visibility_check',
@@ -74,7 +80,31 @@ function parsePeriodBoundary(raw: string, bound: 'start' | 'end'): Date {
   return new Date(trimmed);
 }
 
-function buildDefaultReportTitle(
+function countCalendarDaysUtc(periodStart: Date, periodEnd: Date): number {
+  const startUtc = Date.UTC(
+    periodStart.getUTCFullYear(),
+    periodStart.getUTCMonth(),
+    periodStart.getUTCDate(),
+  );
+  const endUtc = Date.UTC(
+    periodEnd.getUTCFullYear(),
+    periodEnd.getUTCMonth(),
+    periodEnd.getUTCDate(),
+  );
+  return Math.max(1, Math.floor((endUtc - startUtc) / DAY_MS) + 1);
+}
+
+export function computePreviousPeriodBounds(
+  periodStart: Date,
+  periodEnd: Date,
+): { periodStart: Date; periodEnd: Date } {
+  const spanMs = Math.max(DAY_MS, periodEnd.getTime() - periodStart.getTime() + 1);
+  const prevEnd = new Date(periodStart.getTime() - 1);
+  const prevStart = new Date(prevEnd.getTime() - spanMs + 1);
+  return { periodStart: prevStart, periodEnd: prevEnd };
+}
+
+export function buildDefaultReportTitle(
   brandName: string,
   periodStart: Date,
   periodEnd: Date,
@@ -82,15 +112,26 @@ function buildDefaultReportTitle(
 ): string {
   const startYmd = formatUtcDate(periodStart);
   const endYmd = formatUtcDate(periodEnd);
+  const isWeekly = countCalendarDaysUtc(periodStart, periodEnd) <= WEEKLY_TITLE_MAX_DAYS;
   const raw =
     locale === 'zh-CN'
-      ? `${brandName} GEO 增长复盘报告（${startYmd} ~ ${endYmd}）`
-      : `${brandName} Monthly GEO ROI Report (${startYmd} - ${endYmd})`;
+      ? isWeekly
+        ? `${brandName} GEO 周报（${startYmd} ~ ${endYmd}）`
+        : `${brandName} GEO 复盘报告（${startYmd} ~ ${endYmd}）`
+      : isWeekly
+        ? `${brandName} Weekly GEO Report (${startYmd} - ${endYmd})`
+        : `${brandName} GEO Review Report (${startYmd} - ${endYmd})`;
   return raw.slice(0, 120);
 }
 
+function isWithinRange(date: Date | null | undefined, start: Date, end: Date): boolean {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return false;
+  const ms = date.getTime();
+  return ms >= start.getTime() && ms <= end.getTime();
+}
+
 /**
- * 月度 GEO ROI 报告鉴权服务（Issue #369）：
+ * 周度 / 周期 GEO 报告鉴权服务（Issue #369 / #498）：
  * - 100% 使用 prisma.scoped 实现严格租户隔离（ZERO prisma.base）
  * - 0 点数消耗，受 roi_report_export / roi_report_share 免费动作限流保护
  * - 创建时生成并持久化不可变 summaryJson 快照，后续查询/导出/分享只读不重算
@@ -134,6 +175,8 @@ export class RoiReportsService {
       throw new ApiError(400, API_ERROR.BAD_REQUEST, '开始时间不能晚于结束时间');
     }
 
+    const previousPeriodBounds = computePreviousPeriodBounds(periodStart, periodEnd);
+
     const marketCode: GeoMarket = market.market === 'GLOBAL' ? 'GLOBAL' : 'CN';
     const locale = resolveEffectiveLocale(input.locale ?? market.locale, marketCode);
     const brandDisplayName = market.localBrandName?.trim() || brand.name;
@@ -155,11 +198,48 @@ export class RoiReportsService {
       return delegate.findMany(args);
     };
 
+    const observationInclude = {
+      citations: {
+        orderBy: { position: 'asc' },
+        select: {
+          id: true,
+          url: true,
+          domain: true,
+          sourceKind: true,
+          position: true,
+        },
+      },
+      run: {
+        select: {
+          productLineId: true,
+          triggerType: true,
+        },
+      },
+    };
+
+    type BrandRunRow = RoiReportPeriodRunInput & {
+      reservationId: string | null;
+      createdAt?: Date;
+      finishedAt?: Date | null;
+    };
+
+    type BrandArticleRow = {
+      id: string;
+      title?: string;
+      productLineId?: string | null;
+      geoScore?: number | null;
+      status?: string | null;
+      createdAt?: Date;
+    };
+
     const [
       brandMarkets,
-      observations,
+      productLines,
+      rawObservations,
+      rawPreviousObservations,
       uncitedRetrievedSources,
       nearMissBoostBriefs,
+      periodBriefs,
       periodPublishRecords,
       periodCompletedSchedules,
       pointLogs,
@@ -173,6 +253,18 @@ export class RoiReportsService {
         where: { brandId: brand.id },
         select: { ownedDomains: true },
       }),
+      callOptionalFindMany<RoiReportProductLineInput>('brandProductLine', {
+        where: { brandId: brand.id },
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+        select: {
+          id: true,
+          name: true,
+          localNamesJson: true,
+          category: true,
+          localCategoriesJson: true,
+          competitorsJson: true,
+        },
+      }),
       callOptionalFindMany<RoiReportObservationInput>('visibilityObservation', {
         where: {
           brandId: brand.id,
@@ -183,18 +275,31 @@ export class RoiReportsService {
             { checkedAt: null, createdAt: { gte: periodStart, lte: periodEnd } },
           ],
         },
-        include: {
-          citations: {
-            orderBy: { position: 'asc' },
-            select: {
-              id: true,
-              url: true,
-              domain: true,
-              sourceKind: true,
-              position: true,
+        include: observationInclude,
+        orderBy: [{ checkedAt: 'asc' }, { id: 'asc' }],
+      }),
+      callOptionalFindMany<RoiReportObservationInput>('visibilityObservation', {
+        where: {
+          brandId: brand.id,
+          brandMarketId: market.id,
+          status: 'SUCCESS',
+          OR: [
+            {
+              checkedAt: {
+                gte: previousPeriodBounds.periodStart,
+                lte: previousPeriodBounds.periodEnd,
+              },
             },
-          },
+            {
+              checkedAt: null,
+              createdAt: {
+                gte: previousPeriodBounds.periodStart,
+                lte: previousPeriodBounds.periodEnd,
+              },
+            },
+          ],
         },
+        include: observationInclude,
         orderBy: [{ checkedAt: 'asc' }, { id: 'asc' }],
       }),
       callOptionalFindMany<RoiReportRetrievedSourceInput>('visibilityRetrievedSource', {
@@ -249,6 +354,22 @@ export class RoiReportsService {
           },
         },
       }),
+      callOptionalFindMany<RoiReportPeriodBriefInput>('geoBrief', {
+        where: {
+          brandId: brand.id,
+          brandMarketId: market.id,
+          OR: [
+            { createdAt: { gte: periodStart, lte: periodEnd } },
+            { updatedAt: { gte: periodStart, lte: periodEnd } },
+          ],
+        },
+        select: {
+          id: true,
+          sourceType: true,
+          status: true,
+          priorityScore: true,
+        },
+      }),
       callOptionalFindMany<RoiReportPublishRecordInput>('geoPublishRecord', {
         where: {
           brandId: brand.id,
@@ -256,6 +377,12 @@ export class RoiReportsService {
           publishedAt: { gte: periodStart, lte: periodEnd },
         },
         include: {
+          article: {
+            select: {
+              id: true,
+              title: true,
+            },
+          },
           distributionTask: {
             select: {
               id: true,
@@ -289,6 +416,12 @@ export class RoiReportsService {
               crawlStatus: true,
               beforeMetrics: true,
               afterMetrics: true,
+              article: {
+                select: {
+                  id: true,
+                  title: true,
+                },
+              },
               distributionTask: {
                 select: {
                   provider: true,
@@ -314,13 +447,29 @@ export class RoiReportsService {
           reservationId: true,
         },
       }),
-      callOptionalFindMany<{ id: string; reservationId: string | null }>('visibilityRun', {
+      callOptionalFindMany<BrandRunRow>('visibilityRun', {
         where: { brandId: brand.id, brandMarketId: market.id },
-        select: { id: true, reservationId: true },
+        select: {
+          id: true,
+          reservationId: true,
+          status: true,
+          productLineId: true,
+          triggerType: true,
+          createdAt: true,
+          finishedAt: true,
+        },
       }),
-      callOptionalFindMany<{ id: string }>('geoArticle', {
+      callOptionalFindMany<BrandArticleRow>('geoArticle', {
         where: { brandId: brand.id, brandMarketId: market.id },
-        select: { id: true },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true,
+          title: true,
+          productLineId: true,
+          geoScore: true,
+          status: true,
+          createdAt: true,
+        },
       }),
       callOptionalFindMany<{ reservationId: string | null }>('geoBatchJob', {
         where: { brandId: brand.id, brandMarketId: market.id },
@@ -335,6 +484,36 @@ export class RoiReportsService {
         select: { id: true },
       }),
     ]);
+
+    const observations = rawObservations.filter((obs) =>
+      isWithinRange(obs.checkedAt ?? obs.createdAt, periodStart, periodEnd),
+    );
+    const previousObservations = rawPreviousObservations.filter((obs) =>
+      isWithinRange(
+        obs.checkedAt ?? obs.createdAt,
+        previousPeriodBounds.periodStart,
+        previousPeriodBounds.periodEnd,
+      ),
+    );
+
+    const periodRuns: RoiReportPeriodRunInput[] = brandRuns.filter((run) =>
+      isWithinRange(run.finishedAt ?? run.createdAt, periodStart, periodEnd),
+    );
+
+    const normalizedAllArticles: RoiReportArticleInput[] = brandArticles
+      .filter((art) => typeof art.title === 'string' && art.createdAt instanceof Date)
+      .map((art) => ({
+        id: art.id,
+        title: art.title!,
+        productLineId: art.productLineId ?? null,
+        geoScore: art.geoScore ?? 0,
+        status: art.status ?? 'DRAFT',
+        createdAt: art.createdAt!,
+      }));
+
+    const periodArticles = normalizedAllArticles.filter((art) =>
+      isWithinRange(art.createdAt, periodStart, periodEnd),
+    );
 
     const allBrandOwnedDomains: string[] = [];
     for (const bm of brandMarkets) {
@@ -368,8 +547,17 @@ export class RoiReportsService {
         ownedDomains: market.ownedDomains ?? [],
         competitors: market.competitors,
       },
+      market: marketCode,
+      locale,
       allBrandOwnedDomains,
+      productLines,
       observations,
+      previousPeriodBounds,
+      previousObservations,
+      periodRuns,
+      periodBriefs,
+      periodArticles,
+      allBrandArticles: normalizedAllArticles,
       uncitedRetrievedSources,
       nearMissBoostBriefs,
       periodPublishRecords,
@@ -503,7 +691,7 @@ export class RoiReportsService {
       periodEnd: row.periodEnd,
       generatedAt: row.createdAt,
       summary: storedSummary,
-      includePointsRoi: true,
+      includePointsRoi: false,
     });
 
     const { filename, contentDisposition } = buildSafeRoiReportExportFilename(row.title, row.id);

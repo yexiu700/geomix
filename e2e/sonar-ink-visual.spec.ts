@@ -2598,19 +2598,15 @@ test.describe('Tier 4 — Secondary & Public Pages Visual Closure', () => {
 
       await expect(roiPage.getByTestId('public-roi-report-page')).toHaveAttribute(
         'data-theme',
-        'light',
+        'dark',
       );
       await expect(roiPage.getByTestId('theme-mode-segmented')).toHaveCount(0);
-      await assertLightSurfaceBackground(
-        roiPage,
-        '/share/report/[token]',
-        '[data-testid="public-roi-report-page"]',
-      );
+      await assertDarkSurfaceBackground(roiPage, '/share/report/[token]');
       await assertZeroTinyCjk(roiPage);
       await assertZeroPresetAntdTags(roiPage);
       await assertOverflowAcrossViewports(roiPage, CORE_VIEWPORTS, '/share/report/[token]');
 
-      // Verify @media print hides print-hide controls and renders pure white paper + dark ink
+      // Verify @media print hides print-hide controls and preserves Sonar Ink 2.0 dark canvas + light ink
       await roiPage.emulateMedia({ media: 'print' });
       try {
         await expect(roiPage.locator('.gm-print-hide').first()).toBeHidden();
@@ -2624,12 +2620,12 @@ test.describe('Tier 4 — Secondary & Public Pages Visual Closure', () => {
         expect(parsedPrintFg, `Invalid print foreground '${printColors.fg}'`).toBeTruthy();
         expect(
           relativeLuminance(parsedPrintBg!),
-          `Expected pure white @media print background, got ${printColors.bg}`,
-        ).toBeGreaterThan(0.98);
+          `Expected Sonar Ink dark @media print background, got ${printColors.bg}`,
+        ).toBeLessThan(0.08);
         expect(
           relativeLuminance(parsedPrintFg!),
-          `Expected dark ink @media print text, got ${printColors.fg}`,
-        ).toBeLessThan(0.05);
+          `Expected light ink @media print text, got ${printColors.fg}`,
+        ).toBeGreaterThan(0.7);
       } finally {
         await roiPage.emulateMedia({ media: 'screen' });
       }

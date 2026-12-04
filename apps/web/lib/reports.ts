@@ -207,10 +207,21 @@ export function formatUtcDateTime(
   return `${calendar} ${hours}:${minutes} UTC`;
 }
 
+export type RoiPeriodPreset = 'last7' | 'prevWeek' | 'last14' | 'last30';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /**
- * Build default 30-day UTC reporting window [today - 29d, today].
+ * Build a UTC reporting window for quick weekly / custom presets:
+ * - last7 (default): [today - 6d, today]
+ * - prevWeek: previous natural calendar week [Mon, Sun]
+ * - last14: [today - 13d, today]
+ * - last30: [today - 29d, today]
  */
-export function buildDefaultRoiPeriod(referenceDate: Date = new Date()): {
+export function buildRoiPeriodPreset(
+  preset: RoiPeriodPreset,
+  referenceDate: Date = new Date(),
+): {
   periodStart: string;
   periodEnd: string;
 } {
@@ -221,11 +232,33 @@ export function buildDefaultRoiPeriod(referenceDate: Date = new Date()): {
       referenceDate.getUTCDate(),
     ),
   );
-  const startUtc = new Date(endUtc.getTime() - 29 * 24 * 60 * 60 * 1000);
+
+  if (preset === 'prevWeek') {
+    const mondayOffset = (endUtc.getUTCDay() + 6) % 7;
+    const prevMonday = new Date(endUtc.getTime() - (mondayOffset + 7) * DAY_MS);
+    const prevSunday = new Date(prevMonday.getTime() + 6 * DAY_MS);
+    return {
+      periodStart: formatUtcCalendarDate(prevMonday),
+      periodEnd: formatUtcCalendarDate(prevSunday),
+    };
+  }
+
+  const daysBack = preset === 'last30' ? 29 : preset === 'last14' ? 13 : 6;
+  const startUtc = new Date(endUtc.getTime() - daysBack * DAY_MS);
   return {
     periodStart: formatUtcCalendarDate(startUtc),
     periodEnd: formatUtcCalendarDate(endUtc),
   };
+}
+
+/**
+ * Build default 7-day UTC weekly reporting window [today - 6d, today].
+ */
+export function buildDefaultRoiPeriod(referenceDate: Date = new Date()): {
+  periodStart: string;
+  periodEnd: string;
+} {
+  return buildRoiPeriodPreset('last7', referenceDate);
 }
 
 /**

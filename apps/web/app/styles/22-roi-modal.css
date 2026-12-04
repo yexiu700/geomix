@@ -194,6 +194,19 @@
   gap: var(--gm-sp-2);
 }
 
+.gm-roi-preset-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gm-sp-2);
+}
+
+.gm-roi-preset-btn--active {
+  background: var(--gm-phosphor-a16) !important;
+  color: var(--gm-phosphor) !important;
+  border-color: var(--gm-phosphor-a40) !important;
+}
+
 .gm-roi-kpi-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
@@ -204,6 +217,9 @@
   padding: var(--gm-sp-3);
   border-radius: var(--gm-radius-sm);
   background: var(--gm-surface-1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gm-sp-1);
 }
 
 .gm-roi-kpi-label {
@@ -218,12 +234,17 @@
   margin-top: 2px;
 }
 
+.gm-roi-kpi-value--accent {
+  color: var(--gm-phosphor);
+}
+
+.gm-roi-kpi-value--lift,
 .gm-roi-kpi-value--positive {
   color: var(--gm-sig-cited);
 }
 
 .gm-roi-kpi-value--negative {
-  color: var(--gm-danger);
+  color: var(--gm-sig-competitor);
 }
 
 .gm-roi-kpi-value--neutral {
@@ -237,7 +258,41 @@
 }
 
 .gm-roi-kpi-badge {
-  margin-top: var(--gm-sp-1);
+  margin-top: auto;
+  padding-top: var(--gm-sp-1);
+}
+
+.gm-roi-delivery-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gm-sp-3);
+  margin-top: 2px;
+}
+
+.gm-roi-delivery-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gm-roi-delivery-num {
+  font-size: var(--gm-fs-lg);
+  font-weight: 700;
+  color: var(--gm-fg-1);
+}
+
+.gm-roi-delivery-num--lift {
+  color: var(--gm-sig-cited);
+}
+
+.gm-roi-delivery-lbl {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-3);
+}
+
+.gm-roi-low-sample-note {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-3);
 }
 
 .gm-roi-kpi-empty {

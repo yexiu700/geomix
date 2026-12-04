@@ -1,21 +1,15 @@
 'use client';
 
 import {
-  MRR_SCORE_TOOLTIP_EN,
-  MRR_SCORE_TOOLTIP_ZH,
-  NEAR_MISS_TIERS,
-  NEAR_MISS_TIER_EN_LABELS,
-  NEAR_MISS_TIER_LABELS,
   SITE_NAME,
   VISIBILITY_ENGINE_LABELS,
   formatShanghaiDateTime,
-  type ConfidenceLevel,
-  type DidDirection,
-  type DistributionMode,
   type GeoMarket,
+  type GeoRoiReportArticleStatus,
+  type GeoRoiReportEngineMetric,
   type PublicGeoRoiReportDto,
 } from '@geomix/shared';
-import { App, Button, ConfigProvider, Skeleton, Tooltip } from 'antd';
+import { App, Button, ConfigProvider, Skeleton } from 'antd';
 import enUS from 'antd/locale/en_US';
 import zhCN from 'antd/locale/zh_CN';
 import type { JSX } from 'react';
@@ -23,8 +17,7 @@ import { useEffect, useState } from 'react';
 import { getGmAntdTheme } from '../../lib/design-tokens';
 import { GatewayApiError } from '../../lib/envelope';
 import { fetchPublicRoiReport, formatUtcCalendarDate, formatUtcDateTime } from '../../lib/reports';
-import { SignalPill, type SignalTone } from '../geo/primitives';
-import { StatusBadge } from '../ui';
+import { StatusBadge, type StatusTone } from '../ui';
 
 export type PublicRoiReportViewProps = {
   token: string;
@@ -32,8 +25,12 @@ export type PublicRoiReportViewProps = {
 
 type LoadErrorKind = 'not_found' | 'rate_limited' | 'generic';
 
+const DAY_MS = 86_400_000;
+const WEEKLY_SPAN_MAX_DAYS = 10;
+
 type CopyDict = {
-  reportBadge: string;
+  weeklyBadge: string;
+  reviewBadge: string;
   readOnlyNotice: string;
   poweredBy: string;
   printBtn: string;
@@ -43,163 +40,171 @@ type CopyDict = {
   generatedAtLabel: string;
   validThroughLabel: string;
   marketLabels: Record<GeoMarket, string>;
-  confidenceLabels: Record<ConfidenceLevel, string>;
-  didDirectionLabels: Record<DidDirection, string>;
-  modeLabels: Record<DistributionMode, string>;
-  overviewTitle: string;
+  articleStatusLabels: Record<GeoRoiReportArticleStatus, string>;
+  simulatedBanner: string;
+  sectionOverviewTitle: string;
   kpiMentionRate: string;
   kpiTop1Rate: string;
   kpiTop3Prefix: string;
-  kpiAvgPosPrefix: string;
-  kpiMrrPrefix: string;
-  kpiCitationRate: string;
   kpiOwnedCitationRate: string;
-  kpiObservations: string;
-  kpiDidLift: string;
-  wilsonPrefix: string;
-  lowSampleHint: string;
-  didTreatmentPrefix: string;
-  didControlPrefix: string;
-  noControlData: string;
-  engineSectionTitle: string;
+  kpiOwnedSharePrefix: string;
+  kpiDeliveryTitle: string;
+  deliveryArticles: string;
+  deliveryPublished: string;
+  deliveryRetestHits: string;
+  obsUnit: string;
+  vsPrevPrefix: string;
+  firstWeekBaseline: string;
+  sectionBreakdownTitle: string;
+  subProductLinesTitle: string;
+  plColName: string;
+  plColObs: string;
+  plColMention: string;
+  plColTop1: string;
+  plColOwned: string;
+  plColCompetitor: string;
+  subEnginesTitle: string;
+  engineChartAria: string;
+  engineChartMentionLegend: string;
+  engineChartOwnedLegend: string;
   engineColName: string;
   engineColObs: string;
-  engineColMentionWilson: string;
+  engineColMention: string;
   engineColTop1: string;
-  engineColTop3: string;
-  engineColMrr: string;
-  engineColCitation: string;
-  engineColOwnedCitation: string;
-  engineColPosition: string;
+  engineColOwned: string;
   engineEmpty: string;
-  mrrTooltip: string;
-  mrrFootnote: string;
-  nearMissSectionTitle: string;
-  nearMissTotal: string;
-  nearMissBriefs: string;
-  nearMissConverted: string;
-  nearMissTierBreakdown: string;
-  funnelSectionTitle: string;
+  subChangesTitle: string;
+  gainsHeading: string;
+  gapsHeading: string;
+  retestCitedBadge: string;
+  positionUpBadge: string;
+  competitorLabel: string;
+  topDomainsLabel: string;
+  sectionWorkTitle: string;
+  subMonitoringTitle: string;
+  subContentTitle: string;
+  articleColTitle: string;
+  articleColLine: string;
+  articleColScore: string;
+  articleColStatus: string;
+  articlesEmpty: string;
+  subDistributionTitle: string;
   funnelPublished: string;
-  funnelL1: string;
-  funnelL2: string;
-  funnelL3: string;
   funnelCrawlOk: string;
   funnelIndexNow: string;
-  channelSectionTitle: string;
+  funnelTierLabel: string;
   channelColName: string;
-  channelColMode: string;
   channelColPublished: string;
-  channelColRetests: string;
+  channelColRetested: string;
   channelColHits: string;
-  channelColHitRate: string;
-  channelColMentionDelta: string;
-  channelEmpty: string;
-  milestoneSectionTitle: string;
-  milestoneColDay: string;
-  milestoneColSample: string;
-  milestoneColMentionWilson: string;
-  milestoneColControl: string;
-  milestoneColDid: string;
-  milestoneEmpty: string;
+  channelColDelta: string;
+  retestColArticle: string;
+  retestColLink: string;
+  retestColMilestone: string;
+  retestColDelta: string;
+  retestColStatus: string;
+  retestStatusHit: string;
+  retestStatusMiss: string;
+  sectionActionsTitle: string;
   footerReadOnly: string;
   na: string;
 };
 
 const EN_COPY: CopyDict = {
-  reportBadge: 'Monthly GEO ROI Report',
+  weeklyBadge: 'Weekly GEO Report',
+  reviewBadge: 'GEO Review Report',
   readOnlyNotice: 'Read-only executive snapshot - No sign-in required',
   poweredBy: `Powered by ${SITE_NAME}`,
   printBtn: 'Print / Save PDF',
   brandLabel: 'Brand',
   categoryLabel: 'Category',
-  periodLabel: 'Reporting Period',
-  generatedAtLabel: 'Generated At',
-  validThroughLabel: 'Link Valid Through',
+  periodLabel: 'Period',
+  generatedAtLabel: 'Generated',
+  validThroughLabel: 'Valid Through',
   marketLabels: {
     CN: 'China (CN)',
     GLOBAL: 'Global (GLOBAL)',
   },
-  confidenceLabels: {
-    HIGH: 'High Confidence',
-    MEDIUM: 'Medium Confidence',
-    LOW: 'Low Confidence',
-    INSUFFICIENT: 'Insufficient Sample',
+  articleStatusLabels: {
+    DRAFT: 'Draft',
+    READY: 'Ready',
+    PUBLISHED: 'Published',
   },
-  didDirectionLabels: {
-    POSITIVE: 'Positive Net Lift',
-    NEGATIVE: 'Negative Lift',
-    NEUTRAL: 'Neutral',
-  },
-  modeLabels: {
-    L1_API: 'L1 Direct API',
-    L2_EXTENSION: 'L2 Extension Sync',
-    L3_COMMUNITY_ASSIST: 'L3 Community Assist',
-    L3_PR_PACKET: 'L3 PR Media Kit',
-  },
-  overviewTitle: 'Executive Overview & Statistical Confidence',
-  kpiMentionRate: 'Brand Mention Rate',
+  simulatedBanner:
+    'Notice: This reporting period includes simulated collector observations for demonstration reference only and does not represent live AI engine answers.',
+  sectionOverviewTitle: '1. Weekly Executive Snapshot',
+  kpiMentionRate: 'AI Mention Rate',
   kpiTop1Rate: 'Top-1 Share',
-  kpiTop3Prefix: 'Top-3',
-  kpiAvgPosPrefix: 'Avg Rank',
-  kpiMrrPrefix: 'Rank Score',
-  kpiCitationRate: 'Citation Rate',
+  kpiTop3Prefix: 'Top-3 Share',
   kpiOwnedCitationRate: 'Owned Citation Rate',
-  kpiObservations: 'Total Observations',
-  kpiDidLift: 'Control-Group DiD Net Lift',
-  wilsonPrefix: 'Wilson 95% CI',
-  lowSampleHint: 'Low sample size (n < 5) - consider 3x sampling on retests to narrow CI.',
-  didTreatmentPrefix: 'Treatment',
-  didControlPrefix: 'Control',
-  noControlData: 'No control-group retest recorded in this period.',
-  engineSectionTitle: 'Visibility Breakdown by AI Engine',
+  kpiOwnedSharePrefix: 'Owned Citation Share',
+  kpiDeliveryTitle: 'Weekly Content Delivery',
+  deliveryArticles: 'Drafted',
+  deliveryPublished: 'Published',
+  deliveryRetestHits: 'New Citations',
+  obsUnit: 'obs',
+  vsPrevPrefix: 'WoW',
+  firstWeekBaseline: 'First-Week Baseline',
+  sectionBreakdownTitle: '2. Gains & Blind Spots Breakdown',
+  subProductLinesTitle: 'By Product Line',
+  plColName: 'Product Line',
+  plColObs: 'Obs',
+  plColMention: 'AI Mention Rate (WoW)',
+  plColTop1: 'Top-1 Share',
+  plColOwned: 'Owned Citation',
+  plColCompetitor: 'Top Competitor (Rate)',
+  subEnginesTitle: 'By AI Engine',
+  engineChartAria:
+    'Horizontal bar chart comparing AI mention rate and owned citation rate by engine',
+  engineChartMentionLegend: 'AI Mention Rate',
+  engineChartOwnedLegend: 'Owned Citation Rate',
   engineColName: 'AI Engine',
-  engineColObs: 'Observations',
-  engineColMentionWilson: 'Mention Rate (Wilson 95% CI)',
+  engineColObs: 'Obs',
+  engineColMention: 'AI Mention Rate (WoW)',
   engineColTop1: 'Top-1 Share',
-  engineColTop3: 'Top-3 Share',
-  engineColMrr: 'Rank Score (0-100)',
-  engineColCitation: 'Citation Rate',
-  engineColOwnedCitation: 'Owned Citation Rate',
-  engineColPosition: 'Avg Rank',
-  engineEmpty: 'No AI engine observations recorded in this period.',
-  mrrTooltip: MRR_SCORE_TOOLTIP_EN,
-  mrrFootnote: `Rank Score (0-100): ${MRR_SCORE_TOOLTIP_EN}`,
-  nearMissSectionTitle: 'Near-Miss Opportunity Conversion',
-  nearMissTotal: 'Total Opportunities',
-  nearMissBriefs: 'Boost Briefs Created',
-  nearMissConverted: 'Converted to Cited',
-  nearMissTierBreakdown: '4-Tier Breakdown',
-  funnelSectionTitle: 'Distribution & Crawlability Funnel',
-  funnelPublished: 'Published Total',
-  funnelL1: 'L1 Direct API',
-  funnelL2: 'L2 Extension',
-  funnelL3: 'L3 Assist / PR',
+  engineColOwned: 'Owned Citation (WoW)',
+  engineEmpty: 'No valid AI engine observations recorded in this period.',
+  subChangesTitle: 'Weekly Changes & Priority Gaps',
+  gainsHeading: 'Weekly Gains',
+  gapsHeading: 'Priority Blind Spots (Top 5)',
+  retestCitedBadge: 'Retest Cited',
+  positionUpBadge: 'Rank Up',
+  competitorLabel: 'Competing Brands',
+  topDomainsLabel: 'Top Cited Domains',
+  sectionWorkTitle: '3. Work Delivered This Week',
+  subMonitoringTitle: 'Monitoring & Diagnosis',
+  subContentTitle: 'Content Produced',
+  articleColTitle: 'Article Title',
+  articleColLine: 'Product Line',
+  articleColScore: 'GEO Score',
+  articleColStatus: 'Status',
+  articlesEmpty: 'No new GEO articles generated in this period.',
+  subDistributionTitle: 'Publishing & Retest Impact',
+  funnelPublished: 'Published',
   funnelCrawlOk: 'Crawl OK Rate',
-  funnelIndexNow: 'IndexNow Success Rate',
-  channelSectionTitle: 'Channel Attribution Ranking',
+  funnelIndexNow: 'IndexNow Rate',
+  funnelTierLabel: 'L1 / L2 / L3 Split',
   channelColName: 'Channel',
-  channelColMode: 'Mode',
   channelColPublished: 'Published',
-  channelColRetests: 'Completed Retests',
-  channelColHits: 'Citation Hits',
-  channelColHitRate: 'Citation Hit Rate (95% CI)',
-  channelColMentionDelta: 'Avg Mention Delta',
-  channelEmpty: 'No channel attribution records in this period.',
-  milestoneSectionTitle: 'Retest Milestone Trend (D+7 / D+14 / D+30)',
-  milestoneColDay: 'Milestone',
-  milestoneColSample: 'Hits / Trials',
-  milestoneColMentionWilson: 'Mention Rate (Wilson 95% CI)',
-  milestoneColControl: 'Control Mention Rate',
-  milestoneColDid: 'DiD Net Lift',
-  milestoneEmpty: 'No completed retest milestones in this period.',
-  footerReadOnly: 'External read-only GEO ROI report',
+  channelColRetested: 'Retested',
+  channelColHits: 'Cited',
+  channelColDelta: 'Mention Delta',
+  retestColArticle: 'Article / Channel',
+  retestColLink: 'Live URL',
+  retestColMilestone: 'Milestone',
+  retestColDelta: 'Before -> After',
+  retestColStatus: 'Citation',
+  retestStatusHit: 'Cited',
+  retestStatusMiss: 'Not Cited',
+  sectionActionsTitle: '4. Next Week Priority Actions (Top 3)',
+  footerReadOnly: 'External read-only weekly GEO report',
   na: '-',
 };
 
 const ZH_COPY: CopyDict = {
-  reportBadge: '月度 GEO ROI 报告',
-  readOnlyNotice: '对外只读复盘快照 · 无需登录账号',
+  weeklyBadge: 'GEO 周报',
+  reviewBadge: 'GEO 复盘报告',
+  readOnlyNotice: '对外只读周报快照 · 无需登录账号',
   poweredBy: `由 ${SITE_NAME} 提供支持`,
   printBtn: '打印 / 保存 PDF',
   brandLabel: '品牌',
@@ -211,80 +216,78 @@ const ZH_COPY: CopyDict = {
     CN: '中国市场 (CN)',
     GLOBAL: '海外市场 (GLOBAL)',
   },
-  confidenceLabels: {
-    HIGH: '高置信',
-    MEDIUM: '中置信',
-    LOW: '低置信',
-    INSUFFICIENT: '样本不足',
+  articleStatusLabels: {
+    DRAFT: '草稿',
+    READY: '待发布',
+    PUBLISHED: '已发布',
   },
-  didDirectionLabels: {
-    POSITIVE: '正向净增益',
-    NEGATIVE: '负向变化',
-    NEUTRAL: '无显著净差',
-  },
-  modeLabels: {
-    L1_API: '官网直发',
-    L2_EXTENSION: '插件辅发',
-    L3_COMMUNITY_ASSIST: '社区辅发',
-    L3_PR_PACKET: '媒体协作',
-  },
-  overviewTitle: '核心表现总览与统计置信度',
-  kpiMentionRate: '品牌提及率',
+  simulatedBanner:
+    '数据口径提示：本报告统计周期内包含模拟采集观测，仅供演示与沙盒对比参考，不代表真实 AI 引擎线上表现。',
+  sectionOverviewTitle: '1. 本周核心大盘',
+  kpiMentionRate: 'AI 提及率',
   kpiTop1Rate: 'Top-1 首推率',
   kpiTop3Prefix: 'Top-3 占比',
-  kpiAvgPosPrefix: '均位',
-  kpiMrrPrefix: '顺位加权分',
-  kpiCitationRate: '引文命中率',
-  kpiOwnedCitationRate: '自有官网引用率',
-  kpiObservations: '累计监测观测数',
-  kpiDidLift: '真实提升',
-  wilsonPrefix: '可信区间',
-  lowSampleHint: '当前样本量较少（n < 5），建议在复测中开启 3× 采样以收窄可信区间。',
-  didTreatmentPrefix: '处理组',
-  didControlPrefix: '对照组',
-  noControlData: '本周期暂未启用对照组复测。',
-  engineSectionTitle: '各 AI 引擎可见度明细',
+  kpiOwnedCitationRate: '官网引用率',
+  kpiOwnedSharePrefix: '自有引文占比',
+  kpiDeliveryTitle: '本周内容交付',
+  deliveryArticles: '新成稿',
+  deliveryPublished: '已发布',
+  deliveryRetestHits: '复测新命中',
+  obsUnit: '观测',
+  vsPrevPrefix: '较上周',
+  firstWeekBaseline: '首周基准',
+  sectionBreakdownTitle: '2. 哪些有提升 / 哪些在掉队？',
+  subProductLinesTitle: '按产品线拆分',
+  plColName: '产品线',
+  plColObs: '观测数',
+  plColMention: 'AI 提及率（较上周）',
+  plColTop1: 'Top-1 首推率',
+  plColOwned: '官网引用率',
+  plColCompetitor: '头号竞品（提及率）',
+  subEnginesTitle: '按 AI 引擎拆分',
+  engineChartAria: '各 AI 引擎品牌提及率与官网引用率对比条形图',
+  engineChartMentionLegend: 'AI 提及率',
+  engineChartOwnedLegend: '官网引用率',
   engineColName: 'AI 引擎',
   engineColObs: '观测数',
-  engineColMentionWilson: '提及率（可信区间）',
+  engineColMention: 'AI 提及率（较上周）',
   engineColTop1: 'Top-1 首推率',
-  engineColTop3: 'Top-3 占比',
-  engineColMrr: '顺位加权分（0–100）',
-  engineColCitation: '引文命中率',
-  engineColOwnedCitation: '官网引用率',
-  engineColPosition: '平均顺位',
-  engineEmpty: '当前统计周期暂无 AI 引擎观测记录。',
-  mrrTooltip: MRR_SCORE_TOOLTIP_ZH,
-  mrrFootnote: `顺位加权分（0–100）口径：${MRR_SCORE_TOOLTIP_ZH}`,
-  nearMissSectionTitle: '候补机会转化漏斗',
-  nearMissTotal: '识别机会总数',
-  nearMissBriefs: '已生成补强意见卡',
-  nearMissConverted: '已转化为正式引用',
-  nearMissTierBreakdown: '四层机会分布',
-  funnelSectionTitle: '内容分发与抓取体检漏斗',
-  funnelPublished: '已发布总数',
-  funnelL1: '官网直发',
-  funnelL2: '插件辅发',
-  funnelL3: '社区 / 媒体',
-  funnelCrawlOk: '抓取健康率',
+  engineColOwned: '官网引用率（较上周）',
+  engineEmpty: '本周期暂无有效 AI 引擎观测记录。',
+  subChangesTitle: '本周变化与高优缺口',
+  gainsHeading: '本周提升',
+  gapsHeading: '重点空白缺口（Top 5）',
+  retestCitedBadge: '复测新进引用',
+  positionUpBadge: '顺位前移',
+  competitorLabel: '占据推荐位竞品',
+  topDomainsLabel: '抢占引文域名',
+  sectionWorkTitle: '3. 本周做了什么？',
+  subMonitoringTitle: '监测与诊断',
+  subContentTitle: '内容生产',
+  articleColTitle: '文章标题',
+  articleColLine: '产品线',
+  articleColScore: 'GEO 评分',
+  articleColStatus: '状态',
+  articlesEmpty: '本周暂未新生成 GEO 稿件。',
+  subDistributionTitle: '发布与复测成效',
+  funnelPublished: '本周发布',
+  funnelCrawlOk: '抓取可达率',
   funnelIndexNow: 'IndexNow 成功率',
-  channelSectionTitle: '渠道归因排行',
-  channelColName: '渠道',
-  channelColMode: '模式',
-  channelColPublished: '已发布',
-  channelColRetests: '已完成复测',
-  channelColHits: '引文命中',
-  channelColHitRate: '引文命中率（可信区间）',
-  channelColMentionDelta: '平均提及率变化',
-  channelEmpty: '当前统计周期暂无渠道归因数据。',
-  milestoneSectionTitle: '阶梯复测趋势（D+7 / D+14 / D+30）',
-  milestoneColDay: '复测节点',
-  milestoneColSample: '命中 / 样本数',
-  milestoneColMentionWilson: '提及率（可信区间）',
-  milestoneColControl: '对照组提及率',
-  milestoneColDid: '真实提升',
-  milestoneEmpty: '当前统计周期暂无已完成复测节点。',
-  footerReadOnly: '对外只读 GEO ROI 复盘报告',
+  funnelTierLabel: '直发 / 插件 / 社区媒体',
+  channelColName: '分发渠道',
+  channelColPublished: '发布篇数',
+  channelColRetested: '已复测',
+  channelColHits: '引用命中',
+  channelColDelta: '提及率变化',
+  retestColArticle: '文章 / 渠道',
+  retestColLink: '上线链接',
+  retestColMilestone: '复测节点',
+  retestColDelta: '前后提及率',
+  retestColStatus: '引用命中',
+  retestStatusHit: '已命中引用',
+  retestStatusMiss: '暂未进引文',
+  sectionActionsTitle: '4. 下周优先动作（Top 3）',
+  footerReadOnly: '对外只读 GEO 周报',
   na: '—',
 };
 
@@ -304,19 +307,6 @@ const ENGINE_EN_LABELS: Readonly<Record<string, string>> = {
   google_aio: 'Google AI Overviews',
 };
 
-const CONFIDENCE_TONE: Record<ConfidenceLevel, SignalTone> = {
-  HIGH: 'cited',
-  MEDIUM: 'info',
-  LOW: 'warning',
-  INSUFFICIENT: 'neutral',
-};
-
-const DID_DIRECTION_TONE: Record<DidDirection, SignalTone> = {
-  POSITIVE: 'cited',
-  NEGATIVE: 'danger',
-  NEUTRAL: 'neutral',
-};
-
 function classifyLoadError(err: unknown): LoadErrorKind {
   if (err instanceof GatewayApiError) {
     if (err.status === 404) return 'not_found';
@@ -325,37 +315,38 @@ function classifyLoadError(err: unknown): LoadErrorKind {
   return 'generic';
 }
 
+function clamp(value: number, min: number, max: number): number {
+  return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : min;
+}
+
 function formatInt(value: number | null | undefined, isZh: boolean, na: string): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) return na;
-  return new Intl.NumberFormat(isZh ? 'zh-CN' : 'en-US').format(Math.round(value));
+  return new Intl.NumberFormat(isZh ? 'zh-CN' : 'en-US').format(Math.max(0, Math.round(value)));
 }
 
 function formatPctRatio(value: number | null | undefined, na: string): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) return na;
-  return `${(value * 100).toFixed(1)}%`;
+  return `${(clamp(value, 0, 1) * 100).toFixed(1)}%`;
 }
 
 function formatPct100(value: number | null | undefined, na: string): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) return na;
-  const clamped = Math.min(100, Math.max(0, value));
-  return `${clamped.toFixed(1)}%`;
+  return `${clamp(value, 0, 100).toFixed(1)}%`;
 }
 
-function formatScore100(value: number | null | undefined, na: string): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return na;
-  const clamped = Math.min(100, Math.max(0, value));
-  return clamped.toFixed(1);
+function formatCleanDisplayUrl(rawUrl: string): string {
+  const stripped = rawUrl.trim().replace(/^https?:\/\//i, '');
+  return stripped.length > 64 ? `${stripped.slice(0, 61)}...` : stripped;
 }
 
-function formatSignedPpRatio(value: number | null | undefined, na: string): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return na;
-  const pp = value * 100;
-  return `${pp > 0 ? '+' : ''}${pp.toFixed(1)}pp`;
-}
-
-function formatPosition(value: number | null | undefined, na: string): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return na;
-  return `#${value.toFixed(1)}`;
+function isWeeklyPeriodSpan(periodStart: string, periodEnd: string): boolean {
+  const start = new Date(periodStart);
+  const end = new Date(periodEnd);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return true;
+  const sUtc = Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate());
+  const eUtc = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate());
+  const days = Math.max(1, Math.floor((eUtc - sUtc) / DAY_MS) + 1);
+  return days <= WEEKLY_SPAN_MAX_DAYS;
 }
 
 function resolveEngineLabel(engineKey: string, isZh: boolean): string {
@@ -366,6 +357,144 @@ function resolveEngineLabel(engineKey: string, isZh: boolean): string {
   return Object.hasOwn(ENGINE_EN_LABELS, engineKey)
     ? (ENGINE_EN_LABELS[engineKey] ?? engineKey)
     : engineKey;
+}
+
+function renderDeltaPill(
+  deltaPp: number | null | undefined,
+  copy: CopyDict,
+  opts?: { compact?: boolean },
+): JSX.Element | null {
+  if (typeof deltaPp !== 'number' || !Number.isFinite(deltaPp)) {
+    if (opts?.compact) return null;
+    return (
+      <span className="gm-roi-public-delta gm-roi-public-delta--muted">
+        {copy.firstWeekBaseline}
+      </span>
+    );
+  }
+  const rounded = Math.round(clamp(deltaPp, -100, 100) * 10) / 10;
+  const sign = rounded > 0 ? '+' : '';
+  const text = `${sign}${rounded.toFixed(1)} pp`;
+  const mod = rounded > 0 ? 'up' : rounded < 0 ? 'down' : 'muted';
+  return (
+    <span className={`gm-num gm-roi-public-delta gm-roi-public-delta--${mod}`}>
+      {opts?.compact ? text : `${copy.vsPrevPrefix} ${text}`}
+    </span>
+  );
+}
+
+function articleStatusTone(status: GeoRoiReportArticleStatus): StatusTone {
+  if (status === 'PUBLISHED') return 'success';
+  if (status === 'READY') return 'active';
+  return 'neutral';
+}
+
+function EngineComparisonChart({
+  engines,
+  isZh,
+  copy,
+}: {
+  engines: readonly GeoRoiReportEngineMetric[];
+  isZh: boolean;
+  copy: CopyDict;
+}): JSX.Element | null {
+  if (engines.length === 0) return null;
+  const visible = engines.slice(0, 8);
+  const rowH = 38;
+  const padTop = 30;
+  const padBottom = 10;
+  const width = 680;
+  const height = padTop + visible.length * rowH + padBottom;
+  const labelW = 148;
+  const barX = labelW + 10;
+  const barW = 410;
+
+  return (
+    <svg
+      className="gm-roi-public-engine-chart"
+      viewBox={`0 0 ${width} ${height}`}
+      role="img"
+      aria-label={copy.engineChartAria}
+    >
+      <rect x={0} y={0} width={width} height={height} rx={8} className="gm-roi-public-chart-bg" />
+      <rect
+        x={barX}
+        y={10}
+        width={10}
+        height={6}
+        rx={2}
+        className="gm-roi-public-chart-bar-mention"
+      />
+      <text x={barX + 15} y={17} className="gm-roi-public-chart-legend">
+        {copy.engineChartMentionLegend}
+      </text>
+      <rect
+        x={barX + 140}
+        y={10}
+        width={10}
+        height={6}
+        rx={2}
+        className="gm-roi-public-chart-bar-owned"
+      />
+      <text x={barX + 155} y={17} className="gm-roi-public-chart-legend">
+        {copy.engineChartOwnedLegend}
+      </text>
+      {visible.map((item, idx) => {
+        const y = padTop + idx * rowH;
+        const label = resolveEngineLabel(item.engine, isZh).slice(0, 18);
+        const mRate = clamp(item.mentionRate, 0, 1);
+        const oRate = clamp(item.ownedCitationRate, 0, 1);
+        const mW = mRate * barW;
+        const oW = oRate * barW;
+        return (
+          <g key={item.engine}>
+            <text x={12} y={y + 15} className="gm-roi-public-chart-label">
+              {label}
+            </text>
+            <rect
+              x={barX}
+              y={y + 3}
+              width={barW}
+              height={9}
+              rx={3}
+              className="gm-roi-public-chart-track"
+            />
+            {mW > 0 ? (
+              <rect
+                x={barX}
+                y={y + 3}
+                width={mW}
+                height={9}
+                rx={3}
+                className="gm-roi-public-chart-bar-mention"
+              />
+            ) : null}
+            <rect
+              x={barX}
+              y={y + 16}
+              width={barW}
+              height={7}
+              rx={3}
+              className="gm-roi-public-chart-track"
+            />
+            {oW > 0 ? (
+              <rect
+                x={barX}
+                y={y + 16}
+                width={oW}
+                height={7}
+                rx={3}
+                className="gm-roi-public-chart-bar-owned"
+              />
+            ) : null}
+            <text x={barX + barW + 10} y={y + 17} className="gm-num gm-roi-public-chart-val">
+              {(mRate * 100).toFixed(1)}% / {(oRate * 100).toFixed(1)}%
+            </text>
+          </g>
+        );
+      })}
+    </svg>
+  );
 }
 
 export function PublicRoiReportView({ token }: PublicRoiReportViewProps): JSX.Element {
@@ -427,17 +556,777 @@ export function PublicRoiReportView({ token }: PublicRoiReportViewProps): JSX.El
   const formatTimestamp = (iso: string) =>
     isZh ? formatShanghaiDateTime(iso) : formatUtcDateTime(iso, EN_COPY.na);
 
+  const renderReportBody = (data: PublicGeoRoiReportDto) => {
+    const { summary } = data;
+    const ov = summary.overview;
+    const prev = summary.previousPeriod;
+    const ownedShare = summary.ownedCitationShare;
+    const productLines = summary.byProductLine ?? [];
+    const changes = summary.weeklyChanges;
+    const work = summary.workSummary;
+    const nextActions = summary.nextActions ?? [];
+
+    const totalObs = Number.isFinite(ov.totalObservations)
+      ? Math.max(0, Math.round(ov.totalObservations))
+      : 0;
+    const mentionHits = Number.isFinite(ov.mentionHits)
+      ? Math.max(0, Math.round(ov.mentionHits))
+      : 0;
+    const ownedHits = Number.isFinite(ov.ownedCitationHits)
+      ? Math.max(0, Math.round(ov.ownedCitationHits))
+      : 0;
+    const top1Hits =
+      typeof ov.top1Hits === 'number' && Number.isFinite(ov.top1Hits)
+        ? Math.max(0, Math.round(ov.top1Hits))
+        : typeof ov.top1RatePct === 'number' && Number.isFinite(ov.top1RatePct) && totalObs > 0
+          ? Math.round((clamp(ov.top1RatePct, 0, 100) / 100) * totalObs)
+          : null;
+
+    const top1SubParts: string[] = [];
+    if (top1Hits !== null && totalObs > 0) {
+      top1SubParts.push(
+        `${formatInt(top1Hits, isZh, copy.na)}/${formatInt(totalObs, isZh, copy.na)} ${copy.obsUnit}`,
+      );
+    }
+    if (typeof ov.top3RatePct === 'number' && Number.isFinite(ov.top3RatePct) && totalObs > 0) {
+      top1SubParts.push(`${copy.kpiTop3Prefix} ${formatPct100(ov.top3RatePct, copy.na)}`);
+    }
+
+    const publishedTotal = work ? work.publishedArticles : summary.funnel.publishedTotal;
+    const retestNewHits = work
+      ? work.retestNewCitationHits
+      : summary.channelRanking.reduce(
+          (acc, ch) =>
+            acc +
+            (Number.isFinite(ch.citationHitCount)
+              ? Math.max(0, Math.round(ch.citationHitCount))
+              : 0),
+          0,
+        );
+
+    const periodBadge = isWeeklyPeriodSpan(data.periodStart, data.periodEnd)
+      ? copy.weeklyBadge
+      : copy.reviewBadge;
+
+    const improvements = changes?.improvements ?? [];
+    const gaps = changes?.gaps ?? [];
+    const retestHits = work?.retestHits ?? [];
+    const hasPublishOrRetest =
+      summary.funnel.publishedTotal > 0 ||
+      (work?.completedRetests ?? 0) > 0 ||
+      summary.channelRanking.length > 0 ||
+      retestHits.length > 0;
+
+    const monitoringLine = work
+      ? isZh
+        ? `本周完成 ${formatInt(work.runsCompleted, true, copy.na)} 轮监测（覆盖 ${formatInt(work.promptsCovered, true, copy.na)} 个问句、${formatInt(work.validObservations, true, copy.na)} 次有效观测），新增/更新 ${formatInt(work.briefsCreatedOrUpdated, true, copy.na)} 条高优写作建议。`
+        : `Completed ${formatInt(work.runsCompleted, false, copy.na)} monitoring run(s) across ${formatInt(work.promptsCovered, false, copy.na)} prompt(s) and ${formatInt(work.validObservations, false, copy.na)} valid observation(s), with ${formatInt(work.briefsCreatedOrUpdated, false, copy.na)} brief(s) created or updated.`
+      : isZh
+        ? `本周期累计完成 ${formatInt(totalObs, true, copy.na)} 次有效 AI 引擎观测。`
+        : `Completed ${formatInt(totalObs, false, copy.na)} valid AI engine observation(s) in this period.`;
+
+    const collapsedDistributionMsg = (() => {
+      const highScoreReady = work?.highScoreReadyArticles ?? 0;
+      const readyUnpub = work?.readyUnpublishedArticles ?? 0;
+      if (highScoreReady > 0) {
+        return isZh
+          ? `本周暂未对外发布，当前有 ${formatInt(highScoreReady, true, copy.na)} 篇高分成稿待发布。`
+          : `No external publishing yet this period; ${formatInt(highScoreReady, false, copy.na)} high-score article(s) ready to publish.`;
+      }
+      if (readyUnpub > 0) {
+        return isZh
+          ? `本周暂未对外发布，当前有 ${formatInt(readyUnpub, true, copy.na)} 篇成稿待发布。`
+          : `No external publishing yet this period; ${formatInt(readyUnpub, false, copy.na)} draft(s) awaiting publish.`;
+      }
+      return isZh
+        ? '本周暂未对外发布，也暂无已完成复测记录。'
+        : 'No external publishing or completed retests recorded in this period.';
+    })();
+
+    const lowSampleNote =
+      totalObs < 20
+        ? isZh
+          ? `注：本周有效观测不足 20 次（共 ${formatInt(totalObs, true, copy.na)} 次），样本较少，仅供参考。`
+          : `Note: Fewer than 20 valid observations this period (${formatInt(totalObs, false, copy.na)} total); treat as directional reference.`
+        : null;
+
+    return (
+      <>
+        {/* Header */}
+        <header
+          className="gm-panel gm-roi-print-section gm-roi-print-keep gm-roi-public-header"
+          data-testid="public-roi-header"
+        >
+          <div className="gm-roi-public-header-top">
+            <div className="gm-roi-public-badge-group">
+              {orgLabel ? (
+                <StatusBadge
+                  tone="neutral"
+                  data-testid="public-roi-whitelabel-badge"
+                  className="gm-roi-public-org-badge"
+                >
+                  {orgLabel}
+                </StatusBadge>
+              ) : (
+                <StatusBadge
+                  tone="success"
+                  data-testid="public-roi-powered-by-badge"
+                  className="gm-roi-public-org-badge"
+                >
+                  {data.brandName} - {copy.poweredBy}
+                </StatusBadge>
+              )}
+              <StatusBadge tone="active">{copy.marketLabels[data.market]}</StatusBadge>
+              <span className="gm-roi-public-meta-badge">{periodBadge}</span>
+            </div>
+
+            <Button
+              type="primary"
+              size="small"
+              className="gm-print-hide"
+              data-testid="public-roi-print-btn"
+              onClick={handlePrint}
+            >
+              {copy.printBtn}
+            </Button>
+          </div>
+
+          <h1 data-testid="public-roi-title" className="gm-roi-public-title">
+            {data.title}
+          </h1>
+
+          <div className="gm-roi-public-meta-list">
+            <span>
+              {copy.brandLabel}:{' '}
+              <strong className="gm-roi-public-meta-strong">{data.brandName}</strong>
+            </span>
+            {data.category ? (
+              <span>
+                {copy.categoryLabel}:{' '}
+                <strong className="gm-roi-public-meta-strong">{data.category}</strong>
+              </span>
+            ) : null}
+            <span className="gm-num" data-testid="public-roi-period">
+              {copy.periodLabel}: {formatUtcCalendarDate(data.periodStart, copy.na)} ~{' '}
+              {formatUtcCalendarDate(data.periodEnd, copy.na)}
+            </span>
+            <span className="gm-num">
+              {copy.generatedAtLabel}: {formatTimestamp(data.generatedAt)}
+            </span>
+            <span className="gm-num">
+              {copy.validThroughLabel}: {formatTimestamp(data.expiresAt)}
+            </span>
+          </div>
+
+          <div className="gm-roi-public-readonly">{copy.readOnlyNotice}</div>
+        </header>
+
+        {ov.hasSimulatedObservations ? (
+          <div
+            className="gm-roi-public-simulated-banner"
+            role="note"
+            data-testid="public-roi-simulated-banner"
+          >
+            {copy.simulatedBanner}
+          </div>
+        ) : null}
+
+        {/* Module 1: Weekly Executive Snapshot (4 KPI cards + WoW) */}
+        <section
+          className="gm-panel gm-roi-print-section gm-roi-print-keep gm-roi-public-section gm-roi-public-section--spacious"
+          data-testid="public-roi-overview"
+        >
+          <h2 className="gm-roi-public-section-title">{copy.sectionOverviewTitle}</h2>
+
+          <div className="gm-roi-public-kpi-grid">
+            <div className="gm-roi-print-card gm-roi-public-kpi-card">
+              <div className="gm-roi-public-kpi-label">{copy.kpiMentionRate}</div>
+              <div className="gm-num gm-roi-public-kpi-val gm-roi-public-kpi-val--accent">
+                {formatPctRatio(ov.mentionRate, copy.na)}
+              </div>
+              <div className="gm-num gm-roi-public-kpi-sub">
+                {formatInt(mentionHits, isZh, copy.na)}/{formatInt(totalObs, isZh, copy.na)}{' '}
+                {copy.obsUnit}
+              </div>
+              <div className="gm-roi-public-kpi-delta-row">
+                {renderDeltaPill(prev?.mentionRateDeltaPp, copy)}
+              </div>
+            </div>
+
+            <div
+              className="gm-roi-print-card gm-roi-public-kpi-card"
+              data-testid="public-roi-kpi-top1"
+            >
+              <div className="gm-roi-public-kpi-label">{copy.kpiTop1Rate}</div>
+              <div className="gm-num gm-roi-public-kpi-val">
+                {typeof ov.top1RatePct === 'number' &&
+                Number.isFinite(ov.top1RatePct) &&
+                totalObs > 0
+                  ? formatPct100(ov.top1RatePct, copy.na)
+                  : copy.na}
+              </div>
+              <div className="gm-num gm-roi-public-kpi-sub">
+                {top1SubParts.length > 0 ? top1SubParts.join(' · ') : copy.na}
+              </div>
+              <div className="gm-roi-public-kpi-delta-row">
+                {renderDeltaPill(prev?.top1RateDeltaPp, copy)}
+              </div>
+            </div>
+
+            <div className="gm-roi-print-card gm-roi-public-kpi-card">
+              <div className="gm-roi-public-kpi-label">{copy.kpiOwnedCitationRate}</div>
+              <div className="gm-num gm-roi-public-kpi-val gm-roi-public-kpi-val--cited">
+                {formatPctRatio(ov.ownedCitationRate, copy.na)}
+              </div>
+              <div className="gm-num gm-roi-public-kpi-sub">
+                {formatInt(ownedHits, isZh, copy.na)}/{formatInt(totalObs, isZh, copy.na)}{' '}
+                {copy.obsUnit}
+                {ownedShare && ownedShare.totalCitations > 0 && ownedShare.shareRate !== null
+                  ? ` · ${copy.kpiOwnedSharePrefix} ${formatPctRatio(ownedShare.shareRate, copy.na)} (${formatInt(ownedShare.ownedCitations, isZh, copy.na)}/${formatInt(ownedShare.totalCitations, isZh, copy.na)})`
+                  : ''}
+              </div>
+              <div className="gm-roi-public-kpi-delta-row">
+                {renderDeltaPill(prev?.ownedCitationRateDeltaPp, copy)}
+              </div>
+            </div>
+
+            <div
+              className="gm-roi-print-card gm-roi-public-kpi-card"
+              data-testid="public-roi-kpi-delivery"
+            >
+              <div className="gm-roi-public-kpi-label">{copy.kpiDeliveryTitle}</div>
+              <div className="gm-roi-public-delivery-row">
+                {work ? (
+                  <div className="gm-roi-public-delivery-item">
+                    <span className="gm-num gm-roi-public-delivery-num">
+                      {formatInt(work.articlesGenerated, isZh, copy.na)}
+                    </span>
+                    <span className="gm-roi-public-delivery-lbl">{copy.deliveryArticles}</span>
+                  </div>
+                ) : null}
+                <div className="gm-roi-public-delivery-item">
+                  <span className="gm-num gm-roi-public-delivery-num">
+                    {formatInt(publishedTotal, isZh, copy.na)}
+                  </span>
+                  <span className="gm-roi-public-delivery-lbl">{copy.deliveryPublished}</span>
+                </div>
+                <div className="gm-roi-public-delivery-item">
+                  <span className="gm-num gm-roi-public-delivery-num gm-roi-public-delivery-num--lift">
+                    {formatInt(retestNewHits, isZh, copy.na)}
+                  </span>
+                  <span className="gm-roi-public-delivery-lbl">{copy.deliveryRetestHits}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Module 2: Gains & Blind Spots Breakdown */}
+        <section
+          className="gm-panel gm-roi-print-section gm-roi-print-table-section gm-roi-public-section"
+          data-testid="public-roi-engines"
+        >
+          <h2 className="gm-roi-public-section-title">{copy.sectionBreakdownTitle}</h2>
+
+          {productLines.length > 0 ? (
+            <div className="gm-roi-public-sub-block" data-testid="public-roi-product-lines">
+              <h3 className="gm-roi-public-sub-title">{copy.subProductLinesTitle}</h3>
+              <div className="gm-roi-table-wrap">
+                <table className="gm-roi-public-table">
+                  <thead>
+                    <tr>
+                      <th>{copy.plColName}</th>
+                      <th className="gm-roi-public-num-col">{copy.plColObs}</th>
+                      <th className="gm-roi-public-num-col">{copy.plColMention}</th>
+                      <th className="gm-roi-public-num-col">{copy.plColTop1}</th>
+                      <th className="gm-roi-public-num-col">{copy.plColOwned}</th>
+                      <th>{copy.plColCompetitor}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {productLines.map((line) => (
+                      <tr key={line.productLineId ?? line.productLineName}>
+                        <td className="gm-roi-public-td-primary">{line.productLineName}</td>
+                        <td className="gm-num gm-roi-public-num-col">
+                          {formatInt(line.observations, isZh, copy.na)}
+                        </td>
+                        <td className="gm-num gm-roi-public-num-col">
+                          {formatPctRatio(line.mentionRate, copy.na)} (
+                          {formatInt(line.mentionHits, isZh, copy.na)}/
+                          {formatInt(line.observations, isZh, copy.na)}){' '}
+                          {renderDeltaPill(line.mentionRateDeltaPp, copy, { compact: true })}
+                        </td>
+                        <td className="gm-num gm-roi-public-num-col">
+                          {formatPct100(line.top1RatePct, copy.na)} (
+                          {formatInt(line.top1Hits, isZh, copy.na)}/
+                          {formatInt(line.observations, isZh, copy.na)})
+                        </td>
+                        <td className="gm-num gm-roi-public-num-col">
+                          {formatPctRatio(line.ownedCitationRate, copy.na)} (
+                          {formatInt(line.ownedCitationHits, isZh, copy.na)}/
+                          {formatInt(line.observations, isZh, copy.na)})
+                        </td>
+                        <td>
+                          {line.topCompetitor ? (
+                            <>
+                              <span className="gm-roi-public-comp-tag">
+                                {line.topCompetitor.name}
+                              </span>{' '}
+                              <span className="gm-num gm-roi-public-td-secondary">
+                                {formatPctRatio(line.topCompetitor.mentionRate, copy.na)} (
+                                {formatInt(line.topCompetitor.mentionHits, isZh, copy.na)}/
+                                {formatInt(line.topCompetitor.observations, isZh, copy.na)})
+                              </span>
+                            </>
+                          ) : (
+                            <span className="gm-roi-public-td-secondary">{copy.na}</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="gm-roi-public-sub-block">
+            <h3 className="gm-roi-public-sub-title">{copy.subEnginesTitle}</h3>
+            <EngineComparisonChart engines={summary.byEngine} isZh={isZh} copy={copy} />
+            {summary.byEngine.length === 0 ? (
+              <div className="gm-roi-public-empty">{copy.engineEmpty}</div>
+            ) : (
+              <div className="gm-roi-table-wrap">
+                <table className="gm-roi-public-table">
+                  <thead>
+                    <tr>
+                      <th>{copy.engineColName}</th>
+                      <th className="gm-roi-public-num-col">{copy.engineColObs}</th>
+                      <th className="gm-roi-public-num-col">{copy.engineColMention}</th>
+                      <th className="gm-roi-public-num-col">{copy.engineColTop1}</th>
+                      <th className="gm-roi-public-num-col">{copy.engineColOwned}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {summary.byEngine.map((row) => {
+                      const obs = Number.isFinite(row.observations)
+                        ? Math.max(0, Math.round(row.observations))
+                        : 0;
+                      const mHits =
+                        typeof row.mentionHits === 'number' && Number.isFinite(row.mentionHits)
+                          ? Math.max(0, Math.round(row.mentionHits))
+                          : Math.round(clamp(row.mentionRate, 0, 1) * obs);
+                      const oHits =
+                        typeof row.ownedCitationHits === 'number' &&
+                        Number.isFinite(row.ownedCitationHits)
+                          ? Math.max(0, Math.round(row.ownedCitationHits))
+                          : Math.round(clamp(row.ownedCitationRate, 0, 1) * obs);
+                      const t1Hits =
+                        typeof row.top1Hits === 'number' && Number.isFinite(row.top1Hits)
+                          ? Math.max(0, Math.round(row.top1Hits))
+                          : typeof row.top1RatePct === 'number' && Number.isFinite(row.top1RatePct)
+                            ? Math.round((clamp(row.top1RatePct, 0, 100) / 100) * obs)
+                            : null;
+                      return (
+                        <tr key={row.engine}>
+                          <td className="gm-roi-public-td-primary">
+                            {resolveEngineLabel(row.engine, isZh)}
+                          </td>
+                          <td className="gm-num gm-roi-public-num-col">
+                            {formatInt(obs, isZh, copy.na)}
+                          </td>
+                          <td className="gm-num gm-roi-public-num-col">
+                            {formatPctRatio(row.mentionRate, copy.na)} (
+                            {formatInt(mHits, isZh, copy.na)}/{formatInt(obs, isZh, copy.na)}){' '}
+                            {renderDeltaPill(row.mentionRateDeltaPp, copy, { compact: true })}
+                          </td>
+                          <td className="gm-num gm-roi-public-num-col">
+                            {typeof row.top1RatePct === 'number' &&
+                            Number.isFinite(row.top1RatePct) &&
+                            t1Hits !== null
+                              ? `${formatPct100(row.top1RatePct, copy.na)} (${formatInt(t1Hits, isZh, copy.na)}/${formatInt(obs, isZh, copy.na)})`
+                              : copy.na}
+                          </td>
+                          <td className="gm-num gm-roi-public-num-col">
+                            {formatPctRatio(row.ownedCitationRate, copy.na)} (
+                            {formatInt(oHits, isZh, copy.na)}/{formatInt(obs, isZh, copy.na)}){' '}
+                            {renderDeltaPill(row.ownedCitationRateDeltaPp, copy, { compact: true })}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {improvements.length > 0 || gaps.length > 0 ? (
+            <div className="gm-roi-public-sub-block" data-testid="public-roi-changes">
+              <h3 className="gm-roi-public-sub-title">{copy.subChangesTitle}</h3>
+              <div className="gm-roi-public-changes-grid">
+                {improvements.length > 0 ? (
+                  <div className="gm-roi-print-card gm-roi-public-change-col">
+                    <h4 className="gm-roi-public-sub-col-title">{copy.gainsHeading}</h4>
+                    <ul className="gm-roi-public-change-list">
+                      {improvements.map((item, idx) => {
+                        const metaParts: string[] = [];
+                        if (item.previousMentionRate !== null && item.currentMentionRate !== null) {
+                          metaParts.push(
+                            `${formatPctRatio(item.previousMentionRate, copy.na)} → ${formatPctRatio(item.currentMentionRate, copy.na)}`,
+                          );
+                        }
+                        if (
+                          item.previousBestPosition !== null &&
+                          item.currentBestPosition !== null &&
+                          item.currentBestPosition < item.previousBestPosition
+                        ) {
+                          metaParts.push(
+                            `#${formatInt(item.previousBestPosition, isZh, copy.na)} → #${formatInt(item.currentBestPosition, isZh, copy.na)}`,
+                          );
+                        }
+                        if (item.publishedUrl) {
+                          metaParts.push(formatCleanDisplayUrl(item.publishedUrl));
+                        }
+                        return (
+                          <li
+                            key={`${item.kind}-${idx}-${item.promptText}`}
+                            className="gm-roi-public-change-item"
+                          >
+                            <div className="gm-roi-public-change-top">
+                              <span className="gm-roi-public-change-prompt">{item.promptText}</span>
+                              {item.kind === 'RETEST_CITED' ? (
+                                <span className="gm-roi-public-delta gm-roi-public-delta--up">
+                                  {copy.retestCitedBadge}
+                                </span>
+                              ) : item.mentionRateDeltaPp !== null &&
+                                item.mentionRateDeltaPp > 0 ? (
+                                renderDeltaPill(item.mentionRateDeltaPp, copy, { compact: true })
+                              ) : (
+                                <span className="gm-roi-public-delta gm-roi-public-delta--up">
+                                  {copy.positionUpBadge}
+                                </span>
+                              )}
+                            </div>
+                            <div className="gm-num gm-roi-public-change-meta">
+                              {metaParts.join(' · ') || copy.na}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ) : null}
+
+                {gaps.length > 0 ? (
+                  <div className="gm-roi-print-card gm-roi-public-change-col">
+                    <h4 className="gm-roi-public-sub-col-title">{copy.gapsHeading}</h4>
+                    <ul className="gm-roi-public-change-list">
+                      {gaps.map((gap, idx) => (
+                        <li key={`${idx}-${gap.promptText}`} className="gm-roi-public-change-item">
+                          <div className="gm-roi-public-change-top">
+                            <span className="gm-roi-public-change-prompt">{gap.promptText}</span>
+                            <span className="gm-num gm-roi-public-delta gm-roi-public-delta--down">
+                              {formatPctRatio(gap.mentionRate, copy.na)} (
+                              {formatInt(gap.mentionHits, isZh, copy.na)}/
+                              {formatInt(gap.observations, isZh, copy.na)})
+                            </span>
+                          </div>
+                          {gap.topCompetitors.length > 0 || gap.topCitedDomains.length > 0 ? (
+                            <div className="gm-roi-public-change-meta">
+                              {gap.topCompetitors.length > 0 ? (
+                                <>
+                                  <span>{copy.competitorLabel}:</span>
+                                  {gap.topCompetitors.map((comp) => (
+                                    <span key={comp} className="gm-roi-public-comp-tag">
+                                      {comp}
+                                    </span>
+                                  ))}
+                                </>
+                              ) : null}
+                              {gap.topCitedDomains.length > 0 ? (
+                                <>
+                                  <span>{copy.topDomainsLabel}:</span>
+                                  {gap.topCitedDomains.map((dom) => (
+                                    <span key={dom.domain} className="gm-num gm-roi-public-dom-tag">
+                                      {dom.domain} ({formatInt(dom.count, isZh, copy.na)})
+                                    </span>
+                                  ))}
+                                </>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </section>
+
+        {/* Module 3: Work Delivered This Week */}
+        <section
+          className="gm-panel gm-roi-print-section gm-roi-print-table-section gm-roi-public-section"
+          data-testid="public-roi-work"
+        >
+          <h2 className="gm-roi-public-section-title">{copy.sectionWorkTitle}</h2>
+
+          <div className="gm-roi-public-sub-block">
+            <h3 className="gm-roi-public-sub-title">{copy.subMonitoringTitle}</h3>
+            <p className="gm-roi-public-status-line">{monitoringLine}</p>
+          </div>
+
+          {work ? (
+            <div className="gm-roi-public-sub-block">
+              <h3 className="gm-roi-public-sub-title">{copy.subContentTitle}</h3>
+              {work.articles.length > 0 ? (
+                <>
+                  <div className="gm-roi-table-wrap">
+                    <table className="gm-roi-public-table">
+                      <thead>
+                        <tr>
+                          <th>{copy.articleColTitle}</th>
+                          <th>{copy.articleColLine}</th>
+                          <th className="gm-roi-public-num-col">{copy.articleColScore}</th>
+                          <th>{copy.articleColStatus}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {work.articles.map((art, idx) => (
+                          <tr key={`${art.createdAt}-${idx}-${art.title}`}>
+                            <td className="gm-roi-public-td-primary gm-roi-public-td-wrap">
+                              {art.title}
+                            </td>
+                            <td className="gm-roi-public-td-secondary">
+                              {art.productLineName ?? copy.na}
+                            </td>
+                            <td className="gm-num gm-roi-public-num-col">
+                              {formatInt(art.geoScore, isZh, copy.na)}
+                            </td>
+                            <td>
+                              <StatusBadge
+                                tone={articleStatusTone(art.status)}
+                                label={copy.articleStatusLabels[art.status] ?? art.status}
+                              />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {work.articlesGenerated > work.articles.length ? (
+                    <p className="gm-roi-public-table-footnote">
+                      {isZh
+                        ? `本周共生成 ${formatInt(work.articlesGenerated, true, copy.na)} 篇稿件，此处展示最近 ${formatInt(work.articles.length, true, copy.na)} 篇。`
+                        : `${formatInt(work.articlesGenerated, false, copy.na)} articles generated in total; showing latest ${formatInt(work.articles.length, false, copy.na)}.`}
+                    </p>
+                  ) : null}
+                </>
+              ) : (
+                <p className="gm-roi-public-status-line">{copy.articlesEmpty}</p>
+              )}
+            </div>
+          ) : null}
+
+          <div className="gm-roi-public-sub-block" data-testid="public-roi-distribution">
+            <h3 className="gm-roi-public-sub-title">{copy.subDistributionTitle}</h3>
+            {hasPublishOrRetest ? (
+              <>
+                <div className="gm-roi-public-mini-grid-3">
+                  <div className="gm-roi-print-card gm-roi-public-mini-card">
+                    <div className="gm-roi-public-mini-label">{copy.funnelPublished}</div>
+                    <div className="gm-num gm-roi-public-mini-val">
+                      {formatInt(summary.funnel.publishedTotal, isZh, copy.na)}
+                    </div>
+                    <div className="gm-num gm-roi-public-mini-sub">
+                      {copy.funnelTierLabel}: {formatInt(summary.funnel.l1Count, isZh, copy.na)} /{' '}
+                      {formatInt(summary.funnel.l2Count, isZh, copy.na)} /{' '}
+                      {formatInt(summary.funnel.l3Count, isZh, copy.na)}
+                    </div>
+                  </div>
+                  <div className="gm-roi-print-card gm-roi-public-mini-card">
+                    <div className="gm-roi-public-mini-label">{copy.funnelCrawlOk}</div>
+                    <div className="gm-num gm-roi-public-mini-val gm-roi-public-mini-val--lift">
+                      {summary.funnel.crawlOkRate !== null
+                        ? `${formatPctRatio(summary.funnel.crawlOkRate, copy.na)} (${formatInt(summary.funnel.crawlOkCount, isZh, copy.na)}/${formatInt(summary.funnel.crawlCheckedCount, isZh, copy.na)})`
+                        : copy.na}
+                    </div>
+                  </div>
+                  {summary.funnel.indexNowAttemptedCount > 0 &&
+                  summary.funnel.indexNowRate !== null ? (
+                    <div className="gm-roi-print-card gm-roi-public-mini-card">
+                      <div className="gm-roi-public-mini-label">{copy.funnelIndexNow}</div>
+                      <div className="gm-num gm-roi-public-mini-val">
+                        {formatPctRatio(summary.funnel.indexNowRate, copy.na)} (
+                        {formatInt(summary.funnel.indexNowSuccessCount, isZh, copy.na)}/
+                        {formatInt(summary.funnel.indexNowAttemptedCount, isZh, copy.na)})
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+
+                {summary.channelRanking.length > 0 ? (
+                  <div className="gm-roi-table-wrap" data-testid="public-roi-channels">
+                    <table className="gm-roi-public-table">
+                      <thead>
+                        <tr>
+                          <th>{copy.channelColName}</th>
+                          <th className="gm-roi-public-num-col">{copy.channelColPublished}</th>
+                          <th className="gm-roi-public-num-col">{copy.channelColRetested}</th>
+                          <th className="gm-roi-public-num-col">{copy.channelColHits}</th>
+                          <th className="gm-roi-public-num-col">{copy.channelColDelta}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {summary.channelRanking.map((ch) => (
+                          <tr key={`${ch.channel}-${ch.mode ?? 'none'}`}>
+                            <td className="gm-roi-public-td-primary gm-roi-public-td-wrap">
+                              {ch.channel}
+                            </td>
+                            <td className="gm-num gm-roi-public-num-col">
+                              {formatInt(ch.publishedCount, isZh, copy.na)}
+                            </td>
+                            <td className="gm-num gm-roi-public-num-col">
+                              {formatInt(ch.completedRetestCount, isZh, copy.na)}
+                            </td>
+                            <td className="gm-num gm-roi-public-num-col">
+                              {formatInt(ch.citationHitCount, isZh, copy.na)}
+                            </td>
+                            <td className="gm-num gm-roi-public-num-col">
+                              {typeof ch.avgMentionRateDelta === 'number' &&
+                              Number.isFinite(ch.avgMentionRateDelta) ? (
+                                renderDeltaPill(ch.avgMentionRateDelta * 100, copy, {
+                                  compact: true,
+                                })
+                              ) : (
+                                <span className="gm-roi-public-td-secondary">{copy.na}</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null}
+
+                {retestHits.length > 0 ? (
+                  <div className="gm-roi-table-wrap" data-testid="public-roi-retests">
+                    <table className="gm-roi-public-table">
+                      <thead>
+                        <tr>
+                          <th>{copy.retestColArticle}</th>
+                          <th>{copy.retestColLink}</th>
+                          <th className="gm-roi-public-num-col">{copy.retestColMilestone}</th>
+                          <th className="gm-roi-public-num-col">{copy.retestColDelta}</th>
+                          <th>{copy.retestColStatus}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {retestHits.map((hit, idx) => {
+                          const primary = hit.articleTitle
+                            ? `${hit.articleTitle} (${hit.channel})`
+                            : hit.channel;
+                          const beforeAfter =
+                            hit.beforeMentionRate !== null && hit.afterMentionRate !== null
+                              ? `${formatPctRatio(hit.beforeMentionRate, copy.na)} → ${formatPctRatio(hit.afterMentionRate, copy.na)}`
+                              : hit.afterMentionRate !== null
+                                ? formatPctRatio(hit.afterMentionRate, copy.na)
+                                : copy.na;
+                          return (
+                            <tr key={`${hit.publishedUrl}-${hit.milestoneDay}-${idx}`}>
+                              <td className="gm-roi-public-td-primary gm-roi-public-td-wrap">
+                                {primary}
+                              </td>
+                              <td className="gm-mono gm-roi-public-td-mono">
+                                {formatCleanDisplayUrl(hit.publishedUrl)}
+                              </td>
+                              <td className="gm-num gm-roi-public-num-col">
+                                {isZh ? `T+${hit.milestoneDay}` : `D+${hit.milestoneDay}`}
+                              </td>
+                              <td className="gm-num gm-roi-public-num-col">
+                                {beforeAfter}{' '}
+                                {renderDeltaPill(hit.mentionRateDeltaPp, copy, { compact: true })}
+                              </td>
+                              <td>
+                                <StatusBadge
+                                  tone={hit.citationHit ? 'success' : 'neutral'}
+                                  label={
+                                    hit.citationHit ? copy.retestStatusHit : copy.retestStatusMiss
+                                  }
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <p
+                className="gm-roi-public-status-line"
+                data-testid="public-roi-distribution-collapsed"
+              >
+                {collapsedDistributionMsg}
+              </p>
+            )}
+          </div>
+        </section>
+
+        {/* Module 4: Next Week Priority Actions (Top 3) */}
+        {nextActions.length > 0 ? (
+          <section
+            className="gm-panel gm-roi-print-section gm-roi-print-keep gm-roi-public-section"
+            data-testid="public-roi-actions"
+          >
+            <h2 className="gm-roi-public-section-title">{copy.sectionActionsTitle}</h2>
+            <ol className="gm-roi-public-action-list">
+              {nextActions.slice(0, 3).map((action) => (
+                <li
+                  key={`${action.priority}-${action.code}`}
+                  className="gm-roi-print-card gm-roi-public-action-item"
+                >
+                  <span className="gm-num gm-roi-public-action-index">{action.priority}</span>
+                  <div className="gm-roi-public-action-body">
+                    <div className="gm-roi-public-action-title">{action.title}</div>
+                    <div className="gm-roi-public-action-detail">{action.detail}</div>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </section>
+        ) : null}
+
+        {/* Footer */}
+        <footer className="gm-roi-public-footer" data-testid="public-roi-footer">
+          {lowSampleNote ? (
+            <div data-testid="public-roi-low-sample-hint" className="gm-roi-public-low-sample">
+              {lowSampleNote}
+            </div>
+          ) : null}
+          <div className="gm-roi-public-footer-row">
+            <span>{orgLabel ? orgLabel : `${data.brandName} · ${copy.poweredBy}`}</span>
+            <span>{copy.footerReadOnly}</span>
+          </div>
+        </footer>
+      </>
+    );
+  };
+
   return (
     <ConfigProvider
       locale={isZh ? zhCN : enUS}
-      theme={getGmAntdTheme('light')}
+      theme={getGmAntdTheme('dark')}
       button={{ autoInsertSpace: false }}
     >
       <App>
         <main
           className="gm-public-roi-report gm-roi-public-page"
           data-testid="public-roi-report-page"
-          data-theme="light"
+          data-theme="dark"
         >
           <div className="gm-roi-public-inner">
             {loading ? (
@@ -455,14 +1344,14 @@ export function PublicRoiReportView({ token }: PublicRoiReportViewProps): JSX.El
                 className="gm-panel gm-roi-public-error"
                 data-testid="public-roi-report-error"
               >
-                <div className="gm-roi-public-eyebrow">GEO ROI Report</div>
+                <div className="gm-roi-public-eyebrow">Weekly GEO Report</div>
 
                 {loadError === 'not_found' ? (
                   <>
                     <h1 className="gm-roi-public-error-title">Report Link Unavailable</h1>
                     <p className="gm-roi-public-error-copy">
-                      This GEO ROI report link is invalid, expired, or has been revoked. Please
-                      contact the report owner to request a new share link.
+                      This GEO report link is invalid, expired, or has been revoked. Please contact
+                      the report owner to request a new share link.
                     </p>
                   </>
                 ) : loadError === 'rate_limited' ? (
@@ -500,527 +1389,7 @@ export function PublicRoiReportView({ token }: PublicRoiReportViewProps): JSX.El
                 )}
               </section>
             ) : (
-              <>
-                {/* 1. Masthead / Header */}
-                <header
-                  className="gm-panel gm-roi-print-section gm-roi-print-keep gm-roi-public-header"
-                  data-testid="public-roi-header"
-                >
-                  <div className="gm-roi-public-header-top">
-                    <div className="gm-roi-public-badge-group">
-                      {orgLabel ? (
-                        <StatusBadge
-                          tone="neutral"
-                          data-testid="public-roi-whitelabel-badge"
-                          className="gm-roi-public-org-badge"
-                        >
-                          {orgLabel}
-                        </StatusBadge>
-                      ) : (
-                        <StatusBadge
-                          tone="success"
-                          data-testid="public-roi-powered-by-badge"
-                          className="gm-roi-public-org-badge"
-                        >
-                          {report.brandName} - {copy.poweredBy}
-                        </StatusBadge>
-                      )}
-                      <StatusBadge tone="active">{copy.marketLabels[report.market]}</StatusBadge>
-                      <span className="gm-roi-public-meta-badge">{copy.reportBadge}</span>
-                    </div>
-
-                    <Button
-                      type="primary"
-                      size="small"
-                      className="gm-print-hide"
-                      data-testid="public-roi-print-btn"
-                      onClick={handlePrint}
-                    >
-                      {copy.printBtn}
-                    </Button>
-                  </div>
-
-                  <h1 data-testid="public-roi-title" className="gm-roi-public-title">
-                    {report.title}
-                  </h1>
-
-                  <div className="gm-roi-public-meta-list">
-                    <span>
-                      {copy.brandLabel}:{' '}
-                      <strong className="gm-roi-public-meta-strong">{report.brandName}</strong>
-                    </span>
-                    {report.category ? (
-                      <span>
-                        {copy.categoryLabel}:{' '}
-                        <strong className="gm-roi-public-meta-strong">{report.category}</strong>
-                      </span>
-                    ) : null}
-                    <span className="gm-num" data-testid="public-roi-period">
-                      {copy.periodLabel}: {formatUtcCalendarDate(report.periodStart, copy.na)} ~{' '}
-                      {formatUtcCalendarDate(report.periodEnd, copy.na)}
-                    </span>
-                    <span className="gm-num">
-                      {copy.generatedAtLabel}: {formatTimestamp(report.generatedAt)}
-                    </span>
-                    <span className="gm-num">
-                      {copy.validThroughLabel}: {formatTimestamp(report.expiresAt)}
-                    </span>
-                  </div>
-
-                  <div className="gm-roi-public-readonly">{copy.readOnlyNotice}</div>
-                </header>
-
-                {/* 2. Executive Overview & Statistical Confidence */}
-                <section
-                  className="gm-panel gm-roi-print-section gm-roi-print-keep gm-roi-public-section gm-roi-public-section--spacious"
-                  data-testid="public-roi-overview"
-                >
-                  <div className="gm-roi-public-section-head">
-                    <h2 className="gm-roi-public-section-title">{copy.overviewTitle}</h2>
-                    <SignalPill tone={CONFIDENCE_TONE[report.summary.overview.confidenceLevel]}>
-                      {copy.confidenceLabels[report.summary.overview.confidenceLevel]}
-                    </SignalPill>
-                  </div>
-
-                  <div className="gm-roi-public-kpi-grid">
-                    <div className="gm-roi-print-card gm-roi-public-kpi-card">
-                      <div className="gm-roi-public-kpi-label">{copy.kpiMentionRate}</div>
-                      <div className="gm-num gm-roi-public-kpi-val">
-                        {formatPctRatio(report.summary.overview.mentionRate, copy.na)}
-                      </div>
-                      <div className="gm-num gm-roi-public-kpi-sub">
-                        {copy.wilsonPrefix}: [
-                        {formatPctRatio(report.summary.overview.mentionWilson.lower, copy.na)},{' '}
-                        {formatPctRatio(report.summary.overview.mentionWilson.upper, copy.na)}] (
-                        {formatInt(report.summary.overview.mentionHits, isZh, copy.na)}/
-                        {formatInt(report.summary.overview.totalObservations, isZh, copy.na)})
-                      </div>
-                    </div>
-
-                    {typeof report.summary.overview.top1RatePct === 'number' ? (
-                      <div
-                        className="gm-roi-print-card gm-roi-public-kpi-card"
-                        data-testid="public-roi-kpi-top1"
-                      >
-                        <div className="gm-roi-public-kpi-label">{copy.kpiTop1Rate}</div>
-                        <div className="gm-num gm-roi-public-kpi-val">
-                          {report.summary.overview.totalObservations > 0
-                            ? formatPct100(report.summary.overview.top1RatePct, copy.na)
-                            : copy.na}
-                        </div>
-                        <div className="gm-num gm-roi-public-kpi-sub">
-                          {report.summary.overview.totalObservations > 0
-                            ? [
-                                `${copy.kpiTop3Prefix} ${formatPct100(report.summary.overview.top3RatePct, copy.na)}`,
-                                `${copy.kpiAvgPosPrefix} ${formatPosition(report.summary.overview.avgPosition, copy.na)}`,
-                                typeof report.summary.overview.mrrScore === 'number'
-                                  ? `${copy.kpiMrrPrefix} ${formatScore100(report.summary.overview.mrrScore, copy.na)}`
-                                  : null,
-                              ]
-                                .filter(Boolean)
-                                .join(' · ')
-                            : copy.na}
-                        </div>
-                      </div>
-                    ) : null}
-
-                    <div className="gm-roi-print-card gm-roi-public-kpi-card">
-                      <div className="gm-roi-public-kpi-label">{copy.kpiCitationRate}</div>
-                      <div className="gm-num gm-roi-public-kpi-val gm-roi-public-kpi-val--cited">
-                        {formatPctRatio(report.summary.overview.citationRate, copy.na)}
-                      </div>
-                      <div className="gm-num gm-roi-public-kpi-sub">
-                        {formatInt(report.summary.overview.citationHits, isZh, copy.na)} /{' '}
-                        {formatInt(report.summary.overview.totalObservations, isZh, copy.na)}
-                      </div>
-                    </div>
-
-                    <div className="gm-roi-print-card gm-roi-public-kpi-card">
-                      <div className="gm-roi-public-kpi-label">{copy.kpiOwnedCitationRate}</div>
-                      <div className="gm-num gm-roi-public-kpi-val">
-                        {formatPctRatio(report.summary.overview.ownedCitationRate, copy.na)}
-                      </div>
-                      <div className="gm-num gm-roi-public-kpi-sub">
-                        {formatInt(report.summary.overview.ownedCitationHits, isZh, copy.na)} /{' '}
-                        {formatInt(report.summary.overview.totalObservations, isZh, copy.na)}
-                      </div>
-                    </div>
-
-                    <div className="gm-roi-print-card gm-roi-public-kpi-card">
-                      <div className="gm-roi-public-kpi-label">{copy.kpiObservations}</div>
-                      <div className="gm-num gm-roi-public-kpi-val">
-                        {formatInt(report.summary.overview.totalObservations, isZh, copy.na)}
-                      </div>
-                      <div className="gm-roi-public-kpi-sub gm-roi-public-kpi-sub--muted">
-                        {copy.confidenceLabels[report.summary.overview.confidenceLevel]}
-                      </div>
-                    </div>
-
-                    <div
-                      className="gm-roi-print-card gm-roi-public-kpi-card"
-                      data-testid="public-roi-did-card"
-                    >
-                      <div className="gm-roi-public-kpi-label">{copy.kpiDidLift}</div>
-                      {report.summary.overview.did ? (
-                        <>
-                          <div
-                            className={`gm-num gm-roi-public-kpi-val ${
-                              report.summary.overview.did.direction === 'POSITIVE'
-                                ? 'gm-roi-public-kpi-val--cited'
-                                : report.summary.overview.did.direction === 'NEGATIVE'
-                                  ? 'gm-roi-public-kpi-val--danger'
-                                  : 'gm-roi-public-kpi-val--muted'
-                            }`}
-                          >
-                            {formatSignedPpRatio(report.summary.overview.did.netLift, copy.na)}
-                          </div>
-                          <div className="gm-roi-public-did-pill-row">
-                            <SignalPill
-                              tone={DID_DIRECTION_TONE[report.summary.overview.did.direction]}
-                            >
-                              {copy.didDirectionLabels[report.summary.overview.did.direction]}
-                            </SignalPill>
-                          </div>
-                          <div className="gm-num gm-roi-public-kpi-sub">
-                            {copy.didTreatmentPrefix}:{' '}
-                            {formatSignedPpRatio(
-                              report.summary.overview.did.treatmentDelta,
-                              copy.na,
-                            )}{' '}
-                            / {copy.didControlPrefix}:{' '}
-                            {formatSignedPpRatio(report.summary.overview.did.controlDelta, copy.na)}
-                          </div>
-                        </>
-                      ) : (
-                        <div className="gm-roi-public-did-empty">{copy.noControlData}</div>
-                      )}
-                    </div>
-                  </div>
-
-                  {report.summary.overview.mentionWilson.trials > 0 &&
-                  (report.summary.overview.confidenceLevel === 'LOW' ||
-                    report.summary.overview.mentionWilson.trials < 5) ? (
-                    <div
-                      data-testid="public-roi-low-sample-hint"
-                      className="gm-roi-public-low-sample"
-                    >
-                      {copy.lowSampleHint}
-                    </div>
-                  ) : null}
-                </section>
-
-                {/* 3. Engine Breakdown */}
-                <section
-                  className="gm-panel gm-roi-print-section gm-roi-print-table-section gm-roi-public-section"
-                  data-testid="public-roi-engines"
-                >
-                  <h2 className="gm-roi-public-section-title">{copy.engineSectionTitle}</h2>
-
-                  {report.summary.byEngine.length === 0 ? (
-                    <div className="gm-roi-public-empty">{copy.engineEmpty}</div>
-                  ) : (
-                    <>
-                      <div className="gm-roi-table-wrap">
-                        <table className="gm-roi-public-table">
-                          <thead>
-                            <tr>
-                              <th>{copy.engineColName}</th>
-                              <th className="gm-roi-public-num-col">{copy.engineColObs}</th>
-                              <th className="gm-roi-public-num-col">
-                                {copy.engineColMentionWilson}
-                              </th>
-                              <th className="gm-roi-public-num-col">{copy.engineColTop1}</th>
-                              <th className="gm-roi-public-num-col">{copy.engineColTop3}</th>
-                              <th className="gm-roi-public-num-col" title={copy.mrrTooltip}>
-                                <Tooltip title={copy.mrrTooltip}>
-                                  <span className="gm-roi-public-tooltip-th">
-                                    {copy.engineColMrr}
-                                  </span>
-                                </Tooltip>
-                              </th>
-                              <th className="gm-roi-public-num-col">{copy.engineColPosition}</th>
-                              <th className="gm-roi-public-num-col">{copy.engineColCitation}</th>
-                              <th className="gm-roi-public-num-col">
-                                {copy.engineColOwnedCitation}
-                              </th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {report.summary.byEngine.map((row) => (
-                              <tr key={row.engine}>
-                                <td className="gm-roi-public-td-primary">
-                                  {resolveEngineLabel(row.engine, isZh)}
-                                </td>
-                                <td className="gm-num gm-roi-public-num-col">
-                                  {formatInt(row.observations, isZh, copy.na)}
-                                </td>
-                                <td className="gm-num gm-roi-public-num-col">
-                                  {formatPctRatio(row.mentionRate, copy.na)} [
-                                  {formatPctRatio(row.mentionWilson.lower, copy.na)},{' '}
-                                  {formatPctRatio(row.mentionWilson.upper, copy.na)}]
-                                </td>
-                                <td className="gm-num gm-roi-public-num-col">
-                                  {formatPct100(row.top1RatePct, copy.na)}
-                                </td>
-                                <td className="gm-num gm-roi-public-num-col">
-                                  {formatPct100(row.top3RatePct, copy.na)}
-                                </td>
-                                <td className="gm-num gm-roi-public-num-col">
-                                  {formatScore100(row.mrrScore, copy.na)}
-                                </td>
-                                <td className="gm-num gm-roi-public-num-col">
-                                  {formatPosition(row.avgPosition, copy.na)}
-                                </td>
-                                <td className="gm-num gm-roi-public-num-col">
-                                  {formatPctRatio(row.citationRate, copy.na)}
-                                </td>
-                                <td className="gm-num gm-roi-public-num-col">
-                                  {formatPctRatio(row.ownedCitationRate, copy.na)}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                      <p className="gm-roi-public-table-footnote">{copy.mrrFootnote}</p>
-                    </>
-                  )}
-                </section>
-
-                {/* 4. Near-Miss Conversion & Distribution Funnel */}
-                <div className="gm-roi-public-two-col">
-                  <section
-                    className="gm-panel gm-roi-print-section gm-roi-print-keep gm-roi-public-section"
-                    data-testid="public-roi-near-miss"
-                  >
-                    <h2 className="gm-roi-public-section-title">{copy.nearMissSectionTitle}</h2>
-
-                    <div className="gm-roi-public-mini-grid-3">
-                      <div className="gm-roi-print-card gm-roi-public-mini-card">
-                        <div className="gm-roi-public-mini-label">{copy.nearMissTotal}</div>
-                        <div className="gm-num gm-roi-public-mini-val">
-                          {formatInt(report.summary.nearMiss.totalOpportunities, isZh, copy.na)}
-                        </div>
-                      </div>
-                      <div className="gm-roi-print-card gm-roi-public-mini-card">
-                        <div className="gm-roi-public-mini-label">{copy.nearMissBriefs}</div>
-                        <div className="gm-num gm-roi-public-mini-val">
-                          {formatInt(report.summary.nearMiss.boostBriefsCreated, isZh, copy.na)}
-                        </div>
-                      </div>
-                      <div className="gm-roi-print-card gm-roi-public-mini-card">
-                        <div className="gm-roi-public-mini-label">{copy.nearMissConverted}</div>
-                        <div className="gm-num gm-roi-public-mini-val gm-roi-public-kpi-val--cited">
-                          {formatInt(report.summary.nearMiss.convertedToCited, isZh, copy.na)}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="gm-roi-public-tier-heading">{copy.nearMissTierBreakdown}</div>
-                    <div className="gm-roi-public-tier-list">
-                      {NEAR_MISS_TIERS.map((tier) => (
-                        <div key={tier} className="gm-roi-print-card gm-roi-public-tier-row">
-                          <span className="gm-roi-public-tier-name">
-                            {isZh ? NEAR_MISS_TIER_LABELS[tier] : NEAR_MISS_TIER_EN_LABELS[tier]}
-                          </span>
-                          <span className="gm-num gm-roi-public-tier-val">
-                            {formatInt(
-                              report.summary.nearMiss.tierCounts[tier] ?? 0,
-                              isZh,
-                              copy.na,
-                            )}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-
-                  <section
-                    className="gm-panel gm-roi-print-section gm-roi-print-keep gm-roi-public-section"
-                    data-testid="public-roi-funnel"
-                  >
-                    <h2 className="gm-roi-public-section-title">{copy.funnelSectionTitle}</h2>
-
-                    <div className="gm-roi-public-mini-grid-2">
-                      <div className="gm-roi-print-card gm-roi-public-mini-card">
-                        <div className="gm-roi-public-mini-label">{copy.funnelPublished}</div>
-                        <div className="gm-num gm-roi-public-mini-val">
-                          {formatInt(report.summary.funnel.publishedTotal, isZh, copy.na)}
-                        </div>
-                      </div>
-                      <div className="gm-roi-print-card gm-roi-public-mini-card">
-                        <div className="gm-roi-public-mini-label">{copy.funnelCrawlOk}</div>
-                        <div className="gm-num gm-roi-public-mini-val gm-roi-public-kpi-val--cited">
-                          {formatPctRatio(report.summary.funnel.crawlOkRate, copy.na)}
-                        </div>
-                        <div className="gm-num gm-roi-public-mini-sub">
-                          {formatInt(report.summary.funnel.crawlOkCount, isZh, copy.na)} /{' '}
-                          {formatInt(report.summary.funnel.crawlCheckedCount, isZh, copy.na)}
-                        </div>
-                      </div>
-                      <div className="gm-roi-print-card gm-roi-public-mini-card">
-                        <div className="gm-roi-public-mini-label">{copy.funnelIndexNow}</div>
-                        <div className="gm-num gm-roi-public-mini-val">
-                          {formatPctRatio(report.summary.funnel.indexNowRate, copy.na)}
-                        </div>
-                        <div className="gm-num gm-roi-public-mini-sub">
-                          {formatInt(report.summary.funnel.indexNowSuccessCount, isZh, copy.na)} /{' '}
-                          {formatInt(report.summary.funnel.indexNowAttemptedCount, isZh, copy.na)}
-                        </div>
-                      </div>
-                      <div className="gm-roi-print-card gm-roi-public-mini-card gm-roi-public-funnel-levels">
-                        <div className="gm-roi-public-funnel-level-row">
-                          <span className="gm-roi-public-funnel-level-label">{copy.funnelL1}</span>
-                          <span className="gm-num gm-roi-public-funnel-level-val">
-                            {formatInt(report.summary.funnel.l1Count, isZh, copy.na)}
-                          </span>
-                        </div>
-                        <div className="gm-roi-public-funnel-level-row">
-                          <span className="gm-roi-public-funnel-level-label">{copy.funnelL2}</span>
-                          <span className="gm-num gm-roi-public-funnel-level-val">
-                            {formatInt(report.summary.funnel.l2Count, isZh, copy.na)}
-                          </span>
-                        </div>
-                        <div className="gm-roi-public-funnel-level-row">
-                          <span className="gm-roi-public-funnel-level-label">{copy.funnelL3}</span>
-                          <span className="gm-num gm-roi-public-funnel-level-val">
-                            {formatInt(report.summary.funnel.l3Count, isZh, copy.na)}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </section>
-                </div>
-
-                {/* 5. Channel Attribution Ranking */}
-                <section
-                  className="gm-panel gm-roi-print-section gm-roi-print-table-section gm-roi-public-section"
-                  data-testid="public-roi-channels"
-                >
-                  <h2 className="gm-roi-public-section-title">{copy.channelSectionTitle}</h2>
-
-                  {report.summary.channelRanking.length === 0 ? (
-                    <div className="gm-roi-public-empty">{copy.channelEmpty}</div>
-                  ) : (
-                    <div className="gm-roi-table-wrap">
-                      <table className="gm-roi-public-table">
-                        <thead>
-                          <tr>
-                            <th>{copy.channelColName}</th>
-                            <th>{copy.channelColMode}</th>
-                            <th className="gm-roi-public-num-col">{copy.channelColPublished}</th>
-                            <th className="gm-roi-public-num-col">{copy.channelColRetests}</th>
-                            <th className="gm-roi-public-num-col">{copy.channelColHits}</th>
-                            <th className="gm-roi-public-num-col">{copy.channelColHitRate}</th>
-                            <th className="gm-roi-public-num-col">{copy.channelColMentionDelta}</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {report.summary.channelRanking.map((row, idx) => (
-                            <tr key={`${row.channel}-${idx}`}>
-                              <td className="gm-roi-public-td-primary gm-roi-public-td-wrap">
-                                {row.channel}
-                              </td>
-                              <td className="gm-roi-public-td-secondary">
-                                {row.mode
-                                  ? Object.hasOwn(copy.modeLabels, row.mode)
-                                    ? copy.modeLabels[row.mode]
-                                    : row.mode
-                                  : copy.na}
-                              </td>
-                              <td className="gm-num gm-roi-public-num-col">
-                                {formatInt(row.publishedCount, isZh, copy.na)}
-                              </td>
-                              <td className="gm-num gm-roi-public-num-col">
-                                {formatInt(row.completedRetestCount, isZh, copy.na)}
-                              </td>
-                              <td className="gm-num gm-roi-public-num-col">
-                                {formatInt(row.citationHitCount, isZh, copy.na)}
-                              </td>
-                              <td className="gm-num gm-roi-public-num-col">
-                                {row.citationHitRate !== null
-                                  ? row.citationHitWilson
-                                    ? `${formatPctRatio(row.citationHitRate, copy.na)} [${formatPctRatio(row.citationHitWilson.lower, copy.na)}, ${formatPctRatio(row.citationHitWilson.upper, copy.na)}]`
-                                    : formatPctRatio(row.citationHitRate, copy.na)
-                                  : copy.na}
-                              </td>
-                              <td className="gm-num gm-roi-public-num-col">
-                                {formatSignedPpRatio(row.avgMentionRateDelta, copy.na)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </section>
-
-                {/* 6. Milestone Trend */}
-                <section
-                  className="gm-panel gm-roi-print-section gm-roi-print-table-section gm-roi-public-section"
-                  data-testid="public-roi-milestones"
-                >
-                  <h2 className="gm-roi-public-section-title">{copy.milestoneSectionTitle}</h2>
-
-                  {report.summary.milestoneTrend.length === 0 ? (
-                    <div className="gm-roi-public-empty">{copy.milestoneEmpty}</div>
-                  ) : (
-                    <div className="gm-roi-table-wrap">
-                      <table className="gm-roi-public-table">
-                        <thead>
-                          <tr>
-                            <th>{copy.milestoneColDay}</th>
-                            <th className="gm-roi-public-num-col">{copy.milestoneColSample}</th>
-                            <th className="gm-roi-public-num-col">
-                              {copy.milestoneColMentionWilson}
-                            </th>
-                            <th className="gm-roi-public-num-col">{copy.milestoneColControl}</th>
-                            <th className="gm-roi-public-num-col">{copy.milestoneColDid}</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {report.summary.milestoneTrend.map((point) => (
-                            <tr key={point.milestoneDay}>
-                              <td className="gm-num gm-roi-public-td-primary">
-                                D+{point.milestoneDay}
-                              </td>
-                              <td className="gm-num gm-roi-public-num-col">
-                                {formatInt(point.hits, isZh, copy.na)} /{' '}
-                                {formatInt(point.trials, isZh, copy.na)}
-                              </td>
-                              <td className="gm-num gm-roi-public-num-col">
-                                {formatPctRatio(point.mentionRate, copy.na)} [
-                                {formatPctRatio(point.wilson.lower, copy.na)},{' '}
-                                {formatPctRatio(point.wilson.upper, copy.na)}]
-                              </td>
-                              <td className="gm-num gm-roi-public-num-col">
-                                {formatPctRatio(point.controlMentionRate, copy.na)}
-                              </td>
-                              <td className="gm-num gm-roi-public-num-col">
-                                {point.did
-                                  ? formatSignedPpRatio(point.did.netLift, copy.na)
-                                  : copy.na}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </section>
-
-                {/* 7. Footer */}
-                <footer data-testid="public-roi-footer" className="gm-roi-public-footer">
-                  <span className="gm-roi-public-td-wrap">
-                    {orgLabel
-                      ? `${orgLabel} - ${copy.footerReadOnly}`
-                      : `${copy.poweredBy} - ${copy.footerReadOnly}`}
-                  </span>
-                  <span className="gm-num">
-                    {copy.validThroughLabel}: {formatTimestamp(report.expiresAt)}
-                  </span>
-                </footer>
-              </>
+              renderReportBody(report)
             )}
           </div>
         </main>

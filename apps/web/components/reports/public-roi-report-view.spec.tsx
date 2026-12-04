@@ -10,112 +10,245 @@ import { PublicRoiReportView } from './public-roi-report-view';
 const CJK_REGEX = /[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/;
 
 function makePublicReport(overrides?: Partial<PublicGeoRoiReportDto>): PublicGeoRoiReportDto {
+  const isZh = overrides?.locale === 'zh-CN';
   return {
-    title: 'AstraVault October 2026 GEO ROI Report',
-    brandName: 'AstraVault',
-    category: 'Smart Home NAS',
-    market: 'GLOBAL',
-    locale: 'en-US',
+    title: isZh
+      ? '星辰存储 GEO 周报（2026-10-08 ~ 2026-10-14）'
+      : 'AstraVault Weekly GEO Report (2026-10-08 - 2026-10-14)',
+    brandName: isZh ? '星辰存储' : 'AstraVault',
+    category: isZh ? '智能家用 NAS' : 'Smart Home NAS',
+    market: isZh ? 'CN' : 'GLOBAL',
+    locale: isZh ? 'zh-CN' : 'en-US',
     whiteLabelOrg: null,
-    periodStart: '2026-10-01T00:00:00.000Z',
-    periodEnd: '2026-10-31T23:59:59.999Z',
-    generatedAt: '2026-11-01T09:15:00.000Z',
-    expiresAt: '2026-12-01T09:15:00.000Z',
+    periodStart: '2026-10-08T00:00:00.000Z',
+    periodEnd: '2026-10-14T23:59:59.999Z',
+    generatedAt: '2026-10-15T09:15:00.000Z',
+    expiresAt: '2026-11-14T09:15:00.000Z',
     summary: {
       version: 1,
       overview: {
-        totalObservations: 12400,
-        mentionHits: 8680,
+        totalObservations: 40,
+        mentionHits: 28,
         mentionRate: 0.7,
         mentionWilson: {
-          hits: 8680,
-          trials: 12400,
+          hits: 28,
+          trials: 40,
           rate: 0.7,
-          lower: 0.6919,
-          upper: 0.708,
-          halfWidth: 0.0081,
+          lower: 0.5457,
+          upper: 0.8193,
+          halfWidth: 0.1368,
           z: 1.96,
           confidenceLevel: 'HIGH',
         },
-        citationHits: 4960,
-        citationRate: 0.4,
-        ownedCitationHits: 3100,
-        ownedCitationRate: 0.25,
-        avgPosition: 1.9,
-        top1RatePct: 38.5,
-        top3RatePct: 62,
+        citationHits: 36,
+        citationRate: 0.9,
+        ownedCitationHits: 12,
+        ownedCitationRate: 0.3,
+        avgPosition: 1.8,
+        top1Hits: 16,
+        top1RatePct: 40,
+        top3Hits: 25,
+        top3RatePct: 62.5,
         mrrScore: 49.4,
         confidenceLevel: 'HIGH',
-        did: {
-          treatmentDelta: 0.28,
-          controlDelta: 0.04,
-          netLift: 0.24,
-          direction: 'POSITIVE',
-        },
+        did: null,
       },
+      ownedCitationShare: {
+        ownedCitations: 15,
+        totalCitations: 60,
+        shareRate: 0.25,
+      },
+      previousPeriod: {
+        periodStart: '2026-10-01T00:00:00.000Z',
+        periodEnd: '2026-10-07T23:59:59.999Z',
+        totalObservations: 35,
+        mentionHits: 20,
+        mentionRate: 0.5714,
+        ownedCitationHits: 8,
+        ownedCitationRate: 0.2286,
+        ownedCitationShare: 0.19,
+        top1Hits: 11,
+        top1RatePct: 31.4,
+        top3Hits: 18,
+        top3RatePct: 51.4,
+        mentionRateDeltaPp: 12.9,
+        ownedCitationRateDeltaPp: 7.1,
+        top1RateDeltaPp: 8.6,
+      },
+      byProductLine: [
+        {
+          productLineId: 'pl_home',
+          productLineName: isZh ? '静音家用 NAS' : 'Silent Home NAS',
+          observations: 24,
+          mentionHits: 18,
+          mentionRate: 0.75,
+          mentionRateDeltaPp: 12.5,
+          top1Hits: 12,
+          top1RatePct: 50,
+          top3Hits: 17,
+          top3RatePct: 70.8,
+          ownedCitationHits: 9,
+          ownedCitationRate: 0.375,
+          ownedCitationRateDeltaPp: 8.3,
+          topCompetitor: {
+            name: 'Synology',
+            mentionHits: 14,
+            observations: 24,
+            mentionRate: 0.5833,
+          },
+        },
+      ],
       byEngine: [
         {
           engine: 'chatgpt',
-          observations: 6000,
+          observations: 20,
+          mentionHits: 15,
           mentionRate: 0.75,
-          citationRate: 0.45,
-          ownedCitationRate: 0.3,
+          citationRate: 0.95,
+          ownedCitationHits: 7,
+          ownedCitationRate: 0.35,
           avgPosition: 1.8,
-          top1RatePct: 45,
+          top1Hits: 10,
+          top1RatePct: 50,
           top3RatePct: 68,
           mrrScore: 55.2,
+          mentionRateDeltaPp: 15.0,
+          ownedCitationRateDeltaPp: 10.0,
+          top1RateDeltaPp: 10.0,
           mentionWilson: {
-            hits: 4500,
-            trials: 6000,
+            hits: 15,
+            trials: 20,
             rate: 0.75,
-            lower: 0.7389,
-            upper: 0.7608,
-            halfWidth: 0.011,
+            lower: 0.5313,
+            upper: 0.8881,
+            halfWidth: 0.1784,
             z: 1.96,
-            confidenceLevel: 'HIGH',
+            confidenceLevel: 'MEDIUM',
           },
         },
         {
           engine: 'doubao',
-          observations: 3200,
-          mentionRate: 0.65,
-          citationRate: 0.35,
-          ownedCitationRate: 0.2,
+          observations: 10,
+          mentionHits: 6,
+          mentionRate: 0.6,
+          citationRate: 0.8,
+          ownedCitationHits: 3,
+          ownedCitationRate: 0.3,
           avgPosition: 2.3,
+          top1Hits: 3,
           top1RatePct: 30,
           top3RatePct: 54,
           mrrScore: 42.1,
+          mentionRateDeltaPp: -5.0,
+          ownedCitationRateDeltaPp: 0,
+          top1RateDeltaPp: -2.0,
           mentionWilson: {
-            hits: 2080,
-            trials: 3200,
-            rate: 0.65,
-            lower: 0.6333,
-            upper: 0.6663,
-            halfWidth: 0.0165,
+            hits: 6,
+            trials: 10,
+            rate: 0.6,
+            lower: 0.3127,
+            upper: 0.8318,
+            halfWidth: 0.2595,
             z: 1.96,
-            confidenceLevel: 'HIGH',
+            confidenceLevel: 'MEDIUM',
           },
         },
         {
           engine: 'tongyi',
-          observations: 3200,
-          mentionRate: 0.656,
-          citationRate: 0.36,
-          ownedCitationRate: 0.21,
+          observations: 10,
+          mentionHits: 7,
+          mentionRate: 0.7,
+          citationRate: 0.9,
+          ownedCitationHits: 2,
+          ownedCitationRate: 0.2,
           avgPosition: 2.5,
-          top1RatePct: 35,
+          top1Hits: 3,
+          top1RatePct: 30,
           top3RatePct: 58,
           mrrScore: 45.8,
+          mentionRateDeltaPp: 10.0,
+          ownedCitationRateDeltaPp: 5.0,
+          top1RateDeltaPp: 5.0,
           mentionWilson: {
-            hits: 2100,
-            trials: 3200,
-            rate: 0.656,
-            lower: 0.639,
-            upper: 0.672,
-            halfWidth: 0.0165,
+            hits: 7,
+            trials: 10,
+            rate: 0.7,
+            lower: 0.3968,
+            upper: 0.8922,
+            halfWidth: 0.2477,
             z: 1.96,
-            confidenceLevel: 'HIGH',
+            confidenceLevel: 'MEDIUM',
           },
+        },
+      ],
+      weeklyChanges: {
+        improvements: [
+          {
+            kind: 'PROMPT_LIFT',
+            promptText: isZh ? '家用静音 4 盘位 NAS 推荐' : 'Best silent 4-bay NAS',
+            previousMentionRate: 0.25,
+            currentMentionRate: 0.75,
+            mentionRateDeltaPp: 50,
+            previousBestPosition: 3,
+            currentBestPosition: 1,
+          },
+        ],
+        gaps: [
+          {
+            promptText: isZh ? '中小企业异地备份方案' : 'SMB offsite backup appliance',
+            observations: 6,
+            mentionHits: 0,
+            mentionRate: 0,
+            topCompetitors: ['QNAP'],
+            topCitedDomains: [{ domain: 'qnap.com', count: 4 }],
+          },
+        ],
+        topCompetingDomains: [{ domain: 'qnap.com', count: 4 }],
+      },
+      workSummary: {
+        runsCompleted: 4,
+        promptsCovered: 12,
+        validObservations: 40,
+        briefsCreatedOrUpdated: 6,
+        articlesGenerated: 3,
+        readyUnpublishedArticles: 1,
+        highScoreReadyArticles: 1,
+        publishedArticles: 2,
+        completedRetests: 2,
+        retestNewCitationHits: 1,
+        articles: [
+          {
+            title: isZh ? '18 dBA 静音 NAS 实测指南' : '18 dBA Silent NAS Guide',
+            productLineName: isZh ? '静音家用 NAS' : 'Silent Home NAS',
+            geoScore: 88,
+            status: 'PUBLISHED',
+            createdAt: '2026-10-14T08:00:00.000Z',
+          },
+        ],
+        retestHits: [
+          {
+            articleTitle: isZh ? '18 dBA 静音 NAS 实测指南' : '18 dBA Silent NAS Guide',
+            channel: isZh ? 'Shopify 博客' : 'Official Blog / Docs',
+            provider: 'SHOPIFY',
+            publishedUrl: 'https://astravault.example/guides/silent-nas',
+            milestoneDay: 7,
+            beforeMentionRate: 0.2,
+            afterMentionRate: 0.7,
+            mentionRateDeltaPp: 50,
+            citationHit: true,
+          },
+        ],
+      },
+      nextActions: [
+        {
+          priority: 1,
+          code: 'PUBLISH_READY_ARTICLES',
+          title: isZh
+            ? '优先发布 1 篇高分成稿并开启 T+7 复测'
+            : 'Publish 1 ready article and schedule D+7 retest',
+          detail: isZh
+            ? '当前有 1 篇待发布高分成稿，建议优先发布至官网。'
+            : '1 high-score article awaits publish. Ship to owned blog first.',
         },
       ],
       nearMiss: {
@@ -130,76 +263,52 @@ function makePublicReport(overrides?: Partial<PublicGeoRoiReportDto>): PublicGeo
         },
       },
       funnel: {
-        publishedTotal: 14,
-        l1Count: 9,
-        l2Count: 3,
-        l3Count: 2,
-        crawlCheckedCount: 14,
-        crawlOkCount: 13,
-        crawlOkRate: 0.9286,
-        indexNowAttemptedCount: 9,
-        indexNowSuccessCount: 8,
-        indexNowRate: 0.8889,
+        publishedTotal: 2,
+        l1Count: 2,
+        l2Count: 0,
+        l3Count: 0,
+        crawlCheckedCount: 2,
+        crawlOkCount: 2,
+        crawlOkRate: 1,
+        indexNowAttemptedCount: 2,
+        indexNowSuccessCount: 2,
+        indexNowRate: 1,
       },
       channelRanking: [
         {
-          channel: 'Official Blog / Docs',
+          channel: isZh ? 'Shopify 博客' : 'Official Blog / Docs',
           mode: 'L1_API',
-          publishedCount: 6,
-          completedRetestCount: 6,
-          citationHitCount: 4,
-          citationHitRate: 0.6667,
+          publishedCount: 2,
+          completedRetestCount: 2,
+          citationHitCount: 1,
+          citationHitRate: 0.5,
           citationHitWilson: {
-            hits: 4,
-            trials: 6,
-            rate: 0.6667,
-            lower: 0.3,
-            upper: 0.9032,
-            halfWidth: 0.3016,
+            hits: 1,
+            trials: 2,
+            rate: 0.5,
+            lower: 0.0945,
+            upper: 0.9055,
+            halfWidth: 0.4055,
             z: 1.96,
-            confidenceLevel: 'MEDIUM',
+            confidenceLevel: 'LOW',
           },
-          avgMentionRateDelta: 0.22,
+          avgMentionRateDelta: 0.25,
         },
       ],
-      milestoneTrend: [
-        {
-          milestoneDay: 7,
-          trials: 12,
-          hits: 8,
-          mentionRate: 0.6667,
-          wilson: {
-            hits: 8,
-            trials: 12,
-            rate: 0.6667,
-            lower: 0.3906,
-            upper: 0.8619,
-            halfWidth: 0.2356,
-            z: 1.96,
-            confidenceLevel: 'MEDIUM',
-          },
-          controlMentionRate: 0.4,
-          did: {
-            treatmentDelta: 0.2667,
-            controlDelta: 0.05,
-            netLift: 0.2167,
-            direction: 'POSITIVE',
-          },
-        },
-      ],
+      milestoneTrend: [],
     },
     ...overrides,
   };
 }
 
-describe('PublicRoiReportView (#372 standalone unauthenticated share page)', () => {
+describe('PublicRoiReportView — Sonar Ink 2.0 Dark Weekly GEO Report (#498)', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
     window.sessionStorage.clear();
   });
 
-  it('renders strict pure EN report with ZERO Chinese/CJK characters anywhere in DOM, sets lang/title, and calls window.print()', async () => {
+  it('renders strict pure EN dark weekly report with ZERO CJK characters, all 4 modules, hidden points/Wilson/MRR/Near-Miss Tier, and calls window.print()', async () => {
     const enReport = makePublicReport();
     vi.spyOn(reportsApi, 'fetchPublicRoiReport').mockResolvedValueOnce(enReport);
     const printSpy = vi.spyOn(window, 'print').mockImplementation(() => undefined);
@@ -211,67 +320,100 @@ describe('PublicRoiReportView (#372 standalone unauthenticated share page)', () 
     const fullText = document.body.textContent ?? '';
     expect(fullText).not.toMatch(CJK_REGEX);
     expect(document.documentElement.lang).toBe('en-US');
-    expect(document.title).toBe('AstraVault October 2026 GEO ROI Report - GeoMix');
+    expect(document.title).toBe('AstraVault Weekly GEO Report (2026-10-08 - 2026-10-14) - GeoMix');
     expect(document.title).not.toMatch(CJK_REGEX);
 
-    // Verifies EN localization of CN engines & large numbers (no 1.2万) & non-whitelabel Powered by GeoMix
+    // Module 1: 4 KPIs with real ratios + WoW + owned citation share
     expect(screen.getByTestId('public-roi-powered-by-badge').textContent).toContain(
       'Powered by GeoMix',
     );
     expect(screen.getByTestId('public-roi-period').textContent).toContain(
-      '2026-10-01 ~ 2026-10-31',
+      '2026-10-08 ~ 2026-10-14',
     );
-    expect(screen.getByTestId('public-roi-overview').textContent).toContain('12,400');
-    expect(screen.getByTestId('public-roi-kpi-top1').textContent).toContain('Top-1 Share');
-    expect(screen.getByTestId('public-roi-kpi-top1').textContent).toContain('38.5%');
+    expect(screen.getByTestId('public-roi-overview').textContent).toContain('28/40 obs');
+    expect(screen.getByTestId('public-roi-overview').textContent).toContain('WoW +12.9 pp');
+    expect(screen.getByTestId('public-roi-overview').textContent).toContain(
+      'Owned Citation Share 25.0% (15/60)',
+    );
+    expect(screen.getByTestId('public-roi-kpi-top1').textContent).toContain('40.0%');
     expect(screen.getByTestId('public-roi-kpi-top1').textContent).toContain(
-      'Top-3 62.0% · Avg Rank #1.9 · Rank Score 49.4',
+      '16/40 obs · Top-3 Share 62.5%',
     );
-    expect(screen.getByTestId('public-roi-did-card').textContent).toContain('+24.0pp');
+
+    // Module 2: Product lines, 5-col engines, gains & gaps
+    expect(screen.getByTestId('public-roi-product-lines').textContent).toContain('Silent Home NAS');
+    expect(screen.getByTestId('public-roi-product-lines').textContent).toContain('Synology');
     expect(screen.getByTestId('public-roi-engines').textContent).toContain('Doubao');
     expect(screen.getByTestId('public-roi-engines').textContent).toContain('Qwen (Tongyi)');
-    expect(screen.getByTestId('public-roi-engines').textContent).toContain('Rank Score (0-100)');
-    expect(screen.getByTestId('public-roi-engines').textContent).toContain('55.2');
-    expect(screen.getByTestId('public-roi-near-miss').textContent).toContain(
-      'Opened, Not Cited (Tier 1)',
+    expect(screen.getByTestId('public-roi-changes').textContent).toContain('Best silent 4-bay NAS');
+    expect(screen.getByTestId('public-roi-changes').textContent).toContain(
+      'SMB offsite backup appliance',
     );
-    expect(screen.getByTestId('public-roi-funnel').textContent).toContain('92.9%');
+
+    // Module 3 & 4: Work summary, channels, retests, Top 3 actions
+    expect(screen.getByTestId('public-roi-work').textContent).toContain('18 dBA Silent NAS Guide');
     expect(screen.getByTestId('public-roi-channels').textContent).toContain('Official Blog / Docs');
-    expect(screen.getByTestId('public-roi-milestones').textContent).toContain('D+7');
+    expect(screen.getByTestId('public-roi-retests').textContent).toContain('D+7');
+    expect(screen.getByTestId('public-roi-actions').textContent).toContain(
+      'Publish 1 ready article and schedule D+7 retest',
+    );
+
+    // Removed pseudo/jargon items MUST NOT appear
+    expect(fullText).not.toContain('Wilson');
+    expect(fullText).not.toContain('95% CI');
+    expect(fullText).not.toContain('Rank Score');
+    expect(fullText).not.toContain('Near-Miss');
+    expect(fullText).not.toContain('Tier 1');
+    expect(fullText).not.toContain('DiD');
+    expect(fullText).not.toContain('Points Spend');
+    expect(screen.queryByTestId('public-roi-low-sample-hint')).toBeNull();
 
     fireEvent.click(screen.getByTestId('public-roi-print-btn'));
     expect(printSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('renders pure CN report when locale is zh-CN and displays low-sample hint when n < 5', async () => {
-    const zhReport = makePublicReport({
-      title: '星vault 2026年10月 GEO ROI 复盘报告',
-      brandName: '星vault',
-      category: '智能家用 NAS',
-      market: 'CN',
+  it('renders pure CN weekly report, collapses empty publish/retest section to 1 line, shows 首周基准 and <20 low-sample footer note', async () => {
+    const baseZh = makePublicReport({ locale: 'zh-CN' });
+    const zhSparse = makePublicReport({
       locale: 'zh-CN',
       summary: {
-        ...makePublicReport().summary,
+        ...baseZh.summary,
+        previousPeriod: undefined,
         overview: {
-          ...makePublicReport().summary.overview,
-          totalObservations: 4,
-          mentionHits: 3,
-          mentionRate: 0.75,
-          mentionWilson: {
-            hits: 3,
-            trials: 4,
-            rate: 0.75,
-            lower: 0.3006,
-            upper: 0.9544,
-            halfWidth: 0.3269,
-            z: 1.96,
-            confidenceLevel: 'LOW',
-          },
-          confidenceLevel: 'LOW',
+          ...baseZh.summary.overview,
+          totalObservations: 12,
+          mentionHits: 6,
+          mentionRate: 0.5,
+          ownedCitationHits: 3,
+          ownedCitationRate: 0.25,
+          top1Hits: 4,
+          top1RatePct: 33.3,
+          top3RatePct: 50,
+        },
+        funnel: {
+          publishedTotal: 0,
+          l1Count: 0,
+          l2Count: 0,
+          l3Count: 0,
+          crawlCheckedCount: 0,
+          crawlOkCount: 0,
+          crawlOkRate: null,
+          indexNowAttemptedCount: 0,
+          indexNowSuccessCount: 0,
+          indexNowRate: null,
+        },
+        channelRanking: [],
+        workSummary: {
+          ...baseZh.summary.workSummary!,
+          publishedArticles: 0,
+          completedRetests: 0,
+          retestNewCitationHits: 0,
+          highScoreReadyArticles: 3,
+          retestHits: [],
         },
       },
     });
-    vi.spyOn(reportsApi, 'fetchPublicRoiReport').mockResolvedValueOnce(zhReport);
+    vi.spyOn(reportsApi, 'fetchPublicRoiReport').mockResolvedValueOnce(zhSparse);
 
     render(<PublicRoiReportView token="tok_zh_valid_123456" />);
 
@@ -281,19 +423,16 @@ describe('PublicRoiReportView (#372 standalone unauthenticated share page)', () 
       '由 GeoMix 提供支持',
     );
     expect(screen.getByTestId('public-roi-print-btn').textContent).toContain('打印 / 保存 PDF');
-    expect(screen.getByTestId('public-roi-kpi-top1').textContent).toContain('Top-1 首推率');
-    expect(screen.getByTestId('public-roi-kpi-top1').textContent).toContain(
-      'Top-3 占比 62.0% · 均位 #1.9 · 顺位加权分 49.4',
-    );
+    expect(screen.getByTestId('public-roi-overview').textContent).toContain('首周基准');
     expect(screen.getByTestId('public-roi-engines').textContent).toContain('豆包');
-    expect(screen.getByTestId('public-roi-engines').textContent).toContain('顺位加权分（0–100）');
-    expect(screen.getByTestId('public-roi-engines').textContent).toContain(
-      '#1=100、#2=50、#3=33、正文提及无名次=15、未提及=0',
+    expect(screen.getByTestId('public-roi-distribution-collapsed').textContent).toContain(
+      '本周暂未对外发布，当前有 3 篇高分成稿待发布。',
     );
-    expect(screen.getByTestId('public-roi-near-miss').textContent).toContain(
-      'AI 点开未引用（Tier 1）',
+    expect(screen.queryByTestId('public-roi-channels')).toBeNull();
+    expect(screen.queryByTestId('public-roi-retests')).toBeNull();
+    expect(screen.getByTestId('public-roi-low-sample-hint').textContent).toContain(
+      '样本较少，仅供参考',
     );
-    expect(screen.getByTestId('public-roi-low-sample-hint').textContent).toContain('3× 采样');
   });
 
   it('displays whiteLabelOrg in header/footer/title and omits Powered by GeoMix when whiteLabelOrg is set', async () => {
@@ -315,7 +454,7 @@ describe('PublicRoiReportView (#372 standalone unauthenticated share page)', () 
     expect(document.body.textContent ?? '').not.toContain('Powered by GeoMix');
     expect(document.body.textContent ?? '').not.toContain('GeoMix');
     expect(document.title).toBe(
-      'AstraVault October 2026 GEO ROI Report - Northstar Digital Agency',
+      'AstraVault Weekly GEO Report (2026-10-08 - 2026-10-14) - Northstar Digital Agency',
     );
   });
 
@@ -333,7 +472,6 @@ describe('PublicRoiReportView (#372 standalone unauthenticated share page)', () 
     expect(errBox.textContent).not.toContain('该报告分享链接不存在或已失效');
     expect(errBox.textContent ?? '').not.toMatch(CJK_REGEX);
 
-    // 429 rate-limited state with working retry
     fetchSpy
       .mockRejectedValueOnce(
         new GatewayApiError(429, AUTH_ERROR.TOO_MANY_REQUESTS, '请求过于频繁，请稍后重试'),
@@ -352,16 +490,17 @@ describe('PublicRoiReportView (#372 standalone unauthenticated share page)', () 
 
   it('escapes XSS payloads strictly as text (zero injected script/img nodes)', async () => {
     const xssPayload = '<script>window.__xss=1</script><img src=x onerror=alert(1)>';
+    const base = makePublicReport();
     const xssReport = makePublicReport({
-      title: `ROI ${xssPayload}`,
+      title: `Weekly ${xssPayload}`,
       brandName: `Brand ${xssPayload}`,
       category: `Cat ${xssPayload}`,
       whiteLabelOrg: `Agency ${xssPayload}`,
       summary: {
-        ...makePublicReport().summary,
+        ...base.summary,
         channelRanking: [
           {
-            ...makePublicReport().summary.channelRanking[0]!,
+            ...base.summary.channelRanking[0]!,
             channel: `Channel ${xssPayload}`,
           },
         ],
@@ -401,14 +540,16 @@ describe('PublicRoiReportView (#372 standalone unauthenticated share page)', () 
     expect(headers.Authorization).toBeUndefined();
   });
 
-  it('uses Sonar Paper light theme tokens with zero hardcoded hex and preserves table pagination in @media print', async () => {
+  it('locks to Sonar Ink 2.0 dark theme tokens with dark @media print (keeping PR light), zero hardcoded hex, and table pagination', async () => {
     const css = readBundledGlobalsCss();
     const printBlock = extractCssAtRuleBlock(css, '@media print');
     expect(printBlock).not.toBeNull();
     if (!printBlock) return;
 
-    // 1. Unified Sonar Paper light tokens and zero hardcoded Slate/hex literals in @media print
+    // 1. Dark tokens for weekly report & light tokens preserved for PR kit, zero hardcoded hex
+    expect(printBlock).toContain('color-scheme: dark;');
     expect(printBlock).toContain('color-scheme: light;');
+    expect(printBlock).toContain('var(--gm-surface-0)');
     expect(printBlock).toContain('var(--gm-surface-1)');
     expect(printBlock).toContain('var(--gm-fg-1)');
     expect(printBlock).toContain('var(--gm-line-2)');
@@ -416,11 +557,6 @@ describe('PublicRoiReportView (#372 standalone unauthenticated share page)', () 
     expect(printBlock.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).toEqual([]);
 
     // 2. Multi-row table sections allow page breaks while thead repeats and tr/cards stay intact
-    const sectionRuleMatch = printBlock.match(
-      /\.gm-public-roi-report\s+\.gm-panel,\s*\.gm-public-roi-report\s+\.gm-roi-print-section,\s*\.gm-public-roi-report\s+\.gm-roi-print-card,\s*\.gm-pr-share-page\s+\.gm-panel\s*\{[^}]*\}/,
-    );
-    expect(sectionRuleMatch).not.toBeNull();
-    expect(sectionRuleMatch?.[0]).not.toContain('break-inside: avoid');
     expect(printBlock).toMatch(
       /\.gm-public-roi-report\s+\.gm-roi-print-table-section\s*\{[\s\S]*?break-inside:\s*auto;/,
     );
@@ -431,20 +567,16 @@ describe('PublicRoiReportView (#372 standalone unauthenticated share page)', () 
       /\.gm-public-roi-report\s+tr,\s*\.gm-pr-share-page\s+tr\s*\{[\s\S]*?break-inside:\s*avoid;/,
     );
 
-    // 3. Rendered DOM locks to Sonar Paper light (no in-page theme switcher) and preserves print layout classes
+    // 3. Rendered DOM locks to Sonar Ink 2.0 dark (no in-page theme switcher) and preserves print layout classes
     vi.spyOn(reportsApi, 'fetchPublicRoiReport').mockResolvedValueOnce(makePublicReport());
     render(<PublicRoiReportView token="tok_print_check_123456" />);
     await screen.findByTestId('public-roi-header');
 
-    expect(screen.getByTestId('public-roi-report-page').getAttribute('data-theme')).toBe('light');
+    expect(screen.getByTestId('public-roi-report-page').getAttribute('data-theme')).toBe('dark');
     expect(screen.queryByTestId('theme-mode-segmented')).toBeNull();
     expect(screen.getByTestId('public-roi-header').className).toContain('gm-roi-print-keep');
     expect(screen.getByTestId('public-roi-overview').className).toContain('gm-roi-print-keep');
-    for (const tableTestId of [
-      'public-roi-engines',
-      'public-roi-channels',
-      'public-roi-milestones',
-    ]) {
+    for (const tableTestId of ['public-roi-engines', 'public-roi-work']) {
       const el = screen.getByTestId(tableTestId);
       expect(el.className).toContain('gm-roi-print-table-section');
       expect(el.className).not.toContain('gm-roi-print-keep');

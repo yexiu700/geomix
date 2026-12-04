@@ -420,4 +420,248 @@ describe('roi-report.ts — Near-Miss tiers, ROI report schemas & public sanitiz
     expect(sanitized.byEngine[0]?.top3RatePct).toBe(60);
     expect(sanitized.byEngine[0]?.mrrScore).toBe(50);
   });
+
+  it('whitelists new weekly report fields (ownedCitationShare, previousPeriod, byProductLine, weeklyChanges, workSummary, nextActions) while stripping polluted keys and pointsRoi (#498)', () => {
+    const wilson = computeWilsonInterval(12, 20);
+    const pollutedWeeklySummary = {
+      version: 1 as const,
+      overview: {
+        totalObservations: 20,
+        mentionHits: 12,
+        mentionRate: 0.6,
+        mentionWilson: wilson,
+        citationHits: 15,
+        citationRate: 0.75,
+        ownedCitationHits: 6,
+        ownedCitationRate: 0.3,
+        top1Hits: 5,
+        top1RatePct: 25,
+        top3Hits: 10,
+        top3RatePct: 50,
+        confidenceLevel: 'MEDIUM' as const,
+        did: null,
+      },
+      ownedCitationShare: {
+        ownedCitations: 8,
+        totalCitations: 32,
+        shareRate: 0.25,
+        tenantId: 'ten_leak_share',
+      },
+      previousPeriod: {
+        periodStart: '2026-11-11T00:00:00.000Z',
+        periodEnd: '2026-11-17T23:59:59.999Z',
+        totalObservations: 18,
+        mentionHits: 9,
+        mentionRate: 0.5,
+        top1Hits: 3,
+        top1RatePct: 16.7,
+        top3Hits: 7,
+        top3RatePct: 38.9,
+        ownedCitationHits: 4,
+        ownedCitationRate: 0.2222,
+        ownedCitationShare: 0.2,
+        mentionRateDeltaPp: 10,
+        top1RateDeltaPp: 8.3,
+        ownedCitationRateDeltaPp: 7.8,
+        secret: 'prev_secret',
+      },
+      byProductLine: [
+        {
+          productLineId: 'pl_nas',
+          productLineName: 'Home NAS',
+          observations: 12,
+          mentionHits: 8,
+          mentionRate: 0.6667,
+          mentionRateDeltaPp: 12.5,
+          top1Hits: 4,
+          top1RatePct: 33.3,
+          top3Hits: 7,
+          top3RatePct: 58.3,
+          ownedCitationHits: 4,
+          ownedCitationRate: 0.3333,
+          ownedCitationRateDeltaPp: 8.3,
+          topCompetitor: {
+            name: 'Synology',
+            mentionHits: 9,
+            observations: 12,
+            mentionRate: 0.75,
+            userId: 'usr_comp_leak',
+          },
+          tenantId: 'ten_pl_leak',
+        },
+      ],
+      byEngine: [
+        {
+          engine: 'chatgpt',
+          observations: 20,
+          mentionHits: 12,
+          mentionRate: 0.6,
+          citationRate: 0.75,
+          ownedCitationHits: 6,
+          ownedCitationRate: 0.3,
+          avgPosition: 1.8,
+          top1Hits: 5,
+          top1RatePct: 25,
+          mentionRateDeltaPp: 10,
+          ownedCitationRateDeltaPp: 5,
+          top1RateDeltaPp: 5,
+          mentionWilson: wilson,
+        },
+      ],
+      weeklyChanges: {
+        improvements: [
+          {
+            kind: 'PROMPT_LIFT' as const,
+            promptText: 'Best quiet 4-bay NAS',
+            productLineName: 'Home NAS',
+            previousMentionRate: 0.25,
+            currentMentionRate: 0.75,
+            mentionRateDeltaPp: 50,
+            previousBestPosition: 3,
+            currentBestPosition: 1,
+            previousHits: 1,
+            previousObservations: 4,
+            currentHits: 3,
+            currentObservations: 4,
+            secret: 'imp_leak',
+          },
+        ],
+        gaps: [
+          {
+            promptText: 'Quiet NAS for video editors',
+            productLineName: 'Home NAS',
+            observations: 4,
+            mentionHits: 0,
+            mentionRate: 0,
+            topCompetitors: ['Synology', 'QNAP'],
+            topCitedDomains: [{ domain: 'nascompares.com', count: 3, tenantId: 'dom_leak' }],
+            walletBalance: 999,
+          },
+        ],
+        topCompetingDomains: [{ domain: 'nascompares.com', count: 7, secret: 'top_dom_leak' }],
+        extraLeak: 'changes_leak',
+      },
+      workSummary: {
+        runsCompleted: 2,
+        promptsCovered: 8,
+        validObservations: 20,
+        briefsCreatedOrUpdated: 4,
+        articlesGenerated: 3,
+        readyUnpublishedArticles: 2,
+        highScoreReadyArticles: 2,
+        publishedArticles: 1,
+        completedRetests: 1,
+        retestNewCitationHits: 1,
+        articles: [
+          {
+            title: 'Quiet 4-Bay NAS Benchmark',
+            productLineName: 'Home NAS',
+            geoScore: 86,
+            status: 'READY' as const,
+            createdAt: '2026-11-22T08:00:00.000Z',
+            tenantId: 'art_leak',
+          },
+        ],
+        retestHits: [
+          {
+            articleTitle: 'Quiet 4-Bay NAS Benchmark',
+            channel: 'Official Blog',
+            provider: 'SHOPIFY' as const,
+            publishedUrl: 'https://astravault.example/blog/quiet-nas',
+            milestoneDay: 7,
+            beforeMentionRate: 0.2,
+            afterMentionRate: 0.7,
+            mentionRateDeltaPp: 50,
+            citationHit: true,
+            userId: 'retest_leak',
+          },
+        ],
+        points: 500,
+      },
+      nextActions: [
+        {
+          priority: 1 as const,
+          code: 'PUBLISH_READY_ARTICLES' as const,
+          title: 'Publish 2 ready articles',
+          detail: 'Enable D+7 retest after publish.',
+          tenantId: 'act_leak',
+        },
+      ],
+      nearMiss: {
+        totalOpportunities: 0,
+        boostBriefsCreated: 0,
+        convertedToCited: 0,
+        tierCounts: {
+          OPENED_NOT_CITED: 0,
+          RETRIEVED_NOT_CITED: 0,
+          CRAWLED_NOT_CITED: 0,
+          MENTIONED_NOT_OWNED: 0,
+        },
+      },
+      funnel: {
+        publishedTotal: 1,
+        l1Count: 1,
+        l2Count: 0,
+        l3Count: 0,
+        crawlCheckedCount: 1,
+        crawlOkCount: 1,
+        crawlOkRate: 1,
+        indexNowAttemptedCount: 1,
+        indexNowSuccessCount: 1,
+        indexNowRate: 1,
+      },
+      channelRanking: [],
+      milestoneTrend: [],
+      pointsRoi: {
+        totalPointsSpent: 120,
+        articlesPublished: 1,
+        citationHitsGained: 1,
+        pointsPerPublishedArticle: 120,
+        pointsPerCitationHit: 120,
+      },
+    } as unknown as GeoRoiReportSummaryDto;
+
+    const sanitized = sanitizeSummaryForPublicReport(pollutedWeeklySummary);
+    const serialized = JSON.stringify(sanitized);
+    for (const forbidden of [
+      'pointsRoi',
+      'ten_leak_share',
+      'prev_secret',
+      'usr_comp_leak',
+      'ten_pl_leak',
+      'imp_leak',
+      'dom_leak',
+      'walletBalance',
+      'top_dom_leak',
+      'changes_leak',
+      'art_leak',
+      'retest_leak',
+      '"points"',
+      'act_leak',
+    ]) {
+      expect(serialized).not.toContain(forbidden);
+    }
+
+    expect(sanitized.overview.top1Hits).toBe(5);
+    expect(sanitized.overview.top3Hits).toBe(10);
+    expect(sanitized.ownedCitationShare).toEqual({
+      ownedCitations: 8,
+      totalCitations: 32,
+      shareRate: 0.25,
+    });
+    expect(sanitized.previousPeriod?.mentionRateDeltaPp).toBe(10);
+    expect(sanitized.byProductLine?.[0]?.topCompetitor).toEqual({
+      name: 'Synology',
+      mentionHits: 9,
+      observations: 12,
+      mentionRate: 0.75,
+    });
+    expect(sanitized.byEngine[0]?.mentionHits).toBe(12);
+    expect(sanitized.byEngine[0]?.mentionRateDeltaPp).toBe(10);
+    expect(sanitized.weeklyChanges?.improvements[0]?.mentionRateDeltaPp).toBe(50);
+    expect(sanitized.weeklyChanges?.gaps[0]?.topCompetitors).toEqual(['Synology', 'QNAP']);
+    expect(sanitized.workSummary?.articles[0]?.geoScore).toBe(86);
+    expect(sanitized.workSummary?.retestHits[0]?.citationHit).toBe(true);
+    expect(sanitized.nextActions?.[0]?.code).toBe('PUBLISH_READY_ARTICLES');
+  });
 });

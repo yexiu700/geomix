@@ -93,15 +93,20 @@ describe('theme helper & anti-FOUC init script (#464)', () => {
     expect(document.documentElement.style.colorScheme).toBe('light');
   });
 
-  it('forces light theme in THEME_INIT_SCRIPT on /share/* without mutating localStorage', () => {
+  it('forces dark theme on /share/report/* and light theme on /share/pr/* in THEME_INIT_SCRIPT without mutating localStorage (#498)', () => {
+    window.localStorage.setItem(THEME_STORAGE_KEY, 'light');
+    window.history.replaceState(null, '', '/share/report/tok_abc');
+    new Function(THEME_INIT_SCRIPT)();
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(document.documentElement.style.colorScheme).toBe('dark');
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+
     window.localStorage.setItem(THEME_STORAGE_KEY, 'dark');
-    for (const sharePath of ['/share/report/tok_abc', '/share/pr/tok_xyz']) {
-      window.history.replaceState(null, '', sharePath);
-      new Function(THEME_INIT_SCRIPT)();
-      expect(document.documentElement.dataset.theme).toBe('light');
-      expect(document.documentElement.style.colorScheme).toBe('light');
-      expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
-    }
+    window.history.replaceState(null, '', '/share/pr/tok_xyz');
+    new Function(THEME_INIT_SCRIPT)();
+    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(document.documentElement.style.colorScheme).toBe('light');
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
   });
 
   it('locks marketing layout root to data-theme="dark"', () => {

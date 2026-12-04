@@ -115,8 +115,34 @@ describe('ThemeProvider (#464)', () => {
     expect(document.documentElement.dataset.theme).toBe('light');
   });
 
-  it('locks resolvedTheme and DOM to light on /share/* routes even when stored preference is dark', () => {
+  it('locks resolvedTheme and DOM to dark on /share/report/* and light on /share/pr/* without mutating localStorage (#498)', () => {
     window.history.replaceState(null, '', '/share/report/tok_abc');
+    window.localStorage.setItem(THEME_STORAGE_KEY, 'light');
+
+    const { unmount } = render(
+      <ThemeProvider>
+        <Probe />
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByTestId('resolved').textContent).toBe('dark');
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(document.documentElement.style.colorScheme).toBe('dark');
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', { key: THEME_STORAGE_KEY, newValue: 'light' }),
+      );
+    });
+
+    expect(screen.getByTestId('resolved').textContent).toBe('dark');
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+
+    unmount();
+
+    window.history.replaceState(null, '', '/share/pr/tok_xyz');
     window.localStorage.setItem(THEME_STORAGE_KEY, 'dark');
 
     render(
@@ -128,16 +154,6 @@ describe('ThemeProvider (#464)', () => {
     expect(screen.getByTestId('resolved').textContent).toBe('light');
     expect(document.documentElement.dataset.theme).toBe('light');
     expect(document.documentElement.style.colorScheme).toBe('light');
-    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
-
-    act(() => {
-      window.dispatchEvent(
-        new StorageEvent('storage', { key: THEME_STORAGE_KEY, newValue: 'dark' }),
-      );
-    });
-
-    expect(screen.getByTestId('resolved').textContent).toBe('light');
-    expect(document.documentElement.dataset.theme).toBe('light');
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark');
   });
 });

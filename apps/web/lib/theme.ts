@@ -62,6 +62,17 @@ export function isShareRoutePath(pathname: string | null | undefined): boolean {
   return pathname === '/share' || pathname.startsWith('/share/');
 }
 
+export function isReportShareRoutePath(pathname: string | null | undefined): boolean {
+  if (!pathname) return false;
+  return pathname === '/share/report' || pathname.startsWith('/share/report/');
+}
+
+export function getForcedThemeForPath(pathname: string | null | undefined): ResolvedTheme | null {
+  if (isReportShareRoutePath(pathname)) return 'dark';
+  if (isShareRoutePath(pathname)) return 'light';
+  return null;
+}
+
 export function applyDocumentTheme(resolved: ResolvedTheme, doc?: Document | null): void {
   const targetDoc = doc ?? (typeof document !== 'undefined' ? document : null);
   if (!targetDoc) return;
@@ -75,4 +86,4 @@ export function applyDocumentTheme(resolved: ResolvedTheme, doc?: Document | nul
  * Synchronous pre-paint script injected into RootLayout <head> to prevent
  * first-frame CSS variable flash before React hydration completes.
  */
-export const THEME_INIT_SCRIPT = `(function(){try{var p=window.location&&window.location.pathname||'';var forceLight=/^\\/share(\\/|$)/.test(p);var t='dark';if(forceLight){t='light';}else{var k='${THEME_STORAGE_KEY}';var raw=window.localStorage.getItem(k);var pref=raw==='light'||raw==='dark'||raw==='system'?raw:'${DEFAULT_THEME_PREFERENCE}';var light=pref==='light'||(pref==='system'&&typeof window.matchMedia==='function'&&window.matchMedia('${SYSTEM_COLOR_SCHEME_QUERY}').matches);t=light?'light':'dark';}var el=document.documentElement;el.dataset.theme=t;el.style.colorScheme=t;}catch(_){}})();`;
+export const THEME_INIT_SCRIPT = `(function(){try{var p=window.location&&window.location.pathname||'';var forceDark=/^\\/share\\/report(\\/|$)/.test(p);var forceLight=!forceDark&&/^\\/share(\\/|$)/.test(p);var t='dark';if(forceDark){t='dark';}else if(forceLight){t='light';}else{var k='${THEME_STORAGE_KEY}';var raw=window.localStorage.getItem(k);var pref=raw==='light'||raw==='dark'||raw==='system'?raw:'${DEFAULT_THEME_PREFERENCE}';var light=pref==='light'||(pref==='system'&&typeof window.matchMedia==='function'&&window.matchMedia('${SYSTEM_COLOR_SCHEME_QUERY}').matches);t=light?'light':'dark';}var el=document.documentElement;el.dataset.theme=t;el.style.colorScheme=t;}catch(_){}})();`;

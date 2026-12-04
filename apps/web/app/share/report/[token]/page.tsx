@@ -3,8 +3,8 @@ import type { Metadata } from 'next';
 import { PublicRoiReportView } from '../../../../components/reports/public-roi-report-view';
 
 export const metadata: Metadata = {
-  title: `GEO ROI Report · ${SITE_NAME}`,
-  description: 'External read-only GEO ROI executive report.',
+  title: `Weekly GEO Report · ${SITE_NAME}`,
+  description: 'External read-only weekly GEO executive report.',
   robots: {
     index: false,
     follow: false,
