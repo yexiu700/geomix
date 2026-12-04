@@ -395,15 +395,22 @@ export function RunWorkspace({
             <h3 className="gm-run-ws-title">{run.name}</h3>
             <StatusPill kind="task" status={run.status} />
             {canRetryRun ? (
-              <Button
-                size="small"
-                type="primary"
-                data-testid="retry-all-failed-btn"
-                loading={retrying}
-                onClick={() => void onRetryFailed?.()}
-              >
-                重试全部失败项（{failedObservationsCount} 条 · 预估 {retryEstimatedPoints} 点）
-              </Button>
+              <>
+                <Button
+                  size="small"
+                  type="primary"
+                  data-testid="retry-all-failed-btn"
+                  title={`重试全部 ${failedObservationsCount} 条失败项（预估 ${retryEstimatedPoints} 点）`}
+                  aria-label={`重试全部 ${failedObservationsCount} 条失败项（预估 ${retryEstimatedPoints} 点）`}
+                  loading={retrying}
+                  onClick={() => void onRetryFailed?.()}
+                >
+                  重试失败
+                </Button>
+                <span className="gm-run-ws-meta-tag gm-num">
+                  失败 {failedObservationsCount} 条 · 预估 {retryEstimatedPoints} 点
+                </span>
+              </>
             ) : null}
           </div>
           <div className="gm-run-ws-meta-pills">
@@ -689,14 +696,19 @@ export function RunWorkspace({
                     {selectedErrorCode}）
                   </SignalPill>
                   {canRetryRun ? (
-                    <Button
-                      size="small"
-                      data-testid="retry-observation-btn"
-                      loading={retrying}
-                      onClick={() => void onRetryFailed?.({ observationIds: [selectedObs.id] })}
-                    >
-                      重试该条（预估 {run.unitPrice} 点）
-                    </Button>
+                    <>
+                      <Button
+                        size="small"
+                        data-testid="retry-observation-btn"
+                        title={`重试该条失败观测（预估 ${run.unitPrice} 点）`}
+                        aria-label={`重试该条失败观测（预估 ${run.unitPrice} 点）`}
+                        loading={retrying}
+                        onClick={() => void onRetryFailed?.({ observationIds: [selectedObs.id] })}
+                      >
+                        重试该条
+                      </Button>
+                      <span className="gm-run-ws-meta-tag gm-num">预估 {run.unitPrice} 点</span>
+                    </>
                   ) : null}
                 </div>
               ) : null}
