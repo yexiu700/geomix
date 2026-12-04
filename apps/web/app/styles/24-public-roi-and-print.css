@@ -1,7 +1,7 @@
-/* v2.2 Standalone public ROI report layout & print-to-PDF rules */
+/* Sonar Ink 2.0 Standalone public weekly GEO report layout & print-to-PDF rules */
 .gm-public-roi-report {
   min-height: 100vh;
-  background: var(--gm-bg-base);
+  background: var(--gm-surface-0);
   color: var(--gm-fg-1);
   box-sizing: border-box;
   overflow-x: hidden;
@@ -14,7 +14,7 @@
   overflow-x: auto;
 }
 
-/* --- /share/report/[token] (Sonar Ink 2.0 Public ROI Report) --- */
+/* --- /share/report/[token] (Sonar Ink 2.0 Dark Weekly GEO Report) --- */
 .gm-roi-public-page {
   padding: 28px 20px 64px;
 }
@@ -24,7 +24,7 @@
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
   min-width: 0;
 }
 
@@ -104,7 +104,10 @@
 
 .gm-roi-public-meta-badge {
   font-size: var(--gm-fs-xs);
-  color: var(--gm-fg-3);
+  color: var(--gm-fg-2);
+  background: var(--gm-surface-2);
+  padding: 2px 10px;
+  border-radius: 999px;
 }
 
 .gm-roi-public-title {
@@ -133,16 +136,26 @@
   color: var(--gm-fg-3);
 }
 
+.gm-roi-public-simulated-banner {
+  padding: 10px 14px;
+  border-radius: var(--gm-radius-sm);
+  background: color-mix(in srgb, var(--gm-warning) 10%, transparent);
+  color: var(--gm-warning);
+  font-size: var(--gm-fs-xs);
+  line-height: var(--gm-lh-xs);
+  font-weight: 500;
+}
+
 .gm-roi-public-section {
   padding: 20px 24px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
 }
 
 .gm-roi-public-section--spacious {
-  gap: 14px;
+  gap: 16px;
 }
 
 .gm-roi-public-section-head {
@@ -157,84 +170,185 @@
   margin: 0;
   font-size: var(--gm-fs-lg);
   line-height: var(--gm-lh-lg);
+  font-weight: 700;
+  color: var(--gm-fg-1);
+  box-shadow: inset 3px 0 0 var(--gm-phosphor);
+  padding-left: 10px;
+}
+
+.gm-roi-public-sub-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.gm-roi-public-sub-title {
+  margin: 0;
+  font-size: var(--gm-fs-md);
+  line-height: var(--gm-lh-md);
   font-weight: 600;
   color: var(--gm-fg-1);
 }
 
+.gm-roi-public-sub-col-title {
+  margin: 0 0 8px 0;
+  font-size: var(--gm-fs-sm);
+  line-height: var(--gm-lh-sm);
+  font-weight: 600;
+  color: var(--gm-fg-2);
+}
+
 .gm-roi-public-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
   gap: 12px;
   min-width: 0;
 }
 
 .gm-roi-public-kpi-card {
-  padding: 14px;
+  padding: 14px 16px;
   border-radius: var(--gm-radius-md);
   background: var(--gm-surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-width: 0;
 }
 
 .gm-roi-public-kpi-label {
   font-size: var(--gm-fs-xs);
-  color: var(--gm-fg-3);
+  color: var(--gm-fg-2);
 }
 
 .gm-roi-public-kpi-val {
-  font-size: var(--gm-fs-xl);
-  line-height: var(--gm-lh-xl);
+  font-size: var(--gm-fs-2xl);
+  line-height: var(--gm-lh-2xl);
   font-weight: 700;
   color: var(--gm-fg-1);
-  margin-top: 4px;
+}
+
+.gm-roi-public-kpi-val--accent {
+  color: var(--gm-phosphor);
 }
 
 .gm-roi-public-kpi-val--cited {
   color: var(--gm-sig-cited);
 }
 
-.gm-roi-public-kpi-val--danger {
-  color: var(--gm-danger);
-}
-
-.gm-roi-public-kpi-val--muted {
-  color: var(--gm-fg-2);
-}
-
 .gm-roi-public-kpi-sub {
   font-size: var(--gm-fs-xs);
   line-height: var(--gm-lh-xs);
   color: var(--gm-fg-2);
-  margin-top: 4px;
 }
 
-.gm-roi-public-kpi-sub--muted {
-  color: var(--gm-fg-3);
+.gm-roi-public-kpi-delta-row {
+  margin-top: auto;
+  padding-top: 2px;
 }
 
-.gm-roi-public-did-pill-row {
-  margin-top: 4px;
+.gm-roi-public-delivery-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 14px;
+  margin-top: 4px;
 }
 
-.gm-roi-public-did-empty {
-  font-size: var(--gm-fs-xs);
-  color: var(--gm-fg-3);
-  margin-top: 8px;
+.gm-roi-public-delivery-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.gm-roi-public-low-sample {
+.gm-roi-public-delivery-num {
+  font-size: var(--gm-fs-xl);
+  line-height: var(--gm-lh-xl);
+  font-weight: 700;
+  color: var(--gm-fg-1);
+}
+
+.gm-roi-public-delivery-num--lift {
+  color: var(--gm-sig-cited);
+}
+
+.gm-roi-public-delivery-lbl {
   font-size: var(--gm-fs-xs);
-  color: var(--gm-warning);
-  padding: 8px 12px;
+  color: var(--gm-fg-2);
+}
+
+.gm-roi-public-delta {
+  display: inline-block;
+  font-size: var(--gm-fs-xs);
+  line-height: var(--gm-lh-xs);
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.gm-roi-public-delta--up {
+  color: var(--gm-sig-cited);
+  background: var(--gm-sig-cited-soft);
+}
+
+.gm-roi-public-delta--down {
+  color: var(--gm-sig-competitor);
+  background: var(--gm-sig-competitor-soft);
+}
+
+.gm-roi-public-delta--muted {
+  color: var(--gm-fg-2);
+  background: var(--gm-tint-2);
+}
+
+.gm-roi-public-engine-chart {
+  display: block;
+  width: 100%;
   border-radius: var(--gm-radius-sm);
-  background: color-mix(in srgb, var(--gm-warning) 8%, transparent);
+  background: var(--gm-surface-2);
+}
+
+.gm-roi-public-chart-bg {
+  fill: var(--gm-surface-1);
+}
+
+.gm-roi-public-chart-track {
+  fill: var(--gm-surface-2);
+}
+
+.gm-roi-public-chart-bar-mention {
+  fill: var(--gm-phosphor);
+}
+
+.gm-roi-public-chart-bar-owned {
+  fill: var(--gm-sig-cited);
+}
+
+.gm-roi-public-chart-label {
+  fill: var(--gm-fg-1);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.gm-roi-public-chart-legend,
+.gm-roi-public-chart-val {
+  fill: var(--gm-fg-2);
+  font-size: 12px;
 }
 
 .gm-roi-public-empty {
   font-size: var(--gm-fs-sm);
   color: var(--gm-fg-3);
+}
+
+.gm-roi-public-status-line {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--gm-radius-sm);
+  background: var(--gm-surface-2);
+  color: var(--gm-fg-2);
+  font-size: var(--gm-fs-sm);
+  line-height: var(--gm-lh-sm);
 }
 
 .gm-roi-public-table {
@@ -244,14 +358,16 @@
 }
 
 .gm-roi-public-table thead tr {
+  background: var(--gm-surface-2);
   box-shadow: inset 0 -1px 0 var(--gm-line-2);
   text-align: left;
-  color: var(--gm-fg-3);
+  color: var(--gm-fg-2);
   font-size: var(--gm-fs-xs);
 }
 
 .gm-roi-public-table th {
-  padding: 8px 10px;
+  padding: 9px 10px;
+  font-weight: 600;
 }
 
 .gm-roi-public-table tbody tr {
@@ -260,10 +376,13 @@
 
 .gm-roi-public-table td {
   padding: 10px;
+  color: var(--gm-fg-1);
+  vertical-align: middle;
 }
 
 .gm-roi-public-num-col {
   text-align: right;
+  white-space: nowrap;
 }
 
 .gm-roi-public-td-primary {
@@ -279,27 +398,98 @@
   overflow-wrap: anywhere;
 }
 
-.gm-roi-public-two-col {
+.gm-roi-public-td-mono {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-2);
+  overflow-wrap: anywhere;
+}
+
+.gm-roi-public-comp-tag {
+  display: inline-block;
+  font-size: var(--gm-fs-xs);
+  font-weight: 600;
+  color: var(--gm-sig-competitor);
+  background: var(--gm-sig-competitor-soft);
+  padding: 1px 7px;
+  border-radius: var(--gm-radius-xs);
+}
+
+.gm-roi-public-dom-tag {
+  display: inline-block;
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-2);
+  background: var(--gm-surface-1);
+  padding: 1px 7px;
+  border-radius: var(--gm-radius-xs);
+}
+
+.gm-roi-public-changes-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 16px;
+  gap: 14px;
   min-width: 0;
+}
+
+.gm-roi-public-change-col {
+  padding: 14px;
+  border-radius: var(--gm-radius-md);
+  background: var(--gm-surface-2);
+  min-width: 0;
+}
+
+.gm-roi-public-change-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gm-roi-public-change-item {
+  padding-bottom: 10px;
+  box-shadow: inset 0 -1px 0 var(--gm-border-inner);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gm-roi-public-change-item:last-child {
+  padding-bottom: 0;
+  box-shadow: none;
+}
+
+.gm-roi-public-change-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.gm-roi-public-change-prompt {
+  font-size: var(--gm-fs-sm);
+  font-weight: 600;
+  color: var(--gm-fg-1);
+  overflow-wrap: anywhere;
+}
+
+.gm-roi-public-change-meta {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
 }
 
 .gm-roi-public-mini-grid-3 {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.gm-roi-public-mini-grid-2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
 }
 
 .gm-roi-public-mini-card {
-  padding: 10px;
+  padding: 12px 14px;
   border-radius: var(--gm-radius-sm);
   background: var(--gm-surface-2);
 }
@@ -307,7 +497,7 @@
 .gm-roi-public-mini-label {
   font-size: var(--gm-fs-xs);
   line-height: var(--gm-lh-xs);
-  color: var(--gm-fg-3);
+  color: var(--gm-fg-2);
 }
 
 .gm-roi-public-mini-val {
@@ -318,98 +508,116 @@
   margin-top: 2px;
 }
 
+.gm-roi-public-mini-val--lift {
+  color: var(--gm-sig-cited);
+}
+
 .gm-roi-public-mini-sub {
+  font-size: var(--gm-fs-xs);
+  line-height: var(--gm-lh-xs);
+  color: var(--gm-fg-3);
+  margin-top: 2px;
+}
+
+.gm-roi-public-action-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gm-roi-public-action-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--gm-radius-md);
+  background: var(--gm-surface-2);
+}
+
+.gm-roi-public-action-index {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--gm-phosphor);
+  color: var(--gm-on-phosphor);
+  font-size: var(--gm-fs-xs);
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.gm-roi-public-action-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.gm-roi-public-action-title {
+  font-size: var(--gm-fs-md);
+  font-weight: 700;
+  color: var(--gm-fg-1);
+  margin-bottom: 3px;
+}
+
+.gm-roi-public-action-detail {
+  font-size: var(--gm-fs-xs);
+  line-height: var(--gm-lh-sm);
+  color: var(--gm-fg-2);
+}
+
+.gm-roi-public-table-footnote {
+  margin: 6px 0 0 0;
   font-size: var(--gm-fs-xs);
   line-height: var(--gm-lh-xs);
   color: var(--gm-fg-3);
 }
 
-.gm-roi-public-tier-heading {
-  font-size: var(--gm-fs-xs);
-  color: var(--gm-fg-3);
-  margin-top: 2px;
-}
-
-.gm-roi-public-tier-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.gm-roi-public-tier-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: var(--gm-radius-sm);
-  background: var(--gm-surface-2);
-  font-size: var(--gm-fs-xs);
-}
-
-.gm-roi-public-tier-name {
-  color: var(--gm-fg-2);
-}
-
-.gm-roi-public-tier-val {
-  font-weight: 600;
-  color: var(--gm-fg-1);
-}
-
-.gm-roi-public-funnel-levels {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: var(--gm-fs-xs);
-}
-
-.gm-roi-public-funnel-level-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.gm-roi-public-funnel-level-label {
-  color: var(--gm-fg-3);
-}
-
-.gm-roi-public-funnel-level-val {
-  color: var(--gm-fg-1);
-  font-weight: 600;
-}
-
 .gm-roi-public-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 6px;
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-3);
+}
+
+.gm-roi-public-footer-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 4px 6px;
+}
+
+.gm-roi-public-low-sample {
   font-size: var(--gm-fs-xs);
-  color: var(--gm-fg-3);
-}
-
-.gm-roi-public-tooltip-th {
-  border-bottom: 1px dashed var(--gm-line-2);
-  cursor: help;
-}
-
-.gm-roi-public-table-footnote {
-  margin: 10px 0 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--gm-fg-3);
+  line-height: var(--gm-lh-xs);
+  color: var(--gm-fg-2);
 }
 
 @media print {
   @page {
     size: A4;
-    margin: 14mm;
+    margin: 12mm;
   }
 
-  html,
-  body,
-  .gm-public-roi-report,
+  html[data-theme='dark'],
+  html[data-theme='dark'] body,
+  .gm-public-roi-report {
+    color-scheme: dark;
+    background: var(--gm-surface-0) !important;
+    color: var(--gm-fg-1);
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  html[data-theme='light'],
+  html[data-theme='light'] body,
   .gm-pr-share-page {
     color-scheme: light;
     background: var(--gm-surface-1) !important;
@@ -429,6 +637,10 @@
     background: var(--gm-surface-1) !important;
     border: 1px solid var(--gm-line-2) !important;
     box-shadow: none !important;
+  }
+
+  .gm-public-roi-report .gm-roi-print-card {
+    background: var(--gm-surface-2) !important;
   }
 
   .gm-public-roi-report .gm-roi-print-card,

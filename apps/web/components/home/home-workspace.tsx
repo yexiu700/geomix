@@ -578,7 +578,7 @@ export function HomeWorkspace(): JSX.Element {
               },
               {
                 key: 'roi',
-                label: '月度报告',
+                label: 'GEO 周报',
                 testId: 'home-open-roi-report-btn',
                 onClick: () => setRoiModalOpen(true),
               },

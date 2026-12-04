@@ -29,9 +29,9 @@ function makeReport(overrides?: Partial<GeoRoiReportRecordDto>): GeoRoiReportRec
     brandId: 'brand_1',
     brandMarketId: 'bm_global_1',
     market: 'GLOBAL',
-    title: 'AstraVault October 2026 GEO ROI Report',
-    periodStart: '2026-10-01T00:00:00.000Z',
-    periodEnd: '2026-10-31T23:59:59.999Z',
+    title: 'AstraVault Weekly GEO Report (2026-10-08 - 2026-10-14)',
+    periodStart: '2026-10-08T00:00:00.000Z',
+    periodEnd: '2026-10-14T23:59:59.999Z',
     locale: 'en-US',
     whiteLabelOrg: 'Acme Growth Agency',
     summary: {
@@ -50,17 +50,52 @@ function makeReport(overrides?: Partial<GeoRoiReportRecordDto>): GeoRoiReportRec
           z: 1.96,
           confidenceLevel: 'HIGH',
         },
-        citationHits: 16,
-        citationRate: 0.4,
+        citationHits: 36,
+        citationRate: 0.9,
         ownedCitationHits: 10,
         ownedCitationRate: 0.25,
+        top1Hits: 16,
+        top1RatePct: 40,
+        top3Hits: 24,
+        top3RatePct: 60,
         confidenceLevel: 'HIGH',
-        did: {
-          treatmentDelta: 0.3,
-          controlDelta: 0.05,
-          netLift: 0.25,
-          direction: 'POSITIVE',
-        },
+        did: null,
+      },
+      ownedCitationShare: {
+        ownedCitations: 12,
+        totalCitations: 48,
+        shareRate: 0.25,
+      },
+      previousPeriod: {
+        periodStart: '2026-10-01T00:00:00.000Z',
+        periodEnd: '2026-10-07T23:59:59.999Z',
+        totalObservations: 35,
+        mentionHits: 20,
+        mentionRate: 0.5714,
+        ownedCitationHits: 7,
+        ownedCitationRate: 0.2,
+        ownedCitationShare: 0.18,
+        top1Hits: 12,
+        top1RatePct: 34.3,
+        top3Hits: 19,
+        top3RatePct: 54.3,
+        mentionRateDeltaPp: 12.9,
+        ownedCitationRateDeltaPp: 5.0,
+        top1RateDeltaPp: 5.7,
+      },
+      workSummary: {
+        runsCompleted: 4,
+        promptsCovered: 12,
+        validObservations: 40,
+        briefsCreatedOrUpdated: 6,
+        articlesGenerated: 5,
+        readyUnpublishedArticles: 2,
+        highScoreReadyArticles: 2,
+        publishedArticles: 3,
+        completedRetests: 2,
+        retestNewCitationHits: 2,
+        articles: [],
+        retestHits: [],
       },
       byEngine: [],
       nearMiss: {
@@ -75,29 +110,36 @@ function makeReport(overrides?: Partial<GeoRoiReportRecordDto>): GeoRoiReportRec
         },
       },
       funnel: {
-        publishedTotal: 8,
-        l1Count: 5,
-        l2Count: 2,
-        l3Count: 1,
-        crawlCheckedCount: 8,
-        crawlOkCount: 7,
-        crawlOkRate: 0.875,
-        indexNowAttemptedCount: 5,
-        indexNowSuccessCount: 4,
-        indexNowRate: 0.8,
+        publishedTotal: 3,
+        l1Count: 2,
+        l2Count: 1,
+        l3Count: 0,
+        crawlCheckedCount: 3,
+        crawlOkCount: 3,
+        crawlOkRate: 1,
+        indexNowAttemptedCount: 2,
+        indexNowSuccessCount: 2,
+        indexNowRate: 1,
       },
       channelRanking: [],
       milestoneTrend: [],
+      pointsRoi: {
+        totalPointsSpent: 480,
+        articlesPublished: 3,
+        citationHitsGained: 2,
+        pointsPerPublishedArticle: 160,
+        pointsPerCitationHit: 240,
+      },
     },
     shareActive: false,
     shareExpiresAt: null,
-    createdAt: '2026-11-01T02:00:00.000Z',
-    updatedAt: '2026-11-01T02:00:00.000Z',
+    createdAt: '2026-10-15T02:00:00.000Z',
+    updatedAt: '2026-10-15T02:00:00.000Z',
     ...overrides,
   };
 }
 
-describe('HomeRoiReportModal (#372)', () => {
+describe('HomeRoiReportModal — Weekly GEO Report (#498)', () => {
   beforeEach(() => {
     mockConfirm.mockReset();
     mockNotifySuccess.mockReset();
@@ -110,13 +152,13 @@ describe('HomeRoiReportModal (#372)', () => {
     vi.restoreAllMocks();
   });
 
-  it('loads reports, displays UTC calendar dates without +8h shift, validates date range, and generates a report', async () => {
+  it('defaults to 7-day weekly window, supports all 4 quick presets, validates date range, displays 4 weekly KPIs with real ratios/WoW, and hides points & jargon', async () => {
     const existing = makeReport();
     const created = makeReport({
       id: 'rep_2',
-      title: 'Q4 Executive ROI',
+      title: 'Q4 Weekly GEO Brief',
       periodStart: '2026-11-01T00:00:00.000Z',
-      periodEnd: '2026-11-24T23:59:59.999Z',
+      periodEnd: '2026-11-07T23:59:59.999Z',
       whiteLabelOrg: 'Northstar Partners',
     });
 
@@ -136,11 +178,64 @@ describe('HomeRoiReportModal (#372)', () => {
     );
 
     const detail = await screen.findByTestId('roi-report-detail-card');
-    // 2026-10-31T23:59:59.999Z MUST render as 2026-10-31, NOT 2026-11-01
-    expect(detail.textContent).toContain('2026-10-01 至 2026-10-31');
-    expect(detail.textContent).toContain('+25.0pp');
-    // Never render literal "0 点"
-    expect(document.body.textContent ?? '').not.toMatch(/(?:^|[^\d])0\s*点/);
+    // Default period is 7 calendar days (matches buildDefaultRoiPeriod)
+    const defaultWindow = reportsApi.buildDefaultRoiPeriod();
+    expect((screen.getByTestId('roi-report-period-start') as HTMLInputElement).value).toBe(
+      defaultWindow.periodStart,
+    );
+    expect((screen.getByTestId('roi-report-period-end') as HTMLInputElement).value).toBe(
+      defaultWindow.periodEnd,
+    );
+
+    // Quick preset buttons switch date inputs accurately
+    fireEvent.click(screen.getByTestId('roi-report-preset-last30'));
+    const last30 = reportsApi.buildRoiPeriodPreset('last30');
+    expect((screen.getByTestId('roi-report-period-start') as HTMLInputElement).value).toBe(
+      last30.periodStart,
+    );
+    fireEvent.click(screen.getByTestId('roi-report-preset-prevWeek'));
+    const prevWeek = reportsApi.buildRoiPeriodPreset('prevWeek');
+    expect((screen.getByTestId('roi-report-period-start') as HTMLInputElement).value).toBe(
+      prevWeek.periodStart,
+    );
+    expect((screen.getByTestId('roi-report-period-end') as HTMLInputElement).value).toBe(
+      prevWeek.periodEnd,
+    );
+    fireEvent.click(screen.getByTestId('roi-report-preset-last14'));
+    expect((screen.getByTestId('roi-report-period-start') as HTMLInputElement).value).toBe(
+      reportsApi.buildRoiPeriodPreset('last14').periodStart,
+    );
+    fireEvent.click(screen.getByTestId('roi-report-preset-last7'));
+    expect((screen.getByTestId('roi-report-period-start') as HTMLInputElement).value).toBe(
+      defaultWindow.periodStart,
+    );
+
+    // UTC calendar date formatting without +8h shift + 4 weekly KPIs with numerator/denominator + WoW
+    expect(detail.textContent).toContain('2026-10-08 至 2026-10-14');
+    expect(detail.textContent).toContain('70.0%');
+    expect(detail.textContent).toContain('28/40 观测');
+    expect(detail.textContent).toContain('较上周 +12.9 pp');
+    expect(detail.textContent).toContain('40.0%');
+    expect(detail.textContent).toContain('16/40 观测 · Top-3 占比 60.0%');
+    expect(detail.textContent).toContain('25.0%');
+    expect(detail.textContent).toContain('自有引文占比 25.0% (12/48)');
+    expect(screen.getByTestId('roi-report-kpi-delivery').textContent).toContain('新成稿');
+    expect(screen.getByTestId('roi-report-kpi-delivery').textContent).toContain('已发布');
+    expect(screen.getByTestId('roi-report-kpi-delivery').textContent).toContain('复测新命中');
+
+    // Globally hidden points & removed metrics/jargon
+    const modalText = document.body.textContent ?? '';
+    expect(modalText).not.toContain('480');
+    expect(modalText).not.toContain('消耗点数');
+    expect(modalText).not.toContain('单篇成本');
+    expect(modalText).not.toContain('总引用率');
+    expect(modalText).not.toContain('Wilson');
+    expect(modalText).not.toContain('可信区间');
+    expect(modalText).not.toContain('顺位加权分');
+    expect(modalText).not.toContain('MRR');
+    expect(modalText).not.toContain('候补机会');
+    expect(modalText).not.toContain('真实提升');
+    expect(modalText).not.toContain('高置信');
 
     // Invalid date range shows inline error without hitting API
     fireEvent.change(screen.getByTestId('roi-report-period-start'), {
@@ -160,7 +255,7 @@ describe('HomeRoiReportModal (#372)', () => {
       target: { value: '2026-11-01' },
     });
     fireEvent.change(screen.getByTestId('roi-report-period-end'), {
-      target: { value: '2026-11-24' },
+      target: { value: '2026-11-07' },
     });
     fireEvent.change(screen.getByTestId('roi-report-locale'), {
       target: { value: 'en-US' },
@@ -169,7 +264,7 @@ describe('HomeRoiReportModal (#372)', () => {
       target: { value: 'Northstar Partners' },
     });
     fireEvent.change(screen.getByTestId('roi-report-title'), {
-      target: { value: 'Q4 Executive ROI' },
+      target: { value: 'Q4 Weekly GEO Brief' },
     });
     fireEvent.click(screen.getByTestId('roi-report-generate-btn'));
 
@@ -177,27 +272,27 @@ describe('HomeRoiReportModal (#372)', () => {
       expect(createSpy).toHaveBeenCalledWith('brand_1', {
         market: 'GLOBAL',
         periodStart: '2026-11-01',
-        periodEnd: '2026-11-24',
+        periodEnd: '2026-11-07',
         locale: 'en-US',
         whiteLabelOrg: 'Northstar Partners',
-        title: 'Q4 Executive ROI',
+        title: 'Q4 Weekly GEO Brief',
       });
     });
 
     expect(invalidateSpy).toHaveBeenCalledWith('roi-reports');
     expect(screen.getByTestId('roi-report-item-rep_2')).toBeTruthy();
-    expect(mockNotifySuccess).toHaveBeenCalledWith('月度 GEO ROI 报告已生成');
+    expect(mockNotifySuccess).toHaveBeenCalledWith('GEO 周报已生成');
   });
 
   it('downloads standalone HTML via triggerBlobDownload, prints PDF, creates/copies share link, and revokes via useUxFeedback().confirm', async () => {
     const existing = makeReport();
     vi.spyOn(reportsApi, 'fetchGeoRoiReports').mockResolvedValueOnce({ items: [existing] });
 
-    const htmlPayload = '<!DOCTYPE html><html><body>ROI</body></html>';
+    const htmlPayload = '<!DOCTYPE html><html><body>Weekly GEO Report</body></html>';
     const exportSpy = vi.spyOn(reportsApi, 'exportGeoRoiReportHtml').mockResolvedValue({
       blob: new Blob([htmlPayload], { type: 'text/html; charset=utf-8' }),
       html: htmlPayload,
-      filename: 'astravault-roi-2026-10.html',
+      filename: 'astravault-weekly-2026-10.html',
       mime: 'text/html; charset=utf-8',
     });
     const downloadSpy = vi.spyOn(uxFoundation, 'triggerBlobDownload').mockReturnValue(true);
@@ -236,7 +331,7 @@ describe('HomeRoiReportModal (#372)', () => {
       expect(exportSpy).toHaveBeenCalledWith('rep_1');
       expect(downloadSpy).toHaveBeenCalledWith(
         expect.objectContaining({
-          filename: 'astravault-roi-2026-10.html',
+          filename: 'astravault-weekly-2026-10.html',
           mime: 'text/html; charset=utf-8',
         }),
       );
@@ -313,43 +408,33 @@ describe('HomeRoiReportModal (#372)', () => {
     expect(screen.getByTestId('roi-report-share-active-notice')).toBeTruthy();
   });
 
-  it('guards non-finite counters (NaN / Infinity) without ever rendering literal NaN or Infinity in modal DOM', async () => {
+  it('renders legacy v1 snapshot cleanly with 首周基准 and guards NaN/Infinity without ever rendering literal NaN or Infinity', async () => {
     const base = makeReport();
-    const corrupted = makeReport({
-      id: 'rep_nonfinite',
-      title: 'Stress Report',
+    const corruptedLegacy = makeReport({
+      id: 'rep_legacy_nonfinite',
+      title: 'Legacy Stress Report',
       summary: {
         ...base.summary,
+        previousPeriod: undefined,
+        ownedCitationShare: undefined,
+        workSummary: undefined,
         overview: {
           ...base.summary.overview,
+          totalObservations: Number.NaN,
+          mentionHits: Number.NaN,
           mentionRate: Number.NaN,
-          mentionWilson: {
-            ...base.summary.overview.mentionWilson,
-            lower: Number.NaN,
-            upper: Number.POSITIVE_INFINITY,
-            trials: Number.NaN,
-          },
-          did: {
-            treatmentDelta: Number.NaN,
-            controlDelta: Number.NEGATIVE_INFINITY,
-            netLift: Number.NaN,
-            direction: 'NEUTRAL',
-          },
-        },
-        nearMiss: {
-          ...base.summary.nearMiss,
-          convertedToCited: Number.NaN,
-          totalOpportunities: Number.NEGATIVE_INFINITY,
-          boostBriefsCreated: Number.POSITIVE_INFINITY,
+          ownedCitationHits: Number.POSITIVE_INFINITY,
+          ownedCitationRate: Number.POSITIVE_INFINITY,
+          top1Hits: undefined,
+          top1RatePct: undefined,
         },
         funnel: {
           ...base.summary.funnel,
           publishedTotal: Number.NaN,
-          crawlOkRate: Number.POSITIVE_INFINITY,
         },
       },
     });
-    vi.spyOn(reportsApi, 'fetchGeoRoiReports').mockResolvedValueOnce({ items: [corrupted] });
+    vi.spyOn(reportsApi, 'fetchGeoRoiReports').mockResolvedValueOnce({ items: [corruptedLegacy] });
 
     render(
       <HomeRoiReportModal
@@ -366,10 +451,8 @@ describe('HomeRoiReportModal (#372)', () => {
     const modalText = document.body.textContent ?? '';
     expect(modalText).not.toContain('NaN');
     expect(modalText).not.toContain('Infinity');
-    expect(detail.textContent).toContain('n=—');
-    expect(detail.textContent).toContain('— / —');
-    expect(detail.textContent).toContain('已建补强卡 — 张');
-    expect(detail.textContent).toContain('— 篇');
+    expect(detail.textContent).toContain('首周基准');
+    expect(detail.textContent).toContain('—/— 观测');
   });
 
   it('Tier 5 regression: clears cached plaintext share URL on modal close/reopen and resets in-flight generating lock on brandId/market switch', async () => {
@@ -430,11 +513,9 @@ describe('HomeRoiReportModal (#372)', () => {
 
     await screen.findByTestId('roi-report-detail-card');
 
-    // (a) Generate one-time plaintext share link, then close and reopen on same brand/market
     fireEvent.click(screen.getByTestId('roi-report-share-btn'));
     expect(await screen.findByTestId('roi-report-share-url')).toBeTruthy();
 
-    // Also start an in-flight HTML export before closing
     fireEvent.click(screen.getByTestId('roi-report-download-html-btn'));
 
     rerender(
@@ -448,7 +529,6 @@ describe('HomeRoiReportModal (#372)', () => {
       />,
     );
 
-    // Resolve stale export while modal is closed -> MUST NOT trigger download
     resolvePendingExport({
       filename: 'stale.html',
       mime: 'text/html; charset=utf-8',
@@ -458,7 +538,6 @@ describe('HomeRoiReportModal (#372)', () => {
     await Promise.resolve();
     expect(downloadSpy).not.toHaveBeenCalled();
 
-    // Reopen on same brand/market -> plaintext URL MUST be cleared and active notice shown
     rerender(
       <HomeRoiReportModal
         open
@@ -477,7 +556,6 @@ describe('HomeRoiReportModal (#372)', () => {
     expect(screen.queryByTestId('roi-report-share-box')).toBeNull();
     expect(screen.queryByTestId('roi-report-share-url')).toBeNull();
 
-    // (b) Start createGeoRoiReport on brand_1, switch to brand_2 while pending -> button MUST NOT stay disabled
     fireEvent.click(screen.getByTestId('roi-report-generate-btn'));
     expect((screen.getByTestId('roi-report-generate-btn') as HTMLButtonElement).disabled).toBe(
       true,
@@ -494,7 +572,6 @@ describe('HomeRoiReportModal (#372)', () => {
       />,
     );
 
-    // Resolve stale brand_1 create after switching to brand_2
     resolvePendingCreate(makeReport({ id: 'rep_stale_brand1' }));
 
     await waitFor(() => {
@@ -506,9 +583,23 @@ describe('HomeRoiReportModal (#372)', () => {
     expect(screen.queryByTestId('roi-report-item-rep_stale_brand1')).toBeNull();
   });
 
-  it('closes via window Escape shortcut even when focus is outside modal wrap (#410)', async () => {
+  it('closes via window Escape shortcut and shows simulated badge + <20 low-sample note when applicable', async () => {
+    const base = makeReport();
+    const simulatedLowSample = makeReport({
+      summary: {
+        ...base.summary,
+        overview: {
+          ...base.summary.overview,
+          totalObservations: 12,
+          mentionHits: 6,
+          mentionRate: 0.5,
+          simulatedObservations: 8,
+          hasSimulatedObservations: true,
+        },
+      },
+    });
     vi.spyOn(reportsApi, 'fetchGeoRoiReports').mockResolvedValueOnce({
-      items: [makeReport()],
+      items: [simulatedLowSample],
     });
     const onClose = vi.fn();
 
@@ -523,68 +614,13 @@ describe('HomeRoiReportModal (#372)', () => {
       />,
     );
 
-    await screen.findByTestId('home-roi-report-modal');
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it('shows simulated collector badge when summary.overview.hasSimulatedObservations is true (#418)', async () => {
-    const base = makeReport();
-    const simulatedReport = makeReport({
-      summary: {
-        ...base.summary,
-        overview: {
-          ...base.summary.overview,
-          simulatedObservations: 8,
-          hasSimulatedObservations: true,
-        },
-      },
-    });
-    vi.spyOn(reportsApi, 'fetchGeoRoiReports').mockResolvedValueOnce({
-      items: [simulatedReport],
-    });
-
-    render(
-      <HomeRoiReportModal
-        open
-        brandId="brand_1"
-        brandName="AstraVault"
-        market="GLOBAL"
-        readOnly={false}
-        onClose={vi.fn()}
-      />,
-    );
-
     const badge = await screen.findByTestId('roi-simulated-badge');
     expect(badge.textContent).toContain('含模拟采集数据');
-  });
-
-  it('uses plain-language Chinese copy and Defect #3 tooltip without DiD/Wilson/Near-Miss/白标 jargon (#463)', async () => {
-    vi.spyOn(reportsApi, 'fetchGeoRoiReports').mockResolvedValueOnce({
-      items: [makeReport()],
-    });
-
-    render(
-      <HomeRoiReportModal
-        open
-        brandId="brand_1"
-        brandName="AstraVault"
-        market="GLOBAL"
-        readOnly={false}
-        onClose={vi.fn()}
-      />,
+    expect(screen.getByTestId('roi-report-detail-card').textContent).toContain(
+      '样本较少，仅供参考',
     );
 
-    const detail = await screen.findByTestId('roi-report-detail-card');
-    const modalText = document.body.textContent ?? '';
-    expect(modalText).toContain('汇总提及趋势、真实提升幅度、高潜页面转化与渠道效果（免费导出）。');
-    expect(modalText).toContain('报告署名');
-    expect(detail.textContent).toContain('真实提升');
-    expect(detail.textContent).toContain('可信区间');
-    expect(detail.textContent).toContain('候补机会转化');
-    expect(modalText).not.toContain('Wilson 95%');
-    expect(modalText).not.toContain('DiD 净增益');
-    expect(modalText).not.toContain('Near-Miss');
-    expect(modalText).not.toContain('白标机构名称');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

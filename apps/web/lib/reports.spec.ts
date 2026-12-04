@@ -5,6 +5,7 @@ import * as api from './api';
 import { GatewayApiError } from './envelope';
 import {
   buildDefaultRoiPeriod,
+  buildRoiPeriodPreset,
   createGeoRoiReport,
   createGeoRoiReportShare,
   exportGeoRoiReportHtml,
@@ -212,8 +213,22 @@ describe('lib/reports v2.2 ROI report client & helpers', () => {
     expect(formatUtcDateTime('2026-11-01T08:05:00.000Z')).toBe('2026-11-01 08:05 UTC');
     expect(formatUtcDateTime(undefined, '-')).toBe('-');
 
-    const period = buildDefaultRoiPeriod(new Date('2026-11-24T23:30:00.000Z'));
+    // 2026-11-24 is a Tuesday -> prevWeek is Mon 2026-11-16 ~ Sun 2026-11-22
+    const refDate = new Date('2026-11-24T23:30:00.000Z');
+    const period = buildDefaultRoiPeriod(refDate);
     expect(period).toEqual({
+      periodStart: '2026-11-18',
+      periodEnd: '2026-11-24',
+    });
+    expect(buildRoiPeriodPreset('prevWeek', refDate)).toEqual({
+      periodStart: '2026-11-16',
+      periodEnd: '2026-11-22',
+    });
+    expect(buildRoiPeriodPreset('last14', refDate)).toEqual({
+      periodStart: '2026-11-11',
+      periodEnd: '2026-11-24',
+    });
+    expect(buildRoiPeriodPreset('last30', refDate)).toEqual({
       periodStart: '2026-10-26',
       periodEnd: '2026-11-24',
     });

@@ -1,14 +1,11 @@
 'use client';
 
 import {
-  MRR_SCORE_TOOLTIP_ZH,
   SUPPORTED_LOCALES,
   SUPPORTED_LOCALE_CODES,
   UX_GLOSSARY_TOOLTIPS,
   UX_TERMS,
   formatShanghaiDateTime,
-  type ConfidenceLevel,
-  type DidDirection,
   type GeoMarket,
   type GeoRoiReportRecordDto,
   type SupportedLocale,
@@ -19,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GatewayApiError } from '../../lib/envelope';
 import {
   buildDefaultRoiPeriod,
+  buildRoiPeriodPreset,
   createGeoRoiReport,
   createGeoRoiReportShare,
   exportGeoRoiReportHtml,
@@ -28,6 +26,7 @@ import {
   resolveShareAbsoluteUrl,
   revokeGeoRoiReportShare,
   type GeoRoiReportShareCreatedDto,
+  type RoiPeriodPreset,
 } from '../../lib/reports';
 import { copyTextToClipboard } from '../../lib/studio';
 import { invalidateFreshness } from '../../lib/tab-freshness';
@@ -60,31 +59,12 @@ const REPORT_LOCALE_OPTIONS: ReadonlyArray<{ value: SupportedLocale; label: stri
     };
   });
 
-const CONFIDENCE_LABELS_ZH: Record<ConfidenceLevel, string> = {
-  HIGH: '高置信',
-  MEDIUM: '中置信',
-  LOW: '低置信',
-  INSUFFICIENT: '样本不足',
-};
-
-const CONFIDENCE_TONE: Record<ConfidenceLevel, StatusTone> = {
-  HIGH: 'success',
-  MEDIUM: 'active',
-  LOW: 'warning',
-  INSUFFICIENT: 'neutral',
-};
-
-const DID_DIRECTION_LABELS_ZH: Record<DidDirection, string> = {
-  POSITIVE: '正向净增益',
-  NEGATIVE: '负向变化',
-  NEUTRAL: '无显著净差',
-};
-
-const DID_DIRECTION_TONE: Record<DidDirection, StatusTone> = {
-  POSITIVE: 'success',
-  NEGATIVE: 'danger',
-  NEUTRAL: 'neutral',
-};
+const PERIOD_PRESETS: ReadonlyArray<{ key: RoiPeriodPreset; label: string }> = [
+  { key: 'last7', label: '近 7 天' },
+  { key: 'prevWeek', label: '上自然周' },
+  { key: 'last14', label: '近 14 天' },
+  { key: 'last30', label: '近 30 天' },
+];
 
 function isAbortError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
@@ -99,18 +79,32 @@ function formatErrorMessage(err: unknown, fallback: string): string {
 
 function formatRatioPct(value: number | null | undefined): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
-  return `${(value * 100).toFixed(1)}%`;
+  const clamped = Math.min(1, Math.max(0, value));
+  return `${(clamped * 100).toFixed(1)}%`;
 }
 
-function formatRatioPp(value: number | null | undefined): string {
+function formatPct100(value: number | null | undefined): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
-  const pp = value * 100;
-  return `${pp > 0 ? '+' : ''}${pp.toFixed(1)}pp`;
+  const clamped = Math.min(100, Math.max(0, value));
+  return `${clamped.toFixed(1)}%`;
 }
 
 function formatSafeCount(value: number | null | undefined): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
-  return String(Math.round(value));
+  return String(Math.max(0, Math.round(value)));
+}
+
+function resolveDeltaBadge(deltaPp: number | null | undefined): {
+  tone: StatusTone;
+  label: string;
+} {
+  if (typeof deltaPp !== 'number' || !Number.isFinite(deltaPp)) {
+    return { tone: 'neutral', label: '首周基准' };
+  }
+  const rounded = Math.round(Math.min(100, Math.max(-100, deltaPp)) * 10) / 10;
+  const sign = rounded > 0 ? '+' : '';
+  const tone: StatusTone = rounded > 0 ? 'success' : rounded < 0 ? 'danger' : 'neutral';
+  return { tone, label: `较上周 ${sign}${rounded.toFixed(1)} pp` };
 }
 
 export function HomeRoiReportModal({
@@ -125,6 +119,7 @@ export function HomeRoiReportModal({
   const defaultPeriod = useMemo(() => buildDefaultRoiPeriod(), []);
   const defaultLocale: SupportedLocale = market === 'GLOBAL' ? 'en-US' : 'zh-CN';
 
+  const [activePreset, setActivePreset] = useState<RoiPeriodPreset | null>('last7');
   const [periodStart, setPeriodStart] = useState(defaultPeriod.periodStart);
   const [periodEnd, setPeriodEnd] = useState(defaultPeriod.periodEnd);
   const [locale, setLocale] = useState<SupportedLocale>(defaultLocale);
@@ -153,6 +148,7 @@ export function HomeRoiReportModal({
     seqRef.current += 1;
     listCtrlRef.current?.abort();
     const nextPeriod = buildDefaultRoiPeriod();
+    setActivePreset('last7');
     setPeriodStart(nextPeriod.periodStart);
     setPeriodEnd(nextPeriod.periodEnd);
     setLocale(market === 'GLOBAL' ? 'en-US' : 'zh-CN');
@@ -188,7 +184,7 @@ export function HomeRoiReportModal({
       });
     } catch (err) {
       if (ctrl.signal.aborted || isAbortError(err) || seq !== seqRef.current) return;
-      setLoadError(formatErrorMessage(err, '加载已生成 ROI 报告失败'));
+      setLoadError(formatErrorMessage(err, '加载已生成周报失败'));
     } finally {
       if (!ctrl.signal.aborted && seq === seqRef.current) {
         setLoading(false);
@@ -219,6 +215,14 @@ export function HomeRoiReportModal({
     () => reports.find((item) => item.id === selectedReportId) ?? reports[0] ?? null,
     [reports, selectedReportId],
   );
+
+  const handleSelectPreset = (preset: RoiPeriodPreset) => {
+    const next = buildRoiPeriodPreset(preset);
+    setActivePreset(preset);
+    setPeriodStart(next.periodStart);
+    setPeriodEnd(next.periodEnd);
+    setFormError(null);
+  };
 
   const handleGenerate = async () => {
     if (readOnly || generating) return;
@@ -259,10 +263,10 @@ export function HomeRoiReportModal({
       setSelectedReportId(created.id);
       setTitle('');
       invalidateFreshness('roi-reports');
-      feedback.notifySuccess('月度 GEO ROI 报告已生成');
+      feedback.notifySuccess('GEO 周报已生成');
     } catch (err) {
       if (seq !== seqRef.current) return;
-      const msg = formatErrorMessage(err, '生成月度 GEO ROI 报告失败');
+      const msg = formatErrorMessage(err, '生成 GEO 周报失败');
       setFormError(msg);
       feedback.notifyError(msg);
     } finally {
@@ -423,6 +427,66 @@ export function HomeRoiReportModal({
   const selectedShare = selectedReport ? (cachedShares[selectedReport.id] ?? null) : null;
   const selectedShareUrl = selectedShare ? resolveShareAbsoluteUrl(selectedShare) : null;
 
+  const selectedPreview = useMemo(() => {
+    if (!selectedReport) return null;
+    const ov = selectedReport.summary.overview;
+    const prev = selectedReport.summary.previousPeriod;
+    const ownedShare = selectedReport.summary.ownedCitationShare;
+    const work = selectedReport.summary.workSummary;
+
+    const totalObs =
+      typeof ov.totalObservations === 'number' && Number.isFinite(ov.totalObservations)
+        ? Math.max(0, Math.round(ov.totalObservations))
+        : null;
+    const mentionHits =
+      typeof ov.mentionHits === 'number' && Number.isFinite(ov.mentionHits)
+        ? Math.max(0, Math.round(ov.mentionHits))
+        : null;
+    const ownedHits =
+      typeof ov.ownedCitationHits === 'number' && Number.isFinite(ov.ownedCitationHits)
+        ? Math.max(0, Math.round(ov.ownedCitationHits))
+        : null;
+    const top1Hits =
+      typeof ov.top1Hits === 'number' && Number.isFinite(ov.top1Hits)
+        ? Math.max(0, Math.round(ov.top1Hits))
+        : typeof ov.top1RatePct === 'number' &&
+            Number.isFinite(ov.top1RatePct) &&
+            totalObs !== null &&
+            totalObs > 0
+          ? Math.round((Math.min(100, Math.max(0, ov.top1RatePct)) / 100) * totalObs)
+          : null;
+
+    const publishedTotal = work
+      ? work.publishedArticles
+      : selectedReport.summary.funnel.publishedTotal;
+    const retestHits = work
+      ? work.retestNewCitationHits
+      : selectedReport.summary.channelRanking.reduce(
+          (acc, ch) =>
+            acc +
+            (typeof ch.citationHitCount === 'number' && Number.isFinite(ch.citationHitCount)
+              ? Math.max(0, Math.round(ch.citationHitCount))
+              : 0),
+          0,
+        );
+
+    return {
+      ov,
+      prev,
+      ownedShare,
+      work,
+      totalObs,
+      mentionHits,
+      ownedHits,
+      top1Hits,
+      publishedTotal,
+      retestHits,
+      mentionDelta: resolveDeltaBadge(prev?.mentionRateDeltaPp),
+      top1Delta: resolveDeltaBadge(prev?.top1RateDeltaPp),
+      ownedDelta: resolveDeltaBadge(prev?.ownedCitationRateDeltaPp),
+    };
+  }, [selectedReport]);
+
   return (
     <Modal
       open={open}
@@ -434,7 +498,7 @@ export function HomeRoiReportModal({
       styles={{ body: { overflowX: 'hidden', maxHeight: '72vh', overflowY: 'auto' } }}
       title={
         <div className="gm-roi-modal-title">
-          <span>月度报告</span>
+          <span>GEO 周报</span>
           <span className="gm-home-chip">
             {brandName} · {market === 'GLOBAL' ? '海外' : '国内'}
           </span>
@@ -442,14 +506,30 @@ export function HomeRoiReportModal({
       }
     >
       <div ref={bodyRef} className="gm-roi-modal-body" data-testid="home-roi-report-modal">
-        {/* 1. Create New Report Form */}
+        {/* 1. Create New Weekly Report Form */}
         <section className="gm-roi-card" data-testid="roi-report-create-form">
           <div className="gm-roi-card-head">
-            <strong className="gm-roi-section-title">新建报告</strong>
+            <strong className="gm-roi-section-title">新建周报</strong>
             <Explain
-              text="汇总提及趋势、真实提升幅度、高潜页面转化与渠道效果（免费导出）。"
-              label="新建报告说明"
+              text="默认统计近 7 天核心大盘、较上周变化、产线与引擎拆解及本周工作产出，支持一键导出暗黑版 HTML 与对外分享。"
+              label="新建周报说明"
             />
+          </div>
+
+          <div className="gm-roi-preset-bar" role="group" aria-label="周期快捷选项">
+            {PERIOD_PRESETS.map((preset) => (
+              <Button
+                key={preset.key}
+                size="small"
+                autoInsertSpace={false}
+                data-testid={`roi-report-preset-${preset.key}`}
+                className={activePreset === preset.key ? 'gm-roi-preset-btn--active' : undefined}
+                disabled={readOnly || generating}
+                onClick={() => handleSelectPreset(preset.key)}
+              >
+                {preset.label}
+              </Button>
+            ))}
           </div>
 
           <div className="gm-roi-grid-3">
@@ -461,7 +541,10 @@ export function HomeRoiReportModal({
                 data-testid="roi-report-period-start"
                 className="gm-roi-date-input"
                 value={periodStart}
-                onChange={(e) => setPeriodStart(e.target.value)}
+                onChange={(e) => {
+                  setActivePreset(null);
+                  setPeriodStart(e.target.value);
+                }}
                 disabled={readOnly || generating}
               />
             </label>
@@ -474,7 +557,10 @@ export function HomeRoiReportModal({
                 data-testid="roi-report-period-end"
                 className="gm-roi-date-input"
                 value={periodEnd}
-                onChange={(e) => setPeriodEnd(e.target.value)}
+                onChange={(e) => {
+                  setActivePreset(null);
+                  setPeriodEnd(e.target.value);
+                }}
                 disabled={readOnly || generating}
               />
             </label>
@@ -521,7 +607,7 @@ export function HomeRoiReportModal({
                 aria-label="自定义报告标题"
                 data-testid="roi-report-title"
                 maxLength={120}
-                placeholder="留空则按品牌、语言与周期自动命名"
+                placeholder="留空则按品牌、语言与周期自动命名（默认 GEO 周报）"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 disabled={readOnly || generating}
@@ -538,9 +624,9 @@ export function HomeRoiReportModal({
               text={
                 readOnly
                   ? '当前为只读状态，仅可浏览或下载已有报告。'
-                  : '生成后将冻结当前周期汇总快照，支持随时导出与署名分享。'
+                  : '生成后将冻结当期汇总快照与上一同等周期环比，不额外消耗模型额度。'
               }
-              label="报告说明"
+              label="周报说明"
             />
             <Button
               type="primary"
@@ -556,7 +642,7 @@ export function HomeRoiReportModal({
         </section>
 
         {/* 2. Saved Reports History & Selected Preview */}
-        <section className="gm-roi-section" aria-label="历史报告">
+        <section className="gm-roi-section" aria-label="历史周报">
           <div className="gm-roi-card-head">
             <strong className="gm-roi-section-title">历史报告（{reports.length}）</strong>
             <Button
@@ -576,8 +662,8 @@ export function HomeRoiReportModal({
           ) : reports.length === 0 ? (
             <EmptyState
               size="compact"
-              title="暂无已生成的月度 GEO ROI 报告"
-              description="选择统计时间窗口与报告语言，点击上方「生成月度 GEO ROI 报告」即可创建首份可验证复盘报告。"
+              title="暂无已生成的 GEO 周报"
+              description="选择统计周期与报告语言，点击上方「生成报告」即可创建首份周度汇报。"
             />
           ) : (
             <>
@@ -585,6 +671,9 @@ export function HomeRoiReportModal({
               <div className="gm-roi-list" data-testid="roi-report-list">
                 {reports.map((report) => {
                   const isSelected = selectedReport?.id === report.id;
+                  const delta = resolveDeltaBadge(
+                    report.summary.previousPeriod?.mentionRateDeltaPp,
+                  );
                   return (
                     <div
                       key={report.id}
@@ -624,20 +713,19 @@ export function HomeRoiReportModal({
 
                       <div className="gm-roi-item-right">
                         <span className="gm-num gm-roi-item-rate">
-                          提及率 {formatRatioPct(report.summary.overview.mentionRate)}
+                          提及率 {formatRatioPct(report.summary.overview.mentionRate)} (
+                          {formatSafeCount(report.summary.overview.mentionHits)}/
+                          {formatSafeCount(report.summary.overview.totalObservations)})
                         </span>
-                        <StatusBadge
-                          tone={CONFIDENCE_TONE[report.summary.overview.confidenceLevel]}
-                          label={CONFIDENCE_LABELS_ZH[report.summary.overview.confidenceLevel]}
-                        />
+                        <StatusBadge tone={delta.tone} label={delta.label} />
                       </div>
                     </div>
                   );
                 })}
               </div>
 
-              {/* Selected report KPI preview & actions */}
-              {selectedReport ? (
+              {/* Selected report 4-KPI weekly preview & actions */}
+              {selectedReport && selectedPreview ? (
                 <div className="gm-roi-detail-card" data-testid="roi-report-detail-card">
                   <div className="gm-roi-card-head">
                     <div className="gm-roi-detail-heading">
@@ -705,116 +793,108 @@ export function HomeRoiReportModal({
                     </div>
                   </div>
 
-                  {/* Summary 4 KPI tiles */}
+                  {/* Weekly 4 KPI tiles (zero points, zero Wilson/MRR/Near-Miss Tier) */}
                   <div className="gm-roi-kpi-grid">
                     <div className="gm-roi-kpi-tile">
-                      <div className="gm-roi-kpi-label">
-                        品牌提及率{' '}
-                        <Explain
-                          text={UX_GLOSSARY_TOOLTIPS.confidenceInterval}
-                          label="可信区间说明"
+                      <div className="gm-roi-kpi-label">AI 提及率</div>
+                      <div className="gm-num gm-roi-kpi-value gm-roi-kpi-value--accent">
+                        {formatRatioPct(selectedPreview.ov.mentionRate)}
+                      </div>
+                      <div className="gm-num gm-roi-kpi-sub">
+                        {formatSafeCount(selectedPreview.mentionHits)}/
+                        {formatSafeCount(selectedPreview.totalObs)} 观测
+                      </div>
+                      <div className="gm-roi-kpi-badge">
+                        <StatusBadge
+                          tone={selectedPreview.mentionDelta.tone}
+                          label={selectedPreview.mentionDelta.label}
                         />
                       </div>
+                    </div>
+
+                    <div className="gm-roi-kpi-tile" data-testid="roi-report-kpi-top1">
+                      <div className="gm-roi-kpi-label">Top-1 首推率</div>
                       <div className="gm-num gm-roi-kpi-value">
-                        {formatRatioPct(selectedReport.summary.overview.mentionRate)}
+                        {selectedPreview.totalObs !== null &&
+                        selectedPreview.totalObs > 0 &&
+                        typeof selectedPreview.ov.top1RatePct === 'number'
+                          ? formatPct100(selectedPreview.ov.top1RatePct)
+                          : '—'}
                       </div>
                       <div className="gm-num gm-roi-kpi-sub">
-                        {UX_TERMS.confidenceInterval} [
-                        {formatRatioPct(selectedReport.summary.overview.mentionWilson.lower)},{' '}
-                        {formatRatioPct(selectedReport.summary.overview.mentionWilson.upper)}] · n=
-                        {formatSafeCount(selectedReport.summary.overview.mentionWilson.trials)}
+                        {selectedPreview.totalObs !== null &&
+                        selectedPreview.totalObs > 0 &&
+                        selectedPreview.top1Hits !== null
+                          ? `${formatSafeCount(selectedPreview.top1Hits)}/${formatSafeCount(selectedPreview.totalObs)} 观测${
+                              typeof selectedPreview.ov.top3RatePct === 'number'
+                                ? ` · Top-3 占比 ${formatPct100(selectedPreview.ov.top3RatePct)}`
+                                : ''
+                            }`
+                          : '暂无有效观测'}
                       </div>
-                    </div>
-
-                    {typeof selectedReport.summary.overview.top1RatePct === 'number' ? (
-                      <div className="gm-roi-kpi-tile" data-testid="roi-report-kpi-top1">
-                        <div className="gm-roi-kpi-label">
-                          Top-1 首推率{' '}
-                          <Explain text={MRR_SCORE_TOOLTIP_ZH} label="顺位加权分口径" />
-                        </div>
-                        <div className="gm-num gm-roi-kpi-value">
-                          {selectedReport.summary.overview.totalObservations > 0
-                            ? `${selectedReport.summary.overview.top1RatePct.toFixed(1)}%`
-                            : '—'}
-                        </div>
-                        <div className="gm-num gm-roi-kpi-sub">
-                          {selectedReport.summary.overview.totalObservations > 0
-                            ? `Top-3 占比 ${
-                                typeof selectedReport.summary.overview.top3RatePct === 'number'
-                                  ? `${selectedReport.summary.overview.top3RatePct.toFixed(1)}%`
-                                  : '—'
-                              } · 均位 ${
-                                typeof selectedReport.summary.overview.avgPosition === 'number'
-                                  ? `#${selectedReport.summary.overview.avgPosition.toFixed(1)}`
-                                  : '—'
-                              }${
-                                typeof selectedReport.summary.overview.mrrScore === 'number'
-                                  ? ` · 顺位分 ${selectedReport.summary.overview.mrrScore.toFixed(1)}`
-                                  : ''
-                              }`
-                            : '暂无有效观测'}
-                        </div>
-                      </div>
-                    ) : null}
-
-                    <div className="gm-roi-kpi-tile">
-                      <div className="gm-roi-kpi-label">
-                        {UX_TERMS.netLift}{' '}
-                        <Explain text={UX_GLOSSARY_TOOLTIPS.netLift} label="真实提升说明" />
-                      </div>
-                      {selectedReport.summary.overview.did ? (
-                        <>
-                          <div
-                            className={`gm-num gm-roi-kpi-value gm-roi-kpi-value--${selectedReport.summary.overview.did.direction.toLowerCase()}`}
-                          >
-                            {formatRatioPp(selectedReport.summary.overview.did.netLift)}
-                          </div>
-                          <div className="gm-roi-kpi-badge">
-                            <StatusBadge
-                              tone={
-                                DID_DIRECTION_TONE[selectedReport.summary.overview.did.direction]
-                              }
-                              label={
-                                DID_DIRECTION_LABELS_ZH[
-                                  selectedReport.summary.overview.did.direction
-                                ]
-                              }
-                            />
-                          </div>
-                        </>
-                      ) : (
-                        <div className="gm-roi-kpi-empty">暂未启用对照组复测</div>
-                      )}
-                    </div>
-
-                    <div className="gm-roi-kpi-tile">
-                      <div className="gm-roi-kpi-label">
-                        {UX_TERMS.nearMissOpportunity}转化{' '}
-                        <Explain
-                          text={UX_GLOSSARY_TOOLTIPS.nearMissOpportunity}
-                          label="候补机会说明"
+                      <div className="gm-roi-kpi-badge">
+                        <StatusBadge
+                          tone={selectedPreview.top1Delta.tone}
+                          label={selectedPreview.top1Delta.label}
                         />
                       </div>
-                      <div className="gm-num gm-roi-kpi-value">
-                        {formatSafeCount(selectedReport.summary.nearMiss.convertedToCited)} /{' '}
-                        {formatSafeCount(selectedReport.summary.nearMiss.totalOpportunities)}
-                      </div>
-                      <div className="gm-num gm-roi-kpi-sub">
-                        已建补强卡{' '}
-                        {formatSafeCount(selectedReport.summary.nearMiss.boostBriefsCreated)} 张
-                      </div>
                     </div>
 
                     <div className="gm-roi-kpi-tile">
-                      <div className="gm-roi-kpi-label">分发与可抓取漏斗</div>
-                      <div className="gm-num gm-roi-kpi-value">
-                        {formatSafeCount(selectedReport.summary.funnel.publishedTotal)} 篇
+                      <div className="gm-roi-kpi-label">官网引用率</div>
+                      <div className="gm-num gm-roi-kpi-value gm-roi-kpi-value--lift">
+                        {formatRatioPct(selectedPreview.ov.ownedCitationRate)}
                       </div>
                       <div className="gm-num gm-roi-kpi-sub">
-                        可抓取率 {formatRatioPct(selectedReport.summary.funnel.crawlOkRate)}
+                        {formatSafeCount(selectedPreview.ownedHits)}/
+                        {formatSafeCount(selectedPreview.totalObs)} 观测
+                        {selectedPreview.ownedShare &&
+                        selectedPreview.ownedShare.totalCitations > 0 &&
+                        selectedPreview.ownedShare.shareRate !== null
+                          ? ` · 自有引文占比 ${formatRatioPct(selectedPreview.ownedShare.shareRate)} (${formatSafeCount(selectedPreview.ownedShare.ownedCitations)}/${formatSafeCount(selectedPreview.ownedShare.totalCitations)})`
+                          : ''}
+                      </div>
+                      <div className="gm-roi-kpi-badge">
+                        <StatusBadge
+                          tone={selectedPreview.ownedDelta.tone}
+                          label={selectedPreview.ownedDelta.label}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="gm-roi-kpi-tile" data-testid="roi-report-kpi-delivery">
+                      <div className="gm-roi-kpi-label">本周内容交付</div>
+                      <div className="gm-roi-delivery-row">
+                        {selectedPreview.work ? (
+                          <div className="gm-roi-delivery-item">
+                            <span className="gm-num gm-roi-delivery-num">
+                              {formatSafeCount(selectedPreview.work.articlesGenerated)}
+                            </span>
+                            <span className="gm-roi-delivery-lbl">新成稿</span>
+                          </div>
+                        ) : null}
+                        <div className="gm-roi-delivery-item">
+                          <span className="gm-num gm-roi-delivery-num">
+                            {formatSafeCount(selectedPreview.publishedTotal)}
+                          </span>
+                          <span className="gm-roi-delivery-lbl">已发布</span>
+                        </div>
+                        <div className="gm-roi-delivery-item">
+                          <span className="gm-num gm-roi-delivery-num gm-roi-delivery-num--lift">
+                            {formatSafeCount(selectedPreview.retestHits)}
+                          </span>
+                          <span className="gm-roi-delivery-lbl">复测新命中</span>
+                        </div>
                       </div>
                     </div>
                   </div>
+
+                  {selectedPreview.totalObs !== null && selectedPreview.totalObs < 20 ? (
+                    <div className="gm-roi-low-sample-note">
+                      注：本周有效观测不足 20 次（共 {selectedPreview.totalObs}{' '}
+                      次），样本较少，仅供参考。
+                    </div>
+                  ) : null}
 
                   {/* Share URL banner */}
                   {selectedShare && selectedShareUrl ? (

@@ -129,21 +129,165 @@ export const createNearMissBoostBriefSchema = z.object({
 });
 export type CreateNearMissBoostBriefInput = z.infer<typeof createNearMissBoostBriefSchema>;
 
-// ==================== Monthly GEO ROI Report Contracts ====================
+// ==================== Weekly / Period GEO Report Contracts ====================
 
 export const DEFAULT_ROI_REPORT_SHARE_TTL_DAYS = 30 as const;
 
 export type GeoRoiReportEngineMetric = {
   engine: VisibilityEngineKey | string;
   observations: number;
+  mentionHits?: number;
   mentionRate: number;
   citationRate: number;
+  ownedCitationHits?: number;
   ownedCitationRate: number;
   avgPosition: number | null;
+  top1Hits?: number;
   top1RatePct?: number;
   top3RatePct?: number;
   mrrScore?: number;
+  mentionRateDeltaPp?: number | null;
+  ownedCitationRateDeltaPp?: number | null;
+  top1RateDeltaPp?: number | null;
   mentionWilson: WilsonInterval;
+};
+
+export type GeoRoiReportOwnedCitationShare = {
+  ownedCitations: number;
+  totalCitations: number;
+  shareRate: number | null;
+};
+
+export type GeoRoiReportPreviousPeriodSummary = {
+  periodStart: string;
+  periodEnd: string;
+  totalObservations: number;
+  mentionHits: number;
+  mentionRate: number;
+  top1Hits: number;
+  top1RatePct: number;
+  top3Hits: number;
+  top3RatePct: number;
+  ownedCitationHits: number;
+  ownedCitationRate: number;
+  ownedCitationShare: number | null;
+  mentionRateDeltaPp: number | null;
+  top1RateDeltaPp: number | null;
+  ownedCitationRateDeltaPp: number | null;
+};
+
+export type GeoRoiReportTopCompetitor = {
+  name: string;
+  mentionHits: number;
+  observations: number;
+  mentionRate: number;
+};
+
+export type GeoRoiReportProductLineMetric = {
+  productLineId: string | null;
+  productLineName: string;
+  observations: number;
+  mentionHits: number;
+  mentionRate: number;
+  mentionRateDeltaPp: number | null;
+  top1Hits: number;
+  top1RatePct: number;
+  top3Hits: number;
+  top3RatePct: number;
+  ownedCitationHits: number;
+  ownedCitationRate: number;
+  ownedCitationRateDeltaPp: number | null;
+  topCompetitor: GeoRoiReportTopCompetitor | null;
+};
+
+export type GeoRoiReportImprovementKind = 'PROMPT_LIFT' | 'POSITION_UP' | 'RETEST_CITED';
+
+export type GeoRoiReportImprovementItem = {
+  kind: GeoRoiReportImprovementKind;
+  promptText: string;
+  productLineName?: string | null;
+  publishedUrl?: string | null;
+  previousMentionRate: number | null;
+  currentMentionRate: number | null;
+  mentionRateDeltaPp: number | null;
+  previousBestPosition: number | null;
+  currentBestPosition: number | null;
+  previousHits?: number;
+  previousObservations?: number;
+  currentHits?: number;
+  currentObservations?: number;
+};
+
+export type GeoRoiReportDomainCount = {
+  domain: string;
+  count: number;
+};
+
+export type GeoRoiReportGapItem = {
+  promptText: string;
+  productLineName?: string | null;
+  observations: number;
+  mentionHits: number;
+  mentionRate: number;
+  topCompetitors: string[];
+  topCitedDomains: GeoRoiReportDomainCount[];
+};
+
+export type GeoRoiReportWeeklyChanges = {
+  improvements: GeoRoiReportImprovementItem[];
+  gaps: GeoRoiReportGapItem[];
+  topCompetingDomains: GeoRoiReportDomainCount[];
+};
+
+export type GeoRoiReportArticleStatus = 'DRAFT' | 'READY' | 'PUBLISHED';
+
+export type GeoRoiReportArticleItem = {
+  title: string;
+  productLineName: string | null;
+  geoScore: number;
+  status: GeoRoiReportArticleStatus;
+  createdAt: string;
+};
+
+export type GeoRoiReportRetestHitItem = {
+  articleTitle: string | null;
+  channel: string;
+  provider?: ChannelProvider | null;
+  publishedUrl: string;
+  milestoneDay: number;
+  beforeMentionRate: number | null;
+  afterMentionRate: number | null;
+  mentionRateDeltaPp: number | null;
+  citationHit: boolean;
+};
+
+export type GeoRoiReportWorkSummary = {
+  runsCompleted: number;
+  promptsCovered: number;
+  validObservations: number;
+  briefsCreatedOrUpdated: number;
+  articlesGenerated: number;
+  readyUnpublishedArticles: number;
+  highScoreReadyArticles: number;
+  publishedArticles: number;
+  completedRetests: number;
+  retestNewCitationHits: number;
+  articles: GeoRoiReportArticleItem[];
+  retestHits: GeoRoiReportRetestHitItem[];
+};
+
+export type GeoRoiReportNextActionCode =
+  | 'PUBLISH_READY_ARTICLES'
+  | 'BOOST_OWNED_CITATIONS'
+  | 'ATTACK_WEAK_LINE_OR_GAPS'
+  | 'EXPAND_MONITORING_SAMPLE'
+  | 'GENERATE_FIRST_ARTICLES';
+
+export type GeoRoiReportNextAction = {
+  priority: 1 | 2 | 3;
+  code: GeoRoiReportNextActionCode;
+  title: string;
+  detail: string;
 };
 
 export type GeoRoiReportFunnelSummary = {
@@ -208,7 +352,9 @@ export type GeoRoiReportSummaryDto = {
     ownedCitationHits: number;
     ownedCitationRate: number;
     avgPosition?: number | null;
+    top1Hits?: number;
     top1RatePct?: number;
+    top3Hits?: number;
     top3RatePct?: number;
     mrrScore?: number;
     confidenceLevel: ConfidenceLevel;
@@ -216,7 +362,13 @@ export type GeoRoiReportSummaryDto = {
     simulatedObservations?: number;
     hasSimulatedObservations?: boolean;
   };
+  ownedCitationShare?: GeoRoiReportOwnedCitationShare;
+  previousPeriod?: GeoRoiReportPreviousPeriodSummary;
+  byProductLine?: GeoRoiReportProductLineMetric[];
   byEngine: GeoRoiReportEngineMetric[];
+  weeklyChanges?: GeoRoiReportWeeklyChanges;
+  workSummary?: GeoRoiReportWorkSummary;
+  nextActions?: GeoRoiReportNextAction[];
   nearMiss: GeoRoiReportNearMissSummary;
   funnel: GeoRoiReportFunnelSummary;
   channelRanking: GeoRoiReportChannelRank[];
@@ -370,6 +522,147 @@ function pickFunnel(funnel: GeoRoiReportFunnelSummary): GeoRoiReportFunnelSummar
   };
 }
 
+function pickOwnedCitationShare(
+  share: GeoRoiReportOwnedCitationShare,
+): GeoRoiReportOwnedCitationShare {
+  return {
+    ownedCitations: share.ownedCitations,
+    totalCitations: share.totalCitations,
+    shareRate: share.shareRate,
+  };
+}
+
+function pickPreviousPeriod(
+  prev: GeoRoiReportPreviousPeriodSummary,
+): GeoRoiReportPreviousPeriodSummary {
+  return {
+    periodStart: prev.periodStart,
+    periodEnd: prev.periodEnd,
+    totalObservations: prev.totalObservations,
+    mentionHits: prev.mentionHits,
+    mentionRate: prev.mentionRate,
+    top1Hits: prev.top1Hits,
+    top1RatePct: prev.top1RatePct,
+    top3Hits: prev.top3Hits,
+    top3RatePct: prev.top3RatePct,
+    ownedCitationHits: prev.ownedCitationHits,
+    ownedCitationRate: prev.ownedCitationRate,
+    ownedCitationShare: prev.ownedCitationShare,
+    mentionRateDeltaPp: prev.mentionRateDeltaPp,
+    top1RateDeltaPp: prev.top1RateDeltaPp,
+    ownedCitationRateDeltaPp: prev.ownedCitationRateDeltaPp,
+  };
+}
+
+function pickProductLineMetric(item: GeoRoiReportProductLineMetric): GeoRoiReportProductLineMetric {
+  return {
+    productLineId: item.productLineId ?? null,
+    productLineName: item.productLineName,
+    observations: item.observations,
+    mentionHits: item.mentionHits,
+    mentionRate: item.mentionRate,
+    mentionRateDeltaPp: item.mentionRateDeltaPp,
+    top1Hits: item.top1Hits,
+    top1RatePct: item.top1RatePct,
+    top3Hits: item.top3Hits,
+    top3RatePct: item.top3RatePct,
+    ownedCitationHits: item.ownedCitationHits,
+    ownedCitationRate: item.ownedCitationRate,
+    ownedCitationRateDeltaPp: item.ownedCitationRateDeltaPp,
+    topCompetitor: item.topCompetitor
+      ? {
+          name: item.topCompetitor.name,
+          mentionHits: item.topCompetitor.mentionHits,
+          observations: item.topCompetitor.observations,
+          mentionRate: item.topCompetitor.mentionRate,
+        }
+      : null,
+  };
+}
+
+function pickDomainCount(item: GeoRoiReportDomainCount): GeoRoiReportDomainCount {
+  return {
+    domain: item.domain,
+    count: item.count,
+  };
+}
+
+function pickWeeklyChanges(changes: GeoRoiReportWeeklyChanges): GeoRoiReportWeeklyChanges {
+  return {
+    improvements: changes.improvements.map((item) => ({
+      kind: item.kind,
+      promptText: item.promptText,
+      ...(item.productLineName !== undefined ? { productLineName: item.productLineName } : {}),
+      ...(item.publishedUrl !== undefined ? { publishedUrl: item.publishedUrl } : {}),
+      previousMentionRate: item.previousMentionRate,
+      currentMentionRate: item.currentMentionRate,
+      mentionRateDeltaPp: item.mentionRateDeltaPp,
+      previousBestPosition: item.previousBestPosition,
+      currentBestPosition: item.currentBestPosition,
+      ...(item.previousHits !== undefined ? { previousHits: item.previousHits } : {}),
+      ...(item.previousObservations !== undefined
+        ? { previousObservations: item.previousObservations }
+        : {}),
+      ...(item.currentHits !== undefined ? { currentHits: item.currentHits } : {}),
+      ...(item.currentObservations !== undefined
+        ? { currentObservations: item.currentObservations }
+        : {}),
+    })),
+    gaps: changes.gaps.map((item) => ({
+      promptText: item.promptText,
+      ...(item.productLineName !== undefined ? { productLineName: item.productLineName } : {}),
+      observations: item.observations,
+      mentionHits: item.mentionHits,
+      mentionRate: item.mentionRate,
+      topCompetitors: item.topCompetitors.map((c) => String(c)),
+      topCitedDomains: item.topCitedDomains.map(pickDomainCount),
+    })),
+    topCompetingDomains: changes.topCompetingDomains.map(pickDomainCount),
+  };
+}
+
+function pickWorkSummary(work: GeoRoiReportWorkSummary): GeoRoiReportWorkSummary {
+  return {
+    runsCompleted: work.runsCompleted,
+    promptsCovered: work.promptsCovered,
+    validObservations: work.validObservations,
+    briefsCreatedOrUpdated: work.briefsCreatedOrUpdated,
+    articlesGenerated: work.articlesGenerated,
+    readyUnpublishedArticles: work.readyUnpublishedArticles,
+    highScoreReadyArticles: work.highScoreReadyArticles,
+    publishedArticles: work.publishedArticles,
+    completedRetests: work.completedRetests,
+    retestNewCitationHits: work.retestNewCitationHits,
+    articles: work.articles.map((art) => ({
+      title: art.title,
+      productLineName: art.productLineName ?? null,
+      geoScore: art.geoScore,
+      status: art.status,
+      createdAt: art.createdAt,
+    })),
+    retestHits: work.retestHits.map((hit) => ({
+      articleTitle: hit.articleTitle ?? null,
+      channel: hit.channel,
+      ...(hit.provider !== undefined ? { provider: hit.provider } : {}),
+      publishedUrl: hit.publishedUrl,
+      milestoneDay: hit.milestoneDay,
+      beforeMentionRate: hit.beforeMentionRate,
+      afterMentionRate: hit.afterMentionRate,
+      mentionRateDeltaPp: hit.mentionRateDeltaPp,
+      citationHit: hit.citationHit,
+    })),
+  };
+}
+
+function pickNextAction(action: GeoRoiReportNextAction): GeoRoiReportNextAction {
+  return {
+    priority: action.priority,
+    code: action.code,
+    title: action.title,
+    detail: action.detail,
+  };
+}
+
 /**
  * 公开只读分享脱敏：严格剔除 pointsRoi 及任何未白名单字段（含全部嵌套对象深层白名单）。
  */
@@ -390,28 +683,66 @@ export function sanitizeSummaryForPublicReport(
       ...(summary.overview.avgPosition !== undefined
         ? { avgPosition: summary.overview.avgPosition }
         : {}),
+      ...(summary.overview.top1Hits !== undefined ? { top1Hits: summary.overview.top1Hits } : {}),
       ...(summary.overview.top1RatePct !== undefined
         ? { top1RatePct: summary.overview.top1RatePct }
         : {}),
+      ...(summary.overview.top3Hits !== undefined ? { top3Hits: summary.overview.top3Hits } : {}),
       ...(summary.overview.top3RatePct !== undefined
         ? { top3RatePct: summary.overview.top3RatePct }
         : {}),
       ...(summary.overview.mrrScore !== undefined ? { mrrScore: summary.overview.mrrScore } : {}),
       confidenceLevel: summary.overview.confidenceLevel,
       did: summary.overview.did ? pickDid(summary.overview.did) : null,
+      ...(summary.overview.simulatedObservations !== undefined
+        ? { simulatedObservations: summary.overview.simulatedObservations }
+        : {}),
+      ...(summary.overview.hasSimulatedObservations !== undefined
+        ? { hasSimulatedObservations: summary.overview.hasSimulatedObservations }
+        : {}),
     },
+    ...(summary.ownedCitationShare !== undefined
+      ? { ownedCitationShare: pickOwnedCitationShare(summary.ownedCitationShare) }
+      : {}),
+    ...(summary.previousPeriod !== undefined
+      ? { previousPeriod: pickPreviousPeriod(summary.previousPeriod) }
+      : {}),
+    ...(summary.byProductLine !== undefined
+      ? { byProductLine: summary.byProductLine.map(pickProductLineMetric) }
+      : {}),
     byEngine: summary.byEngine.map((item) => ({
       engine: item.engine,
       observations: item.observations,
+      ...(item.mentionHits !== undefined ? { mentionHits: item.mentionHits } : {}),
       mentionRate: item.mentionRate,
       citationRate: item.citationRate,
+      ...(item.ownedCitationHits !== undefined
+        ? { ownedCitationHits: item.ownedCitationHits }
+        : {}),
       ownedCitationRate: item.ownedCitationRate,
       avgPosition: item.avgPosition,
+      ...(item.top1Hits !== undefined ? { top1Hits: item.top1Hits } : {}),
       ...(item.top1RatePct !== undefined ? { top1RatePct: item.top1RatePct } : {}),
       ...(item.top3RatePct !== undefined ? { top3RatePct: item.top3RatePct } : {}),
       ...(item.mrrScore !== undefined ? { mrrScore: item.mrrScore } : {}),
+      ...(item.mentionRateDeltaPp !== undefined
+        ? { mentionRateDeltaPp: item.mentionRateDeltaPp }
+        : {}),
+      ...(item.ownedCitationRateDeltaPp !== undefined
+        ? { ownedCitationRateDeltaPp: item.ownedCitationRateDeltaPp }
+        : {}),
+      ...(item.top1RateDeltaPp !== undefined ? { top1RateDeltaPp: item.top1RateDeltaPp } : {}),
       mentionWilson: pickWilsonInterval(item.mentionWilson),
     })),
+    ...(summary.weeklyChanges !== undefined
+      ? { weeklyChanges: pickWeeklyChanges(summary.weeklyChanges) }
+      : {}),
+    ...(summary.workSummary !== undefined
+      ? { workSummary: pickWorkSummary(summary.workSummary) }
+      : {}),
+    ...(summary.nextActions !== undefined
+      ? { nextActions: summary.nextActions.map(pickNextAction) }
+      : {}),
     nearMiss: {
       totalOpportunities: summary.nearMiss.totalOpportunities,
       boostBriefsCreated: summary.nearMiss.boostBriefsCreated,

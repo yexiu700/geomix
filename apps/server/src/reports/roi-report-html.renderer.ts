@@ -1,18 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import {
-  MRR_SCORE_TOOLTIP_EN,
-  MRR_SCORE_TOOLTIP_ZH,
-  NEAR_MISS_TIERS,
-  NEAR_MISS_TIER_EN_LABELS,
-  NEAR_MISS_TIER_LABELS,
   VISIBILITY_ENGINE_LABELS,
   formatShanghaiDateTime,
   resolveEffectiveLocale,
-  type ConfidenceLevel,
-  type DidDirection,
-  type DistributionMode,
   type GeoMarket,
-  type GeoRoiReportMilestonePoint,
+  type GeoRoiReportArticleStatus,
+  type GeoRoiReportEngineMetric,
   type GeoRoiReportSummaryDto,
   type PublicGeoRoiReportSummaryDto,
   type SupportedLocale,
@@ -30,11 +23,14 @@ export type RoiReportHtmlRenderInput = {
   periodEnd: Date | string;
   generatedAt: Date | string;
   summary: GeoRoiReportSummaryDto | PublicGeoRoiReportSummaryDto;
-  /** Default true for authenticated /export.html; set false for public mode */
+  /** Kept for caller signature compatibility; pointsRoi is ALWAYS hidden in weekly reports (#498). */
   includePointsRoi?: boolean;
 };
 
 type ReportLang = 'zh' | 'en';
+
+const DAY_MS = 86_400_000;
+const WEEKLY_SPAN_MAX_DAYS = 10;
 
 const ENGINE_EN_LABELS: Readonly<Record<string, string>> = {
   deepseek: 'DeepSeek',
@@ -52,34 +48,6 @@ const ENGINE_EN_LABELS: Readonly<Record<string, string>> = {
   google_aio: 'Google AI Overviews',
 };
 
-const CONFIDENCE_LABELS: Record<ReportLang, Record<ConfidenceLevel, string>> = {
-  zh: {
-    HIGH: '高置信',
-    MEDIUM: '中置信',
-    LOW: '低置信',
-    INSUFFICIENT: '样本不足',
-  },
-  en: {
-    HIGH: 'High Confidence',
-    MEDIUM: 'Medium Confidence',
-    LOW: 'Low Confidence',
-    INSUFFICIENT: 'Insufficient Sample',
-  },
-};
-
-const DID_DIRECTION_LABELS: Record<ReportLang, Record<DidDirection, string>> = {
-  zh: {
-    POSITIVE: '正向净增益',
-    NEGATIVE: '负向变化',
-    NEUTRAL: '无显著净差',
-  },
-  en: {
-    POSITIVE: 'Positive Net Lift',
-    NEGATIVE: 'Negative Lift',
-    NEUTRAL: 'Neutral',
-  },
-};
-
 const MARKET_LABELS: Record<ReportLang, Record<GeoMarket, string>> = {
   zh: {
     CN: '中国市场 (CN)',
@@ -91,245 +59,254 @@ const MARKET_LABELS: Record<ReportLang, Record<GeoMarket, string>> = {
   },
 };
 
-const MODE_LABELS: Record<ReportLang, Record<DistributionMode, string>> = {
+const ARTICLE_STATUS_LABELS: Record<ReportLang, Record<GeoRoiReportArticleStatus, string>> = {
   zh: {
-    L1_API: '官网直发',
-    L2_EXTENSION: '插件辅发',
-    L3_COMMUNITY_ASSIST: '社区辅发',
-    L3_PR_PACKET: '媒体协作',
+    DRAFT: '草稿',
+    READY: '待发布',
+    PUBLISHED: '已发布',
   },
   en: {
-    L1_API: 'L1 Direct API',
-    L2_EXTENSION: 'L2 Extension',
-    L3_COMMUNITY_ASSIST: 'L3 Community',
-    L3_PR_PACKET: 'L3 PR Packet',
+    DRAFT: 'Draft',
+    READY: 'Ready',
+    PUBLISHED: 'Published',
   },
 };
 
 type Dict = {
   poweredBy: string;
+  weeklyTag: string;
+  reviewTag: string;
   brandLabel: string;
   categoryLabel: string;
   marketLabel: string;
   periodLabel: string;
   generatedAtLabel: string;
+  simulatedBanner: string;
+  sectionOverviewTitle: string;
   kpiMentionRate: string;
   kpiTop1Rate: string;
   kpiTop3Prefix: string;
-  kpiAvgPosPrefix: string;
-  kpiMrrPrefix: string;
-  kpiCitationRate: string;
   kpiOwnedCitationRate: string;
-  kpiDidNetLift: string;
-  kpiNoControlData: string;
-  kpiObservationsSuffix: string;
-  wilsonPrefix: string;
-  didDetailPrefix: string;
-  didControlPrefix: string;
-  sectionTrendTitle: string;
-  sectionTrendAria: string;
-  trendEmpty: string;
-  legendTreatment: string;
-  legendWilsonBand: string;
-  legendControl: string;
-  sectionFunnelTitle: string;
-  sectionFunnelAria: string;
-  funnelPublishedTotal: string;
-  funnelL1: string;
-  funnelL2: string;
-  funnelL3: string;
-  funnelCrawlOk: string;
-  funnelIndexNow: string;
-  funnelNoData: string;
-  sectionEngineTitle: string;
+  kpiOwnedSharePrefix: string;
+  kpiDeliveryTitle: string;
+  deliveryArticles: string;
+  deliveryPublished: string;
+  deliveryRetestHits: string;
+  obsUnit: string;
+  vsPrevPrefix: string;
+  firstWeekBaseline: string;
+  sectionBreakdownTitle: string;
+  subProductLinesTitle: string;
+  plColName: string;
+  plColObs: string;
+  plColMention: string;
+  plColTop1: string;
+  plColOwned: string;
+  plColCompetitor: string;
+  subEnginesTitle: string;
+  engineChartAria: string;
+  engineChartMentionLegend: string;
+  engineChartOwnedLegend: string;
   engineColName: string;
   engineColObs: string;
   engineColMention: string;
   engineColTop1: string;
-  engineColTop3: string;
-  engineColMrr: string;
-  engineColCitation: string;
   engineColOwned: string;
-  engineColAvgPos: string;
   engineEmpty: string;
-  mrrFootnote: string;
-  sectionChannelTitle: string;
+  subChangesTitle: string;
+  gainsHeading: string;
+  gapsHeading: string;
+  retestCitedBadge: string;
+  positionUpBadge: string;
+  competitorLabel: string;
+  topDomainsLabel: string;
+  sectionWorkTitle: string;
+  subMonitoringTitle: string;
+  subContentTitle: string;
+  articleColTitle: string;
+  articleColLine: string;
+  articleColScore: string;
+  articleColStatus: string;
+  articlesEmpty: string;
+  subDistributionTitle: string;
+  funnelPublished: string;
+  funnelCrawlOk: string;
+  funnelIndexNow: string;
+  funnelTierLabel: string;
   channelColName: string;
-  channelColMode: string;
   channelColPublished: string;
   channelColRetested: string;
-  channelColCitationHits: string;
-  channelColCitationRate: string;
+  channelColHits: string;
   channelColDelta: string;
-  channelEmpty: string;
-  sectionNearMissTitle: string;
-  nearMissTotal: string;
-  nearMissBoosts: string;
-  nearMissConverted: string;
-  nearMissColTier: string;
-  nearMissColCount: string;
-  sectionPointsTitle: string;
-  pointsTotalSpent: string;
-  pointsArticlesPublished: string;
-  pointsCitationsGained: string;
-  pointsPerArticle: string;
-  pointsPerCitation: string;
+  retestColArticle: string;
+  retestColLink: string;
+  retestColMilestone: string;
+  retestColDelta: string;
+  retestColStatus: string;
+  retestStatusHit: string;
+  retestStatusMiss: string;
+  sectionActionsTitle: string;
   footerGeneratedPrefix: string;
-  simulatedBanner: string;
   na: string;
-  unitPoints: string;
 };
 
 const DICTIONARIES: Record<ReportLang, Dict> = {
   zh: {
     poweredBy: '由 GeoMix 提供支持',
+    weeklyTag: 'GEO 周报',
+    reviewTag: 'GEO 复盘报告',
     brandLabel: '品牌',
     categoryLabel: '类目',
     marketLabel: '市场',
     periodLabel: '统计周期',
     generatedAtLabel: '生成时间',
+    simulatedBanner:
+      '数据口径提示：本报告统计周期内包含模拟采集观测，仅供演示与沙盒对比参考，不代表真实 AI 引擎线上表现。',
+    sectionOverviewTitle: '1. 本周核心大盘',
     kpiMentionRate: 'AI 提及率',
     kpiTop1Rate: 'Top-1 首推率',
     kpiTop3Prefix: 'Top-3 占比',
-    kpiAvgPosPrefix: '均位',
-    kpiMrrPrefix: '顺位加权分',
-    kpiCitationRate: '总引用率',
     kpiOwnedCitationRate: '官网引用率',
-    kpiDidNetLift: '真实提升',
-    kpiNoControlData: '暂无对照数据',
-    kpiObservationsSuffix: '次有效观测',
-    wilsonPrefix: '可信区间',
-    didDetailPrefix: '处理组 Δ',
-    didControlPrefix: '对照组 Δ',
-    sectionTrendTitle: '复测里程碑趋势（T+0 → T+30）与可信区间带',
-    sectionTrendAria: 'T+0 到 T+30 复测提及率趋势与可信区间带图',
-    trendEmpty: '该周期内暂无已完成的里程碑复测数据',
-    legendTreatment: '目标问句提及率',
-    legendWilsonBand: '可信区间带',
-    legendControl: '对照组提及率',
-    sectionFunnelTitle: '多渠道分发漏斗与抓取索引效率',
-    sectionFunnelAria: '官网直发、插件辅发、社区与媒体占比及抓取成功率、IndexNow 提交率漏斗图',
-    funnelPublishedTotal: '周期发布总量',
-    funnelL1: '官网直发',
-    funnelL2: '插件辅发',
-    funnelL3: '社区 / 媒体',
-    funnelCrawlOk: '抓取可达率',
-    funnelIndexNow: 'IndexNow 提交成功率',
-    funnelNoData: '该周期内暂无分发发布记录',
-    sectionEngineTitle: 'AI 引擎明细表现',
+    kpiOwnedSharePrefix: '自有引文占比',
+    kpiDeliveryTitle: '本周内容交付',
+    deliveryArticles: '新成稿',
+    deliveryPublished: '已发布',
+    deliveryRetestHits: '复测新命中',
+    obsUnit: '观测',
+    vsPrevPrefix: '较上周',
+    firstWeekBaseline: '首周基准',
+    sectionBreakdownTitle: '2. 哪些有提升 / 哪些在掉队？',
+    subProductLinesTitle: '按产品线拆分',
+    plColName: '产品线',
+    plColObs: '观测数',
+    plColMention: 'AI 提及率（较上周）',
+    plColTop1: 'Top-1 首推率',
+    plColOwned: '官网引用率',
+    plColCompetitor: '头号竞品（提及率）',
+    subEnginesTitle: '按 AI 引擎拆分',
+    engineChartAria: '各 AI 引擎品牌提及率与官网引用率对比条形图',
+    engineChartMentionLegend: 'AI 提及率',
+    engineChartOwnedLegend: '官网引用率',
     engineColName: 'AI 引擎',
-    engineColObs: '观测次数',
-    engineColMention: '提及率（可信区间）',
+    engineColObs: '观测数',
+    engineColMention: 'AI 提及率（较上周）',
     engineColTop1: 'Top-1 首推率',
-    engineColTop3: 'Top-3 占比',
-    engineColMrr: '顺位加权分（0–100）',
-    engineColCitation: '总引用率',
-    engineColOwned: '官网引用率',
-    engineColAvgPos: '平均顺位',
-    engineEmpty: '该周期内暂无有效 AI 引擎观测记录',
-    mrrFootnote: `顺位加权分（0–100）口径：${MRR_SCORE_TOOLTIP_ZH}`,
-    sectionChannelTitle: '渠道引用命中排行',
+    engineColOwned: '官网引用率（较上周）',
+    engineEmpty: '本周期暂无有效 AI 引擎观测记录',
+    subChangesTitle: '本周变化与高优缺口',
+    gainsHeading: '本周提升',
+    gapsHeading: '重点空白缺口（Top 5）',
+    retestCitedBadge: '复测新进引用',
+    positionUpBadge: '顺位前移',
+    competitorLabel: '占据推荐位竞品',
+    topDomainsLabel: '抢占引文域名',
+    sectionWorkTitle: '3. 本周做了什么？',
+    subMonitoringTitle: '监测与诊断',
+    subContentTitle: '内容生产',
+    articleColTitle: '文章标题',
+    articleColLine: '产品线',
+    articleColScore: 'GEO 评分',
+    articleColStatus: '状态',
+    articlesEmpty: '本周暂未新生成 GEO 稿件。',
+    subDistributionTitle: '发布与复测成效',
+    funnelPublished: '本周发布',
+    funnelCrawlOk: '抓取可达率',
+    funnelIndexNow: 'IndexNow 成功率',
+    funnelTierLabel: '直发 / 插件 / 社区媒体',
     channelColName: '分发渠道',
-    channelColMode: '模式',
     channelColPublished: '发布篇数',
     channelColRetested: '已复测',
-    channelColCitationHits: '引用命中',
-    channelColCitationRate: '引用命中率（可信区间）',
-    channelColDelta: '平均提及率变化',
-    channelEmpty: '该周期内暂无渠道发布与复测数据',
-    sectionNearMissTitle: '候补机会识别与补强转化',
-    nearMissTotal: '识别机会总数',
-    nearMissBoosts: '已创建补强意见卡',
-    nearMissConverted: '已转化为引用',
-    nearMissColTier: '机会分层',
-    nearMissColCount: '数量',
-    sectionPointsTitle: '点数投入与产出效率（ROI）',
-    pointsTotalSpent: '周期消耗点数',
-    pointsArticlesPublished: '周期发布文章数',
-    pointsCitationsGained: '新增引用命中数',
-    pointsPerArticle: '单篇发布成本',
-    pointsPerCitation: '单次引用命中成本',
+    channelColHits: '引用命中',
+    channelColDelta: '提及率变化',
+    retestColArticle: '文章 / 渠道',
+    retestColLink: '上线链接',
+    retestColMilestone: '复测节点',
+    retestColDelta: '前后提及率',
+    retestColStatus: '引用命中',
+    retestStatusHit: '已命中引用',
+    retestStatusMiss: '暂未进引文',
+    sectionActionsTitle: '4. 下周优先动作（Top 3）',
     footerGeneratedPrefix: '报告生成于',
-    simulatedBanner:
-      '数据口径提示：本报告统计周期内包含模拟采集观测，仅供功能演示或沙盒对比参考，不代表真实 AI 引擎线上表现。',
     na: '—',
-    unitPoints: '点',
   },
   en: {
     poweredBy: 'Powered by GeoMix',
+    weeklyTag: 'Weekly GEO Report',
+    reviewTag: 'GEO Review Report',
     brandLabel: 'Brand',
     categoryLabel: 'Category',
     marketLabel: 'Market',
-    periodLabel: 'Reporting Period',
+    periodLabel: 'Period',
     generatedAtLabel: 'Generated',
+    simulatedBanner:
+      'Notice: This reporting period includes simulated collector observations for demonstration reference only and does not represent live AI engine answers.',
+    sectionOverviewTitle: '1. Weekly Executive Snapshot',
     kpiMentionRate: 'AI Mention Rate',
     kpiTop1Rate: 'Top-1 Share',
-    kpiTop3Prefix: 'Top-3',
-    kpiAvgPosPrefix: 'Avg Rank',
-    kpiMrrPrefix: 'Rank Score',
-    kpiCitationRate: 'Citation Rate',
+    kpiTop3Prefix: 'Top-3 Share',
     kpiOwnedCitationRate: 'Owned Citation Rate',
-    kpiDidNetLift: 'DiD Net Lift',
-    kpiNoControlData: 'No Control Data',
-    kpiObservationsSuffix: 'observations',
-    wilsonPrefix: 'Wilson 95% CI',
-    didDetailPrefix: 'Treatment Δ',
-    didControlPrefix: 'Control Δ',
-    sectionTrendTitle: 'Retest Milestone Trend (T+0 to T+30) & Wilson 95% CI Band',
-    sectionTrendAria:
-      'Retest mention rate milestone trend from T+0 to T+30 with Wilson 95% CI band',
-    trendEmpty: 'No completed retest milestone data in this reporting period',
-    legendTreatment: 'Treatment Mention Rate',
-    legendWilsonBand: 'Wilson 95% CI',
-    legendControl: 'Control Group Rate',
-    sectionFunnelTitle: 'Distribution Funnel (L1 / L2 / L3) & Indexing Efficiency',
-    sectionFunnelAria:
-      'Distribution funnel across L1, L2, L3 tiers with T+1 crawl and IndexNow bars',
-    funnelPublishedTotal: 'Total Published',
-    funnelL1: 'L1 Direct API',
-    funnelL2: 'L2 Extension',
-    funnelL3: 'L3 Community / PR',
-    funnelCrawlOk: 'T+1 Crawl OK Rate',
-    funnelIndexNow: 'IndexNow Acceptance Rate',
-    funnelNoData: 'No distribution publish records in this reporting period',
-    sectionEngineTitle: 'AI Engine Breakdown',
+    kpiOwnedSharePrefix: 'Owned Citation Share',
+    kpiDeliveryTitle: 'Weekly Content Delivery',
+    deliveryArticles: 'Drafted',
+    deliveryPublished: 'Published',
+    deliveryRetestHits: 'New Citations',
+    obsUnit: 'obs',
+    vsPrevPrefix: 'WoW',
+    firstWeekBaseline: 'First-Week Baseline',
+    sectionBreakdownTitle: '2. Gains & Blind Spots Breakdown',
+    subProductLinesTitle: 'By Product Line',
+    plColName: 'Product Line',
+    plColObs: 'Obs',
+    plColMention: 'AI Mention Rate (WoW)',
+    plColTop1: 'Top-1 Share',
+    plColOwned: 'Owned Citation',
+    plColCompetitor: 'Top Competitor (Rate)',
+    subEnginesTitle: 'By AI Engine',
+    engineChartAria:
+      'Horizontal bar chart comparing AI mention rate and owned citation rate by engine',
+    engineChartMentionLegend: 'AI Mention Rate',
+    engineChartOwnedLegend: 'Owned Citation Rate',
     engineColName: 'AI Engine',
-    engineColObs: 'Observations',
-    engineColMention: 'Mention Rate (Wilson 95% CI)',
+    engineColObs: 'Obs',
+    engineColMention: 'AI Mention Rate (WoW)',
     engineColTop1: 'Top-1 Share',
-    engineColTop3: 'Top-3 Share',
-    engineColMrr: 'Rank Score (0-100)',
-    engineColCitation: 'Citation Rate',
-    engineColOwned: 'Owned Citation',
-    engineColAvgPos: 'Avg Rank',
-    engineEmpty: 'No completed AI engine observations in this reporting period',
-    mrrFootnote: `Rank Score (0-100): ${MRR_SCORE_TOOLTIP_EN}`,
-    sectionChannelTitle: 'Channel Citation Hit Ranking',
+    engineColOwned: 'Owned Citation (WoW)',
+    engineEmpty: 'No valid AI engine observations recorded in this period.',
+    subChangesTitle: 'Weekly Changes & Priority Gaps',
+    gainsHeading: 'Weekly Gains',
+    gapsHeading: 'Priority Blind Spots (Top 5)',
+    retestCitedBadge: 'Retest Cited',
+    positionUpBadge: 'Rank Up',
+    competitorLabel: 'Competing Brands',
+    topDomainsLabel: 'Top Cited Domains',
+    sectionWorkTitle: '3. Work Delivered This Week',
+    subMonitoringTitle: 'Monitoring & Diagnosis',
+    subContentTitle: 'Content Produced',
+    articleColTitle: 'Article Title',
+    articleColLine: 'Product Line',
+    articleColScore: 'GEO Score',
+    articleColStatus: 'Status',
+    articlesEmpty: 'No new GEO articles generated in this period.',
+    subDistributionTitle: 'Publishing & Retest Impact',
+    funnelPublished: 'Published',
+    funnelCrawlOk: 'Crawl OK Rate',
+    funnelIndexNow: 'IndexNow Rate',
+    funnelTierLabel: 'L1 / L2 / L3 Split',
     channelColName: 'Channel',
-    channelColMode: 'Mode',
     channelColPublished: 'Published',
     channelColRetested: 'Retested',
-    channelColCitationHits: 'Citation Hits',
-    channelColCitationRate: 'Citation Hit Rate (Wilson 95% CI)',
-    channelColDelta: 'Avg Mention Delta',
-    channelEmpty: 'No channel publishing or retest records in this reporting period',
-    sectionNearMissTitle: 'Near-Miss Opportunity & Boost Conversion',
-    nearMissTotal: 'Total Opportunities',
-    nearMissBoosts: 'Boost Briefs Created',
-    nearMissConverted: 'Converted to Cited',
-    nearMissColTier: 'Near-Miss Tier',
-    nearMissColCount: 'Count',
-    sectionPointsTitle: 'Points Spend & ROI Efficiency',
-    pointsTotalSpent: 'Total Points Spent',
-    pointsArticlesPublished: 'Articles Published',
-    pointsCitationsGained: 'Citation Hits Gained',
-    pointsPerArticle: 'Points / Published Article',
-    pointsPerCitation: 'Points / Citation Hit',
+    channelColHits: 'Cited',
+    channelColDelta: 'Mention Delta',
+    retestColArticle: 'Article / Channel',
+    retestColLink: 'Live URL',
+    retestColMilestone: 'Milestone',
+    retestColDelta: 'Before -> After',
+    retestColStatus: 'Citation',
+    retestStatusHit: 'Cited',
+    retestStatusMiss: 'Not Cited',
+    sectionActionsTitle: '4. Next Week Priority Actions (Top 3)',
     footerGeneratedPrefix: 'Generated at',
-    simulatedBanner:
-      'Notice: This reporting period includes simulated collector observations for demonstration/preview reference only and does not represent live AI engine answers.',
-    na: 'N/A',
-    unitPoints: 'pts',
+    na: '-',
   },
 };
 
@@ -356,21 +333,6 @@ function svgCoord(value: number): string {
   return clamp(value, -10_000, 10_000).toFixed(2);
 }
 
-function formatPct(rate01: number | null | undefined, na: string): string {
-  if (typeof rate01 !== 'number' || !Number.isFinite(rate01)) return na;
-  return `${(clamp(rate01, 0, 1) * 100).toFixed(1)}%`;
-}
-
-function formatPct100(pct: number | null | undefined, na: string): string {
-  if (typeof pct !== 'number' || !Number.isFinite(pct)) return na;
-  return `${clamp(pct, 0, 100).toFixed(1)}%`;
-}
-
-function formatScore100(score: number | null | undefined, na: string): string {
-  if (typeof score !== 'number' || !Number.isFinite(score)) return na;
-  return clamp(score, 0, 100).toFixed(1);
-}
-
 function safeLookup<T>(
   dict: Readonly<Record<string, T>>,
   key: string | null | undefined,
@@ -381,12 +343,14 @@ function safeLookup<T>(
   return dict[key];
 }
 
-function formatSignedPp(delta01: number | null | undefined, na: string, maxAbs = 1): string {
-  if (typeof delta01 !== 'number' || !Number.isFinite(delta01)) return na;
-  const bound = Math.max(0, safeNum(maxAbs, 1));
-  const pp = clamp(delta01, -bound, bound) * 100;
-  const sign = pp > 0 ? '+' : '';
-  return `${sign}${pp.toFixed(1)}pp`;
+function formatPct(rate01: number | null | undefined, na: string): string {
+  if (typeof rate01 !== 'number' || !Number.isFinite(rate01)) return na;
+  return `${(clamp(rate01, 0, 1) * 100).toFixed(1)}%`;
+}
+
+function formatPct100(pct: number | null | undefined, na: string): string {
+  if (typeof pct !== 'number' || !Number.isFinite(pct)) return na;
+  return `${clamp(pct, 0, 100).toFixed(1)}%`;
 }
 
 function formatInt(value: number | null | undefined): string {
@@ -394,9 +358,37 @@ function formatInt(value: number | null | undefined): string {
   return String(Math.max(0, Math.round(value)));
 }
 
-function formatDecimal(value: number | null | undefined, digits: number, na: string): string {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return na;
-  return value.toFixed(digits);
+function formatUtcTimestamp(value: Date | string, na: string): string {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return na;
+  const ymd = formatUtcDate(date);
+  if (!ymd) return na;
+  const hh = String(date.getUTCHours()).padStart(2, '0');
+  const mm = String(date.getUTCMinutes()).padStart(2, '0');
+  return `${ymd} ${hh}:${mm} UTC`;
+}
+
+function formatDeltaPpBadge(
+  deltaPp: number | null | undefined,
+  dict: Dict,
+  opts?: { compact?: boolean },
+): string {
+  if (typeof deltaPp !== 'number' || !Number.isFinite(deltaPp)) {
+    return opts?.compact
+      ? ''
+      : `<span class="delta-pill delta-pill--muted">${escapeHtml(dict.firstWeekBaseline)}</span>`;
+  }
+  const rounded = Math.round(clamp(deltaPp, -100, 100) * 10) / 10;
+  const sign = rounded > 0 ? '+' : '';
+  const text = `${sign}${rounded.toFixed(1)} pp`;
+  const cls =
+    rounded > 0
+      ? 'delta-pill delta-pill--up'
+      : rounded < 0
+        ? 'delta-pill delta-pill--down'
+        : 'delta-pill delta-pill--muted';
+  const label = opts?.compact ? text : `${dict.vsPrevPrefix} ${text}`;
+  return `<span class="${cls}">${escapeHtml(label)}</span>`;
 }
 
 function resolveEngineLabel(engineKey: string, lang: ReportLang): string {
@@ -408,199 +400,71 @@ function resolveEngineLabel(engineKey: string, lang: ReportLang): string {
   return safeLookup(zhLabels, normalized) ?? normalized;
 }
 
-function resolveChannelLabel(
-  channel: string,
-  provider: GeoRoiReportSummaryDto['channelRanking'][number]['provider'],
-  lang: ReportLang,
-): string {
-  return localizeRoiReportChannelLabel(channel, provider, lang);
+function formatCleanDisplayUrl(rawUrl: string): string {
+  const stripped = rawUrl.trim().replace(/^https?:\/\//i, '');
+  return stripped.length > 64 ? `${stripped.slice(0, 61)}...` : stripped;
 }
 
-function renderMilestoneTrendSvg(
-  points: readonly GeoRoiReportMilestonePoint[],
+function isWeeklyPeriodSpan(periodStart: Date | string, periodEnd: Date | string): boolean {
+  const start = periodStart instanceof Date ? periodStart : new Date(periodStart);
+  const end = periodEnd instanceof Date ? periodEnd : new Date(periodEnd);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return true;
+  const sUtc = Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate());
+  const eUtc = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate());
+  const days = Math.max(1, Math.floor((eUtc - sUtc) / DAY_MS) + 1);
+  return days <= WEEKLY_SPAN_MAX_DAYS;
+}
+
+function renderBrandPulseMarkSvg(): string {
+  return `<svg class="pulse-mark" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+    <rect x="1.5" y="9.5" width="3" height="5" rx="1" fill="#3DE0C8"/>
+    <rect x="6.5" y="5.5" width="3" height="9" rx="1" fill="#C5F04A"/>
+    <rect x="11.5" y="2" width="3" height="12.5" rx="1" fill="#C5F04A"/>
+  </svg>`;
+}
+
+function renderEngineBarsSvg(
+  engines: readonly GeoRoiReportEngineMetric[],
+  lang: ReportLang,
   dict: Dict,
 ): string {
+  if (engines.length === 0) return '';
+  const visible = engines.slice(0, 8);
+  const rowH = 38;
+  const padTop = 30;
+  const padBottom = 10;
   const width = 680;
-  const height = 240;
-  const padLeft = 52;
-  const padRight = 28;
-  const padTop = 34;
-  const padBottom = 42;
-  const plotWidth = width - padLeft - padRight;
-  const plotHeight = height - padTop - padBottom;
+  const height = padTop + visible.length * rowH + padBottom;
+  const labelW = 148;
+  const barX = labelW + 10;
+  const barW = 420;
 
-  const sorted = [...points].sort((a, b) => safeNum(a.milestoneDay) - safeNum(b.milestoneDay));
-  if (sorted.length === 0) {
-    return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${escapeHtml(dict.sectionTrendAria)}">
-  <rect x="1" y="1" width="${width - 2}" height="${height - 2}" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-dasharray="6 4"/>
-  <text x="${svgCoord(width / 2)}" y="${svgCoord(height / 2 + 4)}" text-anchor="middle" font-size="13" fill="#64748b">${escapeHtml(dict.trendEmpty)}</text>
-</svg>`;
-  }
+  const rows = visible
+    .map((item, idx) => {
+      const y = padTop + idx * rowH;
+      const label = resolveEngineLabel(item.engine, lang).slice(0, 20);
+      const mRate = clamp(item.mentionRate, 0, 1);
+      const oRate = clamp(item.ownedCitationRate, 0, 1);
+      const mW = mRate * barW;
+      const oW = oRate * barW;
+      const valueText = `${(mRate * 100).toFixed(1)}% / ${(oRate * 100).toFixed(1)}%`;
 
-  const xForIndex = (idx: number): number => {
-    if (sorted.length === 1) return padLeft + plotWidth / 2;
-    return padLeft + (idx / (sorted.length - 1)) * plotWidth;
-  };
-  const yForRate = (rate01: number): number => {
-    return padTop + (1 - clamp(rate01, 0, 1)) * plotHeight;
-  };
-
-  const gridTicks = [0, 0.25, 0.5, 0.75, 1];
-  const gridLines = gridTicks
-    .map((tick) => {
-      const y = svgCoord(yForRate(tick));
-      const label = `${Math.round(tick * 100)}%`;
-      return `<line x1="${svgCoord(padLeft)}" y1="${y}" x2="${svgCoord(width - padRight)}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/>
-  <text x="${svgCoord(padLeft - 8)}" y="${svgCoord(yForRate(tick) + 4)}" text-anchor="end" font-size="10" fill="#64748b">${escapeHtml(label)}</text>`;
+      return `<text x="12" y="${svgCoord(y + 15)}" font-size="11.5" font-weight="600" fill="#EEF2F0">${escapeHtml(label)}</text>
+  <rect x="${svgCoord(barX)}" y="${svgCoord(y + 3)}" width="${svgCoord(barW)}" height="9" rx="3" fill="#181D1B"/>
+  ${mW > 0 ? `<rect x="${svgCoord(barX)}" y="${svgCoord(y + 3)}" width="${svgCoord(mW)}" height="9" rx="3" fill="#C5F04A"/>` : ''}
+  <rect x="${svgCoord(barX)}" y="${svgCoord(y + 16)}" width="${svgCoord(barW)}" height="7" rx="3" fill="#181D1B"/>
+  ${oW > 0 ? `<rect x="${svgCoord(barX)}" y="${svgCoord(y + 16)}" width="${svgCoord(oW)}" height="7" rx="3" fill="#3DE0C8"/>` : ''}
+  <text x="${svgCoord(barX + barW + 10)}" y="${svgCoord(y + 16)}" font-size="10.5" fill="#ADB6B2">${escapeHtml(valueText)}</text>`;
     })
     .join('\n  ');
 
-  const upperCoords: string[] = [];
-  const lowerCoords: string[] = [];
-  const lineCoords: string[] = [];
-  const controlCoords: string[] = [];
-  const whiskers: string[] = [];
-  const markers: string[] = [];
-  const xLabels: string[] = [];
-
-  for (let i = 0; i < sorted.length; i += 1) {
-    const pt = sorted[i]!;
-    const x = xForIndex(i);
-    const rate = clamp(pt.mentionRate, 0, 1);
-    const lower = clamp(pt.wilson?.lower ?? rate, 0, 1);
-    const upper = clamp(pt.wilson?.upper ?? rate, 0, 1);
-    const y = yForRate(rate);
-    const yLower = yForRate(lower);
-    const yUpper = yForRate(upper);
-
-    upperCoords.push(`${svgCoord(x)},${svgCoord(yUpper)}`);
-    lowerCoords.unshift(`${svgCoord(x)},${svgCoord(yLower)}`);
-    lineCoords.push(`${svgCoord(x)},${svgCoord(y)}`);
-
-    whiskers.push(
-      `<line x1="${svgCoord(x)}" y1="${svgCoord(yUpper)}" x2="${svgCoord(x)}" y2="${svgCoord(yLower)}" stroke="#0284c7" stroke-width="1.5" opacity="0.65"/>
-  <line x1="${svgCoord(x - 4)}" y1="${svgCoord(yUpper)}" x2="${svgCoord(x + 4)}" y2="${svgCoord(yUpper)}" stroke="#0284c7" stroke-width="1.5" opacity="0.65"/>
-  <line x1="${svgCoord(x - 4)}" y1="${svgCoord(yLower)}" x2="${svgCoord(x + 4)}" y2="${svgCoord(yLower)}" stroke="#0284c7" stroke-width="1.5" opacity="0.65"/>`,
-    );
-
-    markers.push(
-      `<circle cx="${svgCoord(x)}" cy="${svgCoord(y)}" r="4.2" fill="#0284c7" stroke="#ffffff" stroke-width="1.5"/>
-  <text x="${svgCoord(x)}" y="${svgCoord(Math.max(padTop + 10, y - 10))}" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">${escapeHtml(`${(rate * 100).toFixed(1)}%`)}</text>`,
-    );
-
-    const dayLabel = `T+${Math.max(0, Math.round(safeNum(pt.milestoneDay)))}`;
-    xLabels.push(
-      `<text x="${svgCoord(x)}" y="${svgCoord(height - 16)}" text-anchor="middle" font-size="11" fill="#334155">${escapeHtml(dayLabel)}</text>`,
-    );
-
-    if (typeof pt.controlMentionRate === 'number' && Number.isFinite(pt.controlMentionRate)) {
-      const cy = yForRate(pt.controlMentionRate);
-      controlCoords.push(`${svgCoord(x)},${svgCoord(cy)}`);
-    }
-  }
-
-  const bandPolygon =
-    sorted.length >= 2
-      ? `<polygon points="${[...upperCoords, ...lowerCoords].join(' ')}" fill="rgba(14,165,233,0.16)" stroke="none"/>`
-      : '';
-  const treatmentLine =
-    sorted.length >= 2
-      ? `<polyline points="${lineCoords.join(' ')}" fill="none" stroke="#0284c7" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`
-      : '';
-  const hasControl = controlCoords.length > 0;
-  const controlSeries =
-    controlCoords.length >= 2
-      ? `<polyline points="${controlCoords.join(' ')}" fill="none" stroke="#64748b" stroke-width="2" stroke-dasharray="5 4"/>`
-      : controlCoords.length === 1
-        ? (() => {
-            const [cx, cy] = controlCoords[0]!.split(',');
-            return `<circle cx="${cx}" cy="${cy}" r="3.5" fill="#64748b"/>`;
-          })()
-        : '';
-
-  const legendItems = [
-    `<rect x="${svgCoord(padLeft)}" y="10" width="12" height="3" fill="#0284c7"/>
-  <text x="${svgCoord(padLeft + 18)}" y="15" font-size="11" fill="#334155">${escapeHtml(dict.legendTreatment)}</text>`,
-    `<rect x="${svgCoord(padLeft + 170)}" y="7" width="12" height="9" fill="rgba(14,165,233,0.22)" stroke="#0284c7" stroke-width="0.6"/>
-  <text x="${svgCoord(padLeft + 188)}" y="15" font-size="11" fill="#334155">${escapeHtml(dict.legendWilsonBand)}</text>`,
-  ];
-  if (hasControl) {
-    legendItems.push(
-      `<line x1="${svgCoord(padLeft + 340)}" y1="11.5" x2="${svgCoord(padLeft + 354)}" y2="11.5" stroke="#64748b" stroke-width="2" stroke-dasharray="4 3"/>
-  <text x="${svgCoord(padLeft + 360)}" y="15" font-size="11" fill="#334155">${escapeHtml(dict.legendControl)}</text>`,
-    );
-  }
-
-  return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${escapeHtml(dict.sectionTrendAria)}">
-  <rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="#ffffff"/>
-  ${legendItems.join('\n  ')}
-  ${gridLines}
-  ${bandPolygon}
-  ${whiskers.join('\n  ')}
-  ${controlSeries}
-  ${treatmentLine}
-  ${markers.join('\n  ')}
-  ${xLabels.join('\n  ')}
-</svg>`;
-}
-
-function renderDistributionFunnelSvg(funnel: GeoRoiReportSummaryDto['funnel'], dict: Dict): string {
-  const width = 680;
-  const height = 200;
-  const barX = 180;
-  const barW = 420;
-  const total = Math.max(0, Math.round(safeNum(funnel.publishedTotal)));
-  const l1 = Math.max(0, Math.round(safeNum(funnel.l1Count)));
-  const l2 = Math.max(0, Math.round(safeNum(funnel.l2Count)));
-  const l3 = Math.max(0, Math.round(safeNum(funnel.l3Count)));
-  const tierSum = Math.max(1, l1 + l2 + l3);
-
-  const l1W = total > 0 ? (l1 / tierSum) * barW : 0;
-  const l2W = total > 0 ? (l2 / tierSum) * barW : 0;
-  const l3W = total > 0 && l3 > 0 ? Math.max(0, barW - l1W - l2W) : 0;
-
-  const crawlRate =
-    typeof funnel.crawlOkRate === 'number' && Number.isFinite(funnel.crawlOkRate)
-      ? clamp(funnel.crawlOkRate, 0, 1)
-      : null;
-  const indexNowRate =
-    typeof funnel.indexNowRate === 'number' && Number.isFinite(funnel.indexNowRate)
-      ? clamp(funnel.indexNowRate, 0, 1)
-      : null;
-
-  const crawlW = crawlRate !== null ? crawlRate * barW : 0;
-  const indexW = indexNowRate !== null ? indexNowRate * barW : 0;
-
-  const crawlText =
-    crawlRate !== null
-      ? `${(crawlRate * 100).toFixed(1)}% (${formatInt(funnel.crawlOkCount)}/${formatInt(funnel.crawlCheckedCount)})`
-      : dict.na;
-  const indexText =
-    indexNowRate !== null
-      ? `${(indexNowRate * 100).toFixed(1)}% (${formatInt(funnel.indexNowSuccessCount)}/${formatInt(funnel.indexNowAttemptedCount)})`
-      : dict.na;
-
-  const tierLegend = `${dict.funnelL1}: ${l1}  ·  ${dict.funnelL2}: ${l2}  ·  ${dict.funnelL3}: ${l3}`;
-
-  return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${escapeHtml(dict.sectionFunnelAria)}">
-  <rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="#ffffff"/>
-  <text x="16" y="34" font-size="12" font-weight="600" fill="#0f172a">${escapeHtml(dict.funnelPublishedTotal)}</text>
-  <rect x="${svgCoord(barX)}" y="18" width="${svgCoord(barW)}" height="24" rx="4" fill="#f1f5f9"/>
-  ${l1W > 0 ? `<rect x="${svgCoord(barX)}" y="18" width="${svgCoord(l1W)}" height="24" rx="4" fill="#0284c7"/>` : ''}
-  ${l2W > 0 ? `<rect x="${svgCoord(barX + l1W)}" y="18" width="${svgCoord(l2W)}" height="24" fill="#7c3aed"/>` : ''}
-  ${l3W > 0 ? `<rect x="${svgCoord(barX + l1W + l2W)}" y="18" width="${svgCoord(l3W)}" height="24" rx="4" fill="#d97706"/>` : ''}
-  <text x="${svgCoord(barX + barW + 10)}" y="34" font-size="12" font-weight="600" fill="#0f172a">${escapeHtml(String(total))}</text>
-  <text x="${svgCoord(barX)}" y="58" font-size="10.5" fill="#475569">${escapeHtml(tierLegend)}</text>
-
-  <text x="16" y="102" font-size="12" font-weight="600" fill="#0f172a">${escapeHtml(dict.funnelCrawlOk)}</text>
-  <rect x="${svgCoord(barX)}" y="86" width="${svgCoord(barW)}" height="22" rx="4" fill="#f1f5f9"/>
-  ${crawlW > 0 ? `<rect x="${svgCoord(barX)}" y="86" width="${svgCoord(crawlW)}" height="22" rx="4" fill="#059669"/>` : ''}
-  <text x="${svgCoord(barX + barW + 10)}" y="101" font-size="11" font-weight="600" fill="#0f172a">${escapeHtml(crawlText)}</text>
-
-  <text x="16" y="152" font-size="12" font-weight="600" fill="#0f172a">${escapeHtml(dict.funnelIndexNow)}</text>
-  <rect x="${svgCoord(barX)}" y="136" width="${svgCoord(barW)}" height="22" rx="4" fill="#f1f5f9"/>
-  ${indexW > 0 ? `<rect x="${svgCoord(barX)}" y="136" width="${svgCoord(indexW)}" height="22" rx="4" fill="#2563eb"/>` : ''}
-  <text x="${svgCoord(barX + barW + 10)}" y="151" font-size="11" font-weight="600" fill="#0f172a">${escapeHtml(indexText)}</text>
+  return `<svg class="engine-bars-svg" viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="${escapeHtml(dict.engineChartAria)}">
+  <rect x="0" y="0" width="${width}" height="${height}" rx="8" fill="#111513"/>
+  <rect x="${svgCoord(barX)}" y="10" width="10" height="6" rx="2" fill="#C5F04A"/>
+  <text x="${svgCoord(barX + 15)}" y="16" font-size="10.5" fill="#ADB6B2">${escapeHtml(dict.engineChartMentionLegend)}</text>
+  <rect x="${svgCoord(barX + 128)}" y="10" width="10" height="6" rx="2" fill="#3DE0C8"/>
+  <text x="${svgCoord(barX + 143)}" y="16" font-size="10.5" fill="#ADB6B2">${escapeHtml(dict.engineChartOwnedLegend)}</text>
+  ${rows}
 </svg>`;
 }
 
@@ -612,12 +476,18 @@ export function renderRoiReportHtml(input: RoiReportHtmlRenderInput): string {
 
   const periodStartText = formatUtcDate(input.periodStart) || dict.na;
   const periodEndText = formatUtcDate(input.periodEnd) || dict.na;
-  const generatedAtText = formatShanghaiDateTime(input.generatedAt) || dict.na;
+  const generatedAtText =
+    lang === 'zh'
+      ? formatShanghaiDateTime(input.generatedAt) || dict.na
+      : formatUtcTimestamp(input.generatedAt, dict.na);
   const whiteLabelOrg = input.whiteLabelOrg?.trim() || null;
+  const periodTag = isWeeklyPeriodSpan(input.periodStart, input.periodEnd)
+    ? dict.weeklyTag
+    : dict.reviewTag;
 
   const mastheadBadge = whiteLabelOrg
-    ? escapeHtml(whiteLabelOrg)
-    : `${escapeHtml(input.brandName)} · ${escapeHtml(dict.poweredBy)}`;
+    ? `${renderBrandPulseMarkSvg()}<span>${escapeHtml(whiteLabelOrg)}</span>`
+    : `${renderBrandPulseMarkSvg()}<span>${escapeHtml(input.brandName)} · ${escapeHtml(dict.poweredBy)}</span>`;
   const footerLine = whiteLabelOrg
     ? `${escapeHtml(whiteLabelOrg)} · ${escapeHtml(dict.footerGeneratedPrefix)} ${escapeHtml(generatedAtText)}`
     : `${escapeHtml(input.brandName)} · ${escapeHtml(dict.poweredBy)} · ${escapeHtml(dict.footerGeneratedPrefix)} ${escapeHtml(generatedAtText)}`;
@@ -629,141 +499,460 @@ export function renderRoiReportHtml(input: RoiReportHtmlRenderInput): string {
 
   const { summary } = input;
   const ov = summary.overview;
-  const confLabel =
-    safeLookup(CONFIDENCE_LABELS[lang], ov.confidenceLevel) ?? CONFIDENCE_LABELS[lang].INSUFFICIENT;
-  const wilsonSummary = `${dict.wilsonPrefix}: ${formatPct(ov.mentionWilson.lower, dict.na)} – ${formatPct(ov.mentionWilson.upper, dict.na)} (${formatInt(ov.mentionHits)}/${formatInt(ov.totalObservations)})`;
+  const prev = summary.previousPeriod;
+  const ownedShare = summary.ownedCitationShare;
+  const work = summary.workSummary;
+  const changes = summary.weeklyChanges;
+  const productLines = summary.byProductLine ?? [];
+  const nextActions = summary.nextActions ?? [];
 
-  const didCardValue = ov.did ? formatSignedPp(ov.did.netLift, dict.na, 2) : dict.kpiNoControlData;
-  const didDirectionLabel = ov.did
-    ? (safeLookup(DID_DIRECTION_LABELS[lang], ov.did.direction) ?? dict.na)
-    : '';
-  const didCardSub = ov.did
-    ? `${didDirectionLabel} · ${dict.didDetailPrefix} ${formatSignedPp(ov.did.treatmentDelta, dict.na)} / ${dict.didControlPrefix} ${formatSignedPp(ov.did.controlDelta, dict.na)}`
-    : `${formatInt(ov.totalObservations)} ${dict.kpiObservationsSuffix}`;
+  const totalObs = Math.max(0, Math.round(safeNum(ov.totalObservations)));
+  const mentionHits = Math.max(0, Math.round(safeNum(ov.mentionHits)));
+  const ownedHits = Math.max(0, Math.round(safeNum(ov.ownedCitationHits)));
+  const top1Hits =
+    typeof ov.top1Hits === 'number' && Number.isFinite(ov.top1Hits)
+      ? Math.max(0, Math.round(ov.top1Hits))
+      : typeof ov.top1RatePct === 'number' && Number.isFinite(ov.top1RatePct) && totalObs > 0
+        ? Math.round((clamp(ov.top1RatePct, 0, 100) / 100) * totalObs)
+        : null;
 
-  const hasOverviewPositionCard =
-    typeof ov.top1RatePct === 'number' && Number.isFinite(ov.top1RatePct);
-  const top1CardValue =
-    hasOverviewPositionCard && ov.totalObservations > 0
+  const top1ValText =
+    typeof ov.top1RatePct === 'number' && Number.isFinite(ov.top1RatePct) && totalObs > 0
       ? formatPct100(ov.top1RatePct, dict.na)
       : dict.na;
-  const top1AvgPosText =
-    typeof ov.avgPosition === 'number' && Number.isFinite(ov.avgPosition)
-      ? `#${formatDecimal(ov.avgPosition, 1, dict.na)}`
-      : dict.na;
   const top1SubParts: string[] = [];
-  if (ov.totalObservations > 0) {
-    top1SubParts.push(`${dict.kpiTop3Prefix} ${formatPct100(ov.top3RatePct, dict.na)}`);
-    top1SubParts.push(`${dict.kpiAvgPosPrefix} ${top1AvgPosText}`);
-    if (typeof ov.mrrScore === 'number' && Number.isFinite(ov.mrrScore)) {
-      top1SubParts.push(`${dict.kpiMrrPrefix} ${formatScore100(ov.mrrScore, dict.na)}`);
-    }
-  } else {
-    top1SubParts.push(`${formatInt(ov.totalObservations)} ${dict.kpiObservationsSuffix}`);
+  if (top1Hits !== null && totalObs > 0) {
+    top1SubParts.push(`${formatInt(top1Hits)}/${formatInt(totalObs)} ${dict.obsUnit}`);
   }
-  const top1CardHtml = hasOverviewPositionCard
-    ? `<div class="kpi-card">
-        <div class="kpi-label">${escapeHtml(dict.kpiTop1Rate)}</div>
-        <div class="kpi-value">${escapeHtml(top1CardValue)}</div>
-        <div class="kpi-sub">${escapeHtml(top1SubParts.join(' · '))}</div>
-      </div>`
-    : '';
+  if (typeof ov.top3RatePct === 'number' && Number.isFinite(ov.top3RatePct) && totalObs > 0) {
+    top1SubParts.push(`${dict.kpiTop3Prefix} ${formatPct100(ov.top3RatePct, dict.na)}`);
+  }
+  const top1SubText = top1SubParts.length > 0 ? top1SubParts.join(' · ') : dict.na;
 
+  const ownedSubParts: string[] = [
+    `${formatInt(ownedHits)}/${formatInt(totalObs)} ${dict.obsUnit}`,
+  ];
+  if (ownedShare && ownedShare.totalCitations > 0 && ownedShare.shareRate !== null) {
+    ownedSubParts.push(
+      `${dict.kpiOwnedSharePrefix} ${formatPct(ownedShare.shareRate, dict.na)} (${formatInt(ownedShare.ownedCitations)}/${formatInt(ownedShare.totalCitations)})`,
+    );
+  }
+
+  // KPI #4: Weekly content delivery
+  const draftedCount = work ? work.articlesGenerated : 0;
+  const publishedCount = work ? work.publishedArticles : summary.funnel.publishedTotal;
+  const retestCitationHits = work
+    ? work.retestNewCitationHits
+    : summary.channelRanking.reduce(
+        (acc, c) => acc + Math.max(0, Math.round(safeNum(c.citationHitCount))),
+        0,
+      );
+
+  const deliveryItemsHtml = work
+    ? `<div class="delivery-row">
+        <div class="delivery-item"><span class="delivery-num">${escapeHtml(formatInt(draftedCount))}</span><span class="delivery-lbl">${escapeHtml(dict.deliveryArticles)}</span></div>
+        <div class="delivery-item"><span class="delivery-num">${escapeHtml(formatInt(publishedCount))}</span><span class="delivery-lbl">${escapeHtml(dict.deliveryPublished)}</span></div>
+        <div class="delivery-item"><span class="delivery-num delivery-num--lift">${escapeHtml(formatInt(retestCitationHits))}</span><span class="delivery-lbl">${escapeHtml(dict.deliveryRetestHits)}</span></div>
+      </div>`
+    : `<div class="delivery-row">
+        <div class="delivery-item"><span class="delivery-num">${escapeHtml(formatInt(publishedCount))}</span><span class="delivery-lbl">${escapeHtml(dict.deliveryPublished)}</span></div>
+        <div class="delivery-item"><span class="delivery-num delivery-num--lift">${escapeHtml(formatInt(retestCitationHits))}</span><span class="delivery-lbl">${escapeHtml(dict.deliveryRetestHits)}</span></div>
+      </div>`;
+
+  // Module 2A: Product Lines (conditional)
+  const productLinesHtml =
+    productLines.length > 0
+      ? `<div class="sub-block">
+          <h3>${escapeHtml(dict.subProductLinesTitle)}</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>${escapeHtml(dict.plColName)}</th>
+                <th class="num">${escapeHtml(dict.plColObs)}</th>
+                <th class="num">${escapeHtml(dict.plColMention)}</th>
+                <th class="num">${escapeHtml(dict.plColTop1)}</th>
+                <th class="num">${escapeHtml(dict.plColOwned)}</th>
+                <th>${escapeHtml(dict.plColCompetitor)}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${productLines
+                .map((line) => {
+                  const mCell = `${formatPct(line.mentionRate, dict.na)} (${formatInt(line.mentionHits)}/${formatInt(line.observations)})`;
+                  const t1Cell = `${formatPct100(line.top1RatePct, dict.na)} (${formatInt(line.top1Hits)}/${formatInt(line.observations)})`;
+                  const oCell = `${formatPct(line.ownedCitationRate, dict.na)} (${formatInt(line.ownedCitationHits)}/${formatInt(line.observations)})`;
+                  const compCell = line.topCompetitor
+                    ? `<span class="comp-tag">${escapeHtml(line.topCompetitor.name)}</span> <span class="muted num-inline">${escapeHtml(`${formatPct(line.topCompetitor.mentionRate, dict.na)} (${formatInt(line.topCompetitor.mentionHits)}/${formatInt(line.topCompetitor.observations)})`)}</span>`
+                    : `<span class="muted">${escapeHtml(dict.na)}</span>`;
+                  return `<tr>
+                    <td><strong>${escapeHtml(line.productLineName)}</strong></td>
+                    <td class="num">${escapeHtml(formatInt(line.observations))}</td>
+                    <td class="num">${escapeHtml(mCell)} ${formatDeltaPpBadge(line.mentionRateDeltaPp, dict, { compact: true })}</td>
+                    <td class="num">${escapeHtml(t1Cell)}</td>
+                    <td class="num">${escapeHtml(oCell)}</td>
+                    <td>${compCell}</td>
+                  </tr>`;
+                })
+                .join('\n')}
+            </tbody>
+          </table>
+        </div>`
+      : '';
+
+  // Module 2B: Engines (streamlined 5 columns + compact dark comparison SVG)
+  const engineBarsSvg = renderEngineBarsSvg(summary.byEngine, lang, dict);
   const engineRowsHtml =
     summary.byEngine.length > 0
       ? summary.byEngine
           .map((item) => {
             const label = resolveEngineLabel(item.engine, lang);
-            const wilsonStr = `${formatPct(item.mentionRate, dict.na)} (${formatPct(item.mentionWilson.lower, dict.na)}–${formatPct(item.mentionWilson.upper, dict.na)})`;
-            return `<tr>
-            <td><strong>${escapeHtml(label)}</strong></td>
-            <td class="num">${escapeHtml(formatInt(item.observations))}</td>
-            <td class="num">${escapeHtml(wilsonStr)}</td>
-            <td class="num">${escapeHtml(formatPct100(item.top1RatePct, dict.na))}</td>
-            <td class="num">${escapeHtml(formatPct100(item.top3RatePct, dict.na))}</td>
-            <td class="num">${escapeHtml(formatScore100(item.mrrScore, dict.na))}</td>
-            <td class="num">${escapeHtml(formatDecimal(item.avgPosition, 1, dict.na))}</td>
-            <td class="num">${escapeHtml(formatPct(item.citationRate, dict.na))}</td>
-            <td class="num">${escapeHtml(formatPct(item.ownedCitationRate, dict.na))}</td>
-          </tr>`;
-          })
-          .join('\n')
-      : `<tr><td colspan="9" class="empty-cell">${escapeHtml(dict.engineEmpty)}</td></tr>`;
-
-  const channelRowsHtml =
-    summary.channelRanking.length > 0
-      ? summary.channelRanking
-          .map((item) => {
-            const label = resolveChannelLabel(item.channel, item.provider, lang);
-            const modeLabel =
-              (item.mode ? safeLookup(MODE_LABELS[lang], item.mode) : undefined) ?? dict.na;
-            const rateStr =
-              item.citationHitRate !== null
-                ? item.citationHitWilson
-                  ? `${formatPct(item.citationHitRate, dict.na)} (${formatPct(item.citationHitWilson.lower, dict.na)}–${formatPct(item.citationHitWilson.upper, dict.na)})`
-                  : formatPct(item.citationHitRate, dict.na)
+            const obsCount = Math.max(0, Math.round(safeNum(item.observations)));
+            const mHits =
+              typeof item.mentionHits === 'number' && Number.isFinite(item.mentionHits)
+                ? Math.max(0, Math.round(item.mentionHits))
+                : Math.round(clamp(item.mentionRate, 0, 1) * obsCount);
+            const oHits =
+              typeof item.ownedCitationHits === 'number' && Number.isFinite(item.ownedCitationHits)
+                ? Math.max(0, Math.round(item.ownedCitationHits))
+                : Math.round(clamp(item.ownedCitationRate, 0, 1) * obsCount);
+            const t1Hits =
+              typeof item.top1Hits === 'number' && Number.isFinite(item.top1Hits)
+                ? Math.max(0, Math.round(item.top1Hits))
+                : typeof item.top1RatePct === 'number' && Number.isFinite(item.top1RatePct)
+                  ? Math.round((clamp(item.top1RatePct, 0, 100) / 100) * obsCount)
+                  : null;
+            const mText = `${formatPct(item.mentionRate, dict.na)} (${formatInt(mHits)}/${formatInt(obsCount)})`;
+            const t1Text =
+              typeof item.top1RatePct === 'number' &&
+              Number.isFinite(item.top1RatePct) &&
+              t1Hits !== null
+                ? `${formatPct100(item.top1RatePct, dict.na)} (${formatInt(t1Hits)}/${formatInt(obsCount)})`
                 : dict.na;
+            const oText = `${formatPct(item.ownedCitationRate, dict.na)} (${formatInt(oHits)}/${formatInt(obsCount)})`;
+
             return `<tr>
-            <td><strong>${escapeHtml(label)}</strong></td>
-            <td>${escapeHtml(modeLabel)}</td>
-            <td class="num">${escapeHtml(formatInt(item.publishedCount))}</td>
-            <td class="num">${escapeHtml(formatInt(item.completedRetestCount))}</td>
-            <td class="num">${escapeHtml(formatInt(item.citationHitCount))}</td>
-            <td class="num">${escapeHtml(rateStr)}</td>
-            <td class="num">${escapeHtml(formatSignedPp(item.avgMentionRateDelta, dict.na))}</td>
-          </tr>`;
+              <td><strong>${escapeHtml(label)}</strong></td>
+              <td class="num">${escapeHtml(formatInt(obsCount))}</td>
+              <td class="num">${escapeHtml(mText)} ${formatDeltaPpBadge(item.mentionRateDeltaPp, dict, { compact: true })}</td>
+              <td class="num">${escapeHtml(t1Text)}</td>
+              <td class="num">${escapeHtml(oText)} ${formatDeltaPpBadge(item.ownedCitationRateDeltaPp, dict, { compact: true })}</td>
+            </tr>`;
           })
           .join('\n')
-      : `<tr><td colspan="7" class="empty-cell">${escapeHtml(dict.channelEmpty)}</td></tr>`;
+      : `<tr><td colspan="5" class="empty-cell">${escapeHtml(dict.engineEmpty)}</td></tr>`;
 
-  const nearMissLabels = (
-    lang === 'zh' ? NEAR_MISS_TIER_LABELS : NEAR_MISS_TIER_EN_LABELS
-  ) as Readonly<Record<string, string>>;
-  const nearMissRowsHtml = NEAR_MISS_TIERS.map((tier) => {
-    const count =
-      safeLookup(summary.nearMiss.tierCounts as Readonly<Record<string, number>>, tier) ?? 0;
-    const tierLabel = safeLookup(nearMissLabels, tier) ?? tier;
-    return `<tr>
-      <td>${escapeHtml(tierLabel)}</td>
-      <td class="num">${escapeHtml(formatInt(count))}</td>
-    </tr>`;
-  }).join('\n');
+  // Module 2C: Weekly Gains & Priority Gaps
+  const improvements = changes?.improvements ?? [];
+  const gaps = changes?.gaps ?? [];
+  const gainsHtml =
+    improvements.length > 0
+      ? `<div class="change-col">
+          <h4>${escapeHtml(dict.gainsHeading)}</h4>
+          <ul class="change-list">
+            ${improvements
+              .map((item) => {
+                const detailParts: string[] = [];
+                if (item.previousMentionRate !== null && item.currentMentionRate !== null) {
+                  detailParts.push(
+                    `${formatPct(item.previousMentionRate, dict.na)} -> ${formatPct(item.currentMentionRate, dict.na)}`,
+                  );
+                }
+                if (
+                  item.previousBestPosition !== null &&
+                  item.currentBestPosition !== null &&
+                  item.currentBestPosition < item.previousBestPosition
+                ) {
+                  detailParts.push(
+                    `#${formatInt(item.previousBestPosition)} -> #${formatInt(item.currentBestPosition)}`,
+                  );
+                }
+                if (item.publishedUrl) {
+                  detailParts.push(formatCleanDisplayUrl(item.publishedUrl));
+                }
+                const tagHtml =
+                  item.kind === 'RETEST_CITED'
+                    ? `<span class="delta-pill delta-pill--up">${escapeHtml(dict.retestCitedBadge)}</span>`
+                    : item.mentionRateDeltaPp !== null && item.mentionRateDeltaPp > 0
+                      ? formatDeltaPpBadge(item.mentionRateDeltaPp, dict, { compact: true })
+                      : `<span class="delta-pill delta-pill--up">${escapeHtml(dict.positionUpBadge)}</span>`;
+                return `<li class="change-item">
+                  <div class="change-item-top">
+                    <span class="change-prompt">${escapeHtml(item.promptText)}</span>
+                    ${tagHtml}
+                  </div>
+                  <div class="change-item-meta">${escapeHtml(detailParts.join(' · ') || dict.na)}</div>
+                </li>`;
+              })
+              .join('\n')}
+          </ul>
+        </div>`
+      : '';
 
-  const pointsRoi =
-    input.includePointsRoi !== false && 'pointsRoi' in summary && summary.pointsRoi
-      ? summary.pointsRoi
-      : null;
+  const gapsHtml =
+    gaps.length > 0
+      ? `<div class="change-col">
+          <h4>${escapeHtml(dict.gapsHeading)}</h4>
+          <ul class="change-list">
+            ${gaps
+              .map((gap) => {
+                const rateText = `${formatPct(gap.mentionRate, dict.na)} (${formatInt(gap.mentionHits)}/${formatInt(gap.observations)})`;
+                const compHtml =
+                  gap.topCompetitors.length > 0
+                    ? `<span class="meta-group"><span class="muted">${escapeHtml(dict.competitorLabel)}:</span> ${gap.topCompetitors
+                        .map((c) => `<span class="comp-tag">${escapeHtml(c)}</span>`)
+                        .join(' ')}</span>`
+                    : '';
+                const domHtml =
+                  gap.topCitedDomains.length > 0
+                    ? `<span class="meta-group"><span class="muted">${escapeHtml(dict.topDomainsLabel)}:</span> ${gap.topCitedDomains
+                        .map(
+                          (d) =>
+                            `<span class="dom-tag">${escapeHtml(`${d.domain} (${formatInt(d.count)})`)}</span>`,
+                        )
+                        .join(' ')}</span>`
+                    : '';
+                return `<li class="change-item change-item--gap">
+                  <div class="change-item-top">
+                    <span class="change-prompt">${escapeHtml(gap.promptText)}</span>
+                    <span class="delta-pill delta-pill--down">${escapeHtml(rateText)}</span>
+                  </div>
+                  ${compHtml || domHtml ? `<div class="change-item-meta">${compHtml}${compHtml && domHtml ? ' · ' : ''}${domHtml}</div>` : ''}
+                </li>`;
+              })
+              .join('\n')}
+          </ul>
+        </div>`
+      : '';
 
-  const pointsRoiSectionHtml = pointsRoi
-    ? `<section class="section-card">
-      <h2>${escapeHtml(dict.sectionPointsTitle)}</h2>
+  const changesBlockHtml =
+    gainsHtml || gapsHtml
+      ? `<div class="sub-block">
+          <h3>${escapeHtml(dict.subChangesTitle)}</h3>
+          <div class="changes-grid">${gainsHtml}${gapsHtml}</div>
+        </div>`
+      : '';
+
+  // Module 3: Work Done This Week
+  const monitoringText = work
+    ? lang === 'zh'
+      ? `本周完成 ${formatInt(work.runsCompleted)} 轮监测（覆盖 ${formatInt(work.promptsCovered)} 个问句、${formatInt(work.validObservations)} 次有效观测），新增/更新 ${formatInt(work.briefsCreatedOrUpdated)} 条高优写作建议。`
+      : `Completed ${formatInt(work.runsCompleted)} monitoring run(s) across ${formatInt(work.promptsCovered)} prompt(s) and ${formatInt(work.validObservations)} valid observation(s), with ${formatInt(work.briefsCreatedOrUpdated)} brief(s) created or updated.`
+    : lang === 'zh'
+      ? `本周期累计完成 ${formatInt(totalObs)} 次有效 AI 引擎观测。`
+      : `Completed ${formatInt(totalObs)} valid AI engine observation(s) in this period.`;
+
+  const articlesBlockHtml =
+    work && work.articles.length > 0
+      ? `<div class="sub-block">
+          <h3>${escapeHtml(dict.subContentTitle)}</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>${escapeHtml(dict.articleColTitle)}</th>
+                <th>${escapeHtml(dict.articleColLine)}</th>
+                <th class="num">${escapeHtml(dict.articleColScore)}</th>
+                <th>${escapeHtml(dict.articleColStatus)}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${work.articles
+                .map((art) => {
+                  const statusLabel =
+                    safeLookup(ARTICLE_STATUS_LABELS[lang], art.status) ?? art.status;
+                  const statusClass =
+                    art.status === 'PUBLISHED'
+                      ? 'status-pill status-pill--published'
+                      : art.status === 'READY'
+                        ? 'status-pill status-pill--ready'
+                        : 'status-pill status-pill--draft';
+                  return `<tr>
+                    <td><strong>${escapeHtml(art.title)}</strong></td>
+                    <td class="muted">${escapeHtml(art.productLineName ?? dict.na)}</td>
+                    <td class="num">${escapeHtml(formatInt(art.geoScore))}</td>
+                    <td><span class="${statusClass}">${escapeHtml(statusLabel)}</span></td>
+                  </tr>`;
+                })
+                .join('\n')}
+            </tbody>
+          </table>
+          ${
+            work.articlesGenerated > work.articles.length
+              ? `<p class="table-footnote">${escapeHtml(
+                  lang === 'zh'
+                    ? `本周共生成 ${formatInt(work.articlesGenerated)} 篇稿件，此处展示最近 ${formatInt(work.articles.length)} 篇。`
+                    : `${formatInt(work.articlesGenerated)} articles generated in total; showing latest ${formatInt(work.articles.length)}.`,
+                )}</p>`
+              : ''
+          }
+        </div>`
+      : work
+        ? `<div class="sub-block">
+            <h3>${escapeHtml(dict.subContentTitle)}</h3>
+            <p class="status-line">${escapeHtml(dict.articlesEmpty)}</p>
+          </div>`
+        : '';
+
+  const retestHits = work?.retestHits ?? [];
+  const hasPublishOrRetest =
+    summary.funnel.publishedTotal > 0 ||
+    (work?.completedRetests ?? 0) > 0 ||
+    summary.channelRanking.length > 0 ||
+    retestHits.length > 0;
+
+  let distributionBlockHtml = '';
+  if (hasPublishOrRetest) {
+    const crawlRateText =
+      summary.funnel.crawlOkRate !== null
+        ? `${formatPct(summary.funnel.crawlOkRate, dict.na)} (${formatInt(summary.funnel.crawlOkCount)}/${formatInt(summary.funnel.crawlCheckedCount)})`
+        : dict.na;
+    const indexNowStatHtml =
+      summary.funnel.indexNowAttemptedCount > 0 && summary.funnel.indexNowRate !== null
+        ? `<div class="mini-stat">
+            <div class="mini-label">${escapeHtml(dict.funnelIndexNow)}</div>
+            <div class="mini-value">${escapeHtml(`${formatPct(summary.funnel.indexNowRate, dict.na)} (${formatInt(summary.funnel.indexNowSuccessCount)}/${formatInt(summary.funnel.indexNowAttemptedCount)})`)}</div>
+          </div>`
+        : '';
+
+    const channelTableHtml =
+      summary.channelRanking.length > 0
+        ? `<table>
+            <thead>
+              <tr>
+                <th>${escapeHtml(dict.channelColName)}</th>
+                <th class="num">${escapeHtml(dict.channelColPublished)}</th>
+                <th class="num">${escapeHtml(dict.channelColRetested)}</th>
+                <th class="num">${escapeHtml(dict.channelColHits)}</th>
+                <th class="num">${escapeHtml(dict.channelColDelta)}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${summary.channelRanking
+                .map((ch) => {
+                  const chLabel = localizeRoiReportChannelLabel(ch.channel, ch.provider, lang);
+                  const deltaPp =
+                    typeof ch.avgMentionRateDelta === 'number' &&
+                    Number.isFinite(ch.avgMentionRateDelta)
+                      ? ch.avgMentionRateDelta * 100
+                      : null;
+                  return `<tr>
+                    <td><strong>${escapeHtml(chLabel)}</strong></td>
+                    <td class="num">${escapeHtml(formatInt(ch.publishedCount))}</td>
+                    <td class="num">${escapeHtml(formatInt(ch.completedRetestCount))}</td>
+                    <td class="num">${escapeHtml(formatInt(ch.citationHitCount))}</td>
+                    <td class="num">${deltaPp !== null ? formatDeltaPpBadge(deltaPp, dict, { compact: true }) : `<span class="muted">${escapeHtml(dict.na)}</span>`}</td>
+                  </tr>`;
+                })
+                .join('\n')}
+            </tbody>
+          </table>`
+        : '';
+
+    const retestTableHtml =
+      retestHits.length > 0
+        ? `<table class="sub-table">
+            <thead>
+              <tr>
+                <th>${escapeHtml(dict.retestColArticle)}</th>
+                <th>${escapeHtml(dict.retestColLink)}</th>
+                <th class="num">${escapeHtml(dict.retestColMilestone)}</th>
+                <th class="num">${escapeHtml(dict.retestColDelta)}</th>
+                <th>${escapeHtml(dict.retestColStatus)}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${retestHits
+                .map((hit) => {
+                  const chLabel = localizeRoiReportChannelLabel(hit.channel, hit.provider, lang);
+                  const primaryName = hit.articleTitle
+                    ? `${hit.articleTitle} (${chLabel})`
+                    : chLabel;
+                  const beforeAfter =
+                    hit.beforeMentionRate !== null && hit.afterMentionRate !== null
+                      ? `${formatPct(hit.beforeMentionRate, dict.na)} -> ${formatPct(hit.afterMentionRate, dict.na)}`
+                      : hit.afterMentionRate !== null
+                        ? formatPct(hit.afterMentionRate, dict.na)
+                        : dict.na;
+                  return `<tr>
+                    <td><strong>${escapeHtml(primaryName)}</strong></td>
+                    <td class="mono muted">${escapeHtml(formatCleanDisplayUrl(hit.publishedUrl))}</td>
+                    <td class="num">T+${escapeHtml(formatInt(hit.milestoneDay))}</td>
+                    <td class="num">${escapeHtml(beforeAfter)} ${formatDeltaPpBadge(hit.mentionRateDeltaPp, dict, { compact: true })}</td>
+                    <td><span class="${hit.citationHit ? 'status-pill status-pill--published' : 'status-pill status-pill--draft'}">${escapeHtml(hit.citationHit ? dict.retestStatusHit : dict.retestStatusMiss)}</span></td>
+                  </tr>`;
+                })
+                .join('\n')}
+            </tbody>
+          </table>`
+        : '';
+
+    distributionBlockHtml = `<div class="sub-block">
+      <h3>${escapeHtml(dict.subDistributionTitle)}</h3>
       <div class="mini-grid">
         <div class="mini-stat">
-          <div class="mini-label">${escapeHtml(dict.pointsTotalSpent)}</div>
-          <div class="mini-value">${escapeHtml(formatInt(pointsRoi.totalPointsSpent))} ${escapeHtml(dict.unitPoints)}</div>
+          <div class="mini-label">${escapeHtml(dict.funnelPublished)}</div>
+          <div class="mini-value">${escapeHtml(formatInt(summary.funnel.publishedTotal))}</div>
+          <div class="mini-sub">${escapeHtml(`${dict.funnelTierLabel}: ${formatInt(summary.funnel.l1Count)} / ${formatInt(summary.funnel.l2Count)} / ${formatInt(summary.funnel.l3Count)}`)}</div>
         </div>
         <div class="mini-stat">
-          <div class="mini-label">${escapeHtml(dict.pointsArticlesPublished)}</div>
-          <div class="mini-value">${escapeHtml(formatInt(pointsRoi.articlesPublished))}</div>
+          <div class="mini-label">${escapeHtml(dict.funnelCrawlOk)}</div>
+          <div class="mini-value mini-value--lift">${escapeHtml(crawlRateText)}</div>
         </div>
-        <div class="mini-stat">
-          <div class="mini-label">${escapeHtml(dict.pointsCitationsGained)}</div>
-          <div class="mini-value">${escapeHtml(formatInt(pointsRoi.citationHitsGained))}</div>
-        </div>
-        <div class="mini-stat">
-          <div class="mini-label">${escapeHtml(dict.pointsPerArticle)}</div>
-          <div class="mini-value">${escapeHtml(pointsRoi.pointsPerPublishedArticle !== null ? `${formatDecimal(pointsRoi.pointsPerPublishedArticle, 1, dict.na)} ${dict.unitPoints}` : dict.na)}</div>
-        </div>
-        <div class="mini-stat">
-          <div class="mini-label">${escapeHtml(dict.pointsPerCitation)}</div>
-          <div class="mini-value">${escapeHtml(pointsRoi.pointsPerCitationHit !== null ? `${formatDecimal(pointsRoi.pointsPerCitationHit, 1, dict.na)} ${dict.unitPoints}` : dict.na)}</div>
-        </div>
+        ${indexNowStatHtml}
       </div>
-    </section>`
-    : '';
+      ${channelTableHtml}
+      ${retestTableHtml}
+    </div>`;
+  } else {
+    const highScoreReady = work?.highScoreReadyArticles ?? 0;
+    const readyUnpub = work?.readyUnpublishedArticles ?? 0;
+    const collapsedMsg =
+      highScoreReady > 0
+        ? lang === 'zh'
+          ? `本周暂未对外发布，当前有 ${formatInt(highScoreReady)} 篇高分成稿待发布。`
+          : `No external publishing yet this period; ${formatInt(highScoreReady)} high-score article(s) ready to publish.`
+        : readyUnpub > 0
+          ? lang === 'zh'
+            ? `本周暂未对外发布，当前有 ${formatInt(readyUnpub)} 篇成稿待发布。`
+            : `No external publishing yet this period; ${formatInt(readyUnpub)} draft(s) awaiting publish.`
+          : lang === 'zh'
+            ? '本周暂未对外发布，也暂无已完成复测记录。'
+            : 'No external publishing or completed retests recorded in this period.';
+    distributionBlockHtml = `<div class="sub-block">
+      <h3>${escapeHtml(dict.subDistributionTitle)}</h3>
+      <p class="status-line">${escapeHtml(collapsedMsg)}</p>
+    </div>`;
+  }
 
-  const trendSvg = renderMilestoneTrendSvg(summary.milestoneTrend, dict);
-  const funnelSvg = renderDistributionFunnelSvg(summary.funnel, dict);
+  // Module 4: Next Week Top 3 Actions
+  const actionsSectionHtml =
+    nextActions.length > 0
+      ? `<section class="section-card">
+          <h2>${escapeHtml(dict.sectionActionsTitle)}</h2>
+          <ol class="action-list">
+            ${nextActions
+              .slice(0, 3)
+              .map(
+                (action) => `<li class="action-item">
+                <span class="action-index">${escapeHtml(String(action.priority))}</span>
+                <div class="action-body">
+                  <div class="action-title">${escapeHtml(action.title)}</div>
+                  <div class="action-detail">${escapeHtml(action.detail)}</div>
+                </div>
+              </li>`,
+              )
+              .join('\n')}
+          </ol>
+        </section>`
+      : '';
+
+  const lowSampleFootnoteHtml =
+    totalObs < 20
+      ? `<div class="low-sample-note">${escapeHtml(
+          lang === 'zh'
+            ? `注：本周有效观测不足 20 次（共 ${formatInt(totalObs)} 次），样本较少，仅供参考。`
+            : `Note: Fewer than 20 valid observations this period (${formatInt(totalObs)} total); treat as directional reference.`,
+        )}</div>`
+      : '';
 
   return `<!DOCTYPE html>
 <html lang="${escapeHtml(effectiveLocale)}">
@@ -774,7 +963,7 @@ export function renderRoiReportHtml(input: RoiReportHtmlRenderInput): string {
   <style>
     @page {
       size: A4;
-      margin: 14mm;
+      margin: 12mm;
     }
     * {
       box-sizing: border-box;
@@ -784,195 +973,470 @@ export function renderRoiReportHtml(input: RoiReportHtmlRenderInput): string {
     html, body {
       margin: 0;
       padding: 0;
-      background: #f8fafc;
-      color: #0f172a;
+      background: #090B0A;
+      color: #EEF2F0;
       font-family: ${fontStack};
-      font-size: 14px;
+      font-size: 13.5px;
       line-height: 1.55;
     }
     .report-shell {
-      max-width: 900px;
+      max-width: 920px;
       margin: 24px auto;
-      padding: 32px;
-      background: #ffffff;
-      border: 1px solid #e2e8f0;
+      padding: 28px;
+      background: #111513;
+      border: 1px solid rgba(255, 255, 255, 0.08);
       border-radius: 12px;
-      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
     }
     .report-header {
-      border-bottom: 2px solid #0f172a;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
       padding-bottom: 18px;
-      margin-bottom: 24px;
+      margin-bottom: 22px;
+    }
+    .header-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
     }
     .brand-badge {
-      display: inline-block;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       font-size: 12px;
       font-weight: 600;
-      color: #0284c7;
-      background: #e0f2fe;
+      color: #C5F04A;
+      background: rgba(197, 240, 74, 0.12);
+      border: 1px solid rgba(197, 240, 74, 0.24);
       padding: 4px 10px;
       border-radius: 999px;
-      margin-bottom: 10px;
+    }
+    .pulse-mark {
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .period-tag {
+      display: inline-block;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #ADB6B2;
+      background: #181D1B;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 3px 9px;
+      border-radius: 999px;
     }
     h1 {
       margin: 0 0 10px 0;
-      font-size: 24px;
+      font-size: 22px;
       line-height: 1.3;
-      color: #0f172a;
+      font-weight: 700;
+      color: #EEF2F0;
     }
     h2 {
       margin: 0 0 14px 0;
-      font-size: 16px;
+      font-size: 15.5px;
       font-weight: 700;
-      color: #0f172a;
-      border-left: 3px solid #0284c7;
+      color: #EEF2F0;
+      border-left: 3px solid #C5F04A;
       padding-left: 10px;
+    }
+    h3 {
+      margin: 0 0 10px 0;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: #EEF2F0;
+    }
+    h4 {
+      margin: 0 0 8px 0;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #ADB6B2;
     }
     .meta-row {
       display: flex;
       flex-wrap: wrap;
-      gap: 10px 18px;
-      font-size: 12.5px;
-      color: #475569;
+      gap: 8px 18px;
+      font-size: 12px;
+      color: #ADB6B2;
     }
-    .meta-pill {
-      display: inline-block;
-      font-size: 11.5px;
+    .meta-row strong {
+      color: #EEF2F0;
       font-weight: 600;
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: #f1f5f9;
-      color: #0f172a;
     }
     .simulated-banner {
       margin-bottom: 18px;
       padding: 10px 14px;
       border-radius: 8px;
-      border: 1px solid #f59e0b;
-      background: #fffbeb;
-      color: #92400e;
-      font-size: 12.5px;
+      border: 1px solid rgba(242, 184, 75, 0.35);
+      background: rgba(242, 184, 75, 0.10);
+      color: #F2B84B;
+      font-size: 12px;
       font-weight: 500;
     }
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
       gap: 12px;
-      margin-bottom: 24px;
+      margin-bottom: 20px;
     }
     .kpi-card {
-      border: 1px solid #e2e8f0;
+      border: 1px solid rgba(255, 255, 255, 0.08);
       border-radius: 10px;
       padding: 14px;
-      background: #f8fafc;
+      background: #181D1B;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
     }
     .kpi-label {
       font-size: 12px;
-      color: #475569;
-      margin-bottom: 6px;
+      color: #ADB6B2;
     }
     .kpi-value {
-      font-size: 22px;
+      font-size: 24px;
       font-weight: 700;
-      color: #0f172a;
-      margin-bottom: 4px;
+      line-height: 1.15;
+      color: #EEF2F0;
+      font-variant-numeric: tabular-nums;
+    }
+    .kpi-value--accent {
+      color: #C5F04A;
+    }
+    .kpi-value--lift {
+      color: #3DE0C8;
     }
     .kpi-sub {
+      font-size: 11.5px;
+      color: #ADB6B2;
+      font-variant-numeric: tabular-nums;
+    }
+    .kpi-delta-row {
+      margin-top: auto;
+      padding-top: 2px;
+    }
+    .delivery-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 2px;
+    }
+    .delivery-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .delivery-num {
+      font-size: 20px;
+      font-weight: 700;
+      color: #EEF2F0;
+      font-variant-numeric: tabular-nums;
+    }
+    .delivery-num--lift {
+      color: #3DE0C8;
+    }
+    .delivery-lbl {
       font-size: 11px;
-      color: #64748b;
+      color: #ADB6B2;
+    }
+    .delta-pill {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .delta-pill--up {
+      color: #3DE0C8;
+      background: rgba(61, 224, 200, 0.14);
+    }
+    .delta-pill--down {
+      color: #FF7A59;
+      background: rgba(255, 122, 89, 0.14);
+    }
+    .delta-pill--muted {
+      color: #ADB6B2;
+      background: rgba(255, 255, 255, 0.06);
     }
     .section-card {
-      border: 1px solid #e2e8f0;
+      border: 1px solid rgba(255, 255, 255, 0.08);
       border-radius: 10px;
       padding: 18px;
-      margin-bottom: 20px;
-      background: #ffffff;
+      margin-bottom: 18px;
+      background: #111513;
     }
-    .chart-card {
-      overflow: hidden;
+    .sub-block {
+      margin-top: 14px;
     }
-    .mini-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-      gap: 10px;
-      margin-bottom: 14px;
+    .sub-block:first-of-type {
+      margin-top: 4px;
     }
-    .mini-stat {
-      border: 1px solid #e2e8f0;
+    .engine-bars-svg {
+      display: block;
+      margin-bottom: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.06);
       border-radius: 8px;
-      padding: 10px 12px;
-      background: #f8fafc;
-    }
-    .mini-label {
-      font-size: 11.5px;
-      color: #475569;
-      margin-bottom: 4px;
-    }
-    .mini-value {
-      font-size: 17px;
-      font-weight: 700;
-      color: #0f172a;
     }
     table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 12px;
+      font-size: 12.5px;
+    }
+    .sub-table {
+      margin-top: 12px;
     }
     th, td {
-      padding: 7px 8px;
-      border-bottom: 1px solid #e2e8f0;
+      padding: 8px 9px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
       text-align: left;
+      vertical-align: middle;
     }
     th {
-      background: #f8fafc;
-      color: #334155;
+      background: #181D1B;
+      color: #ADB6B2;
       font-weight: 600;
+      font-size: 11.5px;
+    }
+    td {
+      color: #EEF2F0;
     }
     .num {
       text-align: right;
       font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .num-inline {
+      font-variant-numeric: tabular-nums;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      word-break: break-all;
+    }
+    .muted {
+      color: #ADB6B2;
     }
     .empty-cell {
       text-align: center;
-      color: #64748b;
-      padding: 18px 10px;
+      color: #838D89;
+      padding: 16px 10px;
+    }
+    .comp-tag {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 600;
+      color: #FF7A59;
+      background: rgba(255, 122, 89, 0.14);
+      padding: 1px 7px;
+      border-radius: 4px;
+    }
+    .dom-tag {
+      display: inline-block;
+      font-size: 11px;
+      color: #ADB6B2;
+      background: #181D1B;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+    .changes-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 14px;
+    }
+    .change-col {
+      background: #181D1B;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .change-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .change-item {
+      padding-bottom: 8px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .change-item:last-child {
+      padding-bottom: 0;
+      border-bottom: none;
+    }
+    .change-item-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .change-prompt {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #EEF2F0;
+      word-break: break-word;
+    }
+    .change-item-meta {
+      margin-top: 4px;
+      font-size: 11.5px;
+      color: #ADB6B2;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 8px;
+      align-items: center;
+    }
+    .status-line {
+      margin: 0;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #181D1B;
+      color: #ADB6B2;
+      font-size: 12.5px;
+    }
+    .mini-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .mini-stat {
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 8px;
+      padding: 10px 12px;
+      background: #181D1B;
+    }
+    .mini-label {
+      font-size: 11.5px;
+      color: #ADB6B2;
+      margin-bottom: 3px;
+    }
+    .mini-value {
+      font-size: 16px;
+      font-weight: 700;
+      color: #EEF2F0;
+      font-variant-numeric: tabular-nums;
+    }
+    .mini-value--lift {
+      color: #3DE0C8;
+    }
+    .mini-sub {
+      font-size: 11px;
+      color: #838D89;
+      margin-top: 2px;
+    }
+    .status-pill {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .status-pill--published {
+      color: #3DE0C8;
+      background: rgba(61, 224, 200, 0.14);
+    }
+    .status-pill--ready {
+      color: #C5F04A;
+      background: rgba(197, 240, 74, 0.14);
+    }
+    .status-pill--draft {
+      color: #ADB6B2;
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .action-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .action-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: #181D1B;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .action-index {
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      background: #C5F04A;
+      color: #0A0C0B;
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .action-body {
+      min-width: 0;
+      flex: 1;
+    }
+    .action-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #EEF2F0;
+      margin-bottom: 3px;
+    }
+    .action-detail {
+      font-size: 12px;
+      color: #ADB6B2;
     }
     .table-footnote {
-      margin: 10px 0 0 0;
+      margin: 8px 0 0 0;
       font-size: 11.5px;
-      color: #64748b;
+      color: #838D89;
     }
     .report-footer {
-      margin-top: 24px;
+      margin-top: 20px;
       padding-top: 14px;
-      border-top: 1px solid #e2e8f0;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
       font-size: 11.5px;
-      color: #64748b;
+      color: #838D89;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
       text-align: center;
+    }
+    .low-sample-note {
+      color: #ADB6B2;
+      font-size: 11.5px;
     }
     @media print {
       html, body {
-        background: #ffffff !important;
-        color: #0f172a !important;
+        background: #090B0A !important;
+        color: #EEF2F0 !important;
         margin: 0;
         padding: 0;
-        font-size: 11pt;
+        font-size: 10.5pt;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
       }
       .report-shell {
         max-width: none;
         margin: 0;
-        padding: 0;
-        box-shadow: none;
-        border: none;
+        padding: 16px;
+        background: #111513 !important;
+        border: 1px solid rgba(255, 255, 255, 0.08);
       }
-      .section-card,
       .kpi-card,
-      .chart-card,
+      .action-item,
+      .change-col,
+      .mini-stat,
       tr {
         break-inside: avoid;
         page-break-inside: avoid;
       }
-      h2, h3 {
+      h2, h3, h4 {
         break-after: avoid;
         page-break-after: avoid;
       }
@@ -985,7 +1449,10 @@ export function renderRoiReportHtml(input: RoiReportHtmlRenderInput): string {
 <body>
   <main class="report-shell">
     <header class="report-header">
-      <div class="brand-badge">${mastheadBadge}</div>
+      <div class="header-top">
+        <div class="brand-badge">${mastheadBadge}</div>
+        <span class="period-tag">${escapeHtml(periodTag)}</span>
+      </div>
       <h1>${escapeHtml(input.title)}</h1>
       <div class="meta-row">
         <span><strong>${escapeHtml(dict.brandLabel)}:</strong> ${escapeHtml(input.brandName)}</span>
@@ -993,121 +1460,82 @@ export function renderRoiReportHtml(input: RoiReportHtmlRenderInput): string {
         <span><strong>${escapeHtml(dict.marketLabel)}:</strong> ${escapeHtml(safeLookup(MARKET_LABELS[lang], market) ?? market)}</span>
         <span><strong>${escapeHtml(dict.periodLabel)}:</strong> ${escapeHtml(periodStartText)} ~ ${escapeHtml(periodEndText)}</span>
         <span><strong>${escapeHtml(dict.generatedAtLabel)}:</strong> ${escapeHtml(generatedAtText)}</span>
-        <span class="meta-pill">${escapeHtml(confLabel)}</span>
       </div>
     </header>
 
     ${ov.hasSimulatedObservations ? `<div class="simulated-banner" role="note">${escapeHtml(dict.simulatedBanner)}</div>` : ''}
 
-    <section class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-label">${escapeHtml(dict.kpiMentionRate)}</div>
-        <div class="kpi-value">${escapeHtml(formatPct(ov.mentionRate, dict.na))}</div>
-        <div class="kpi-sub">${escapeHtml(wilsonSummary)}</div>
-      </div>
-      ${top1CardHtml}
-      <div class="kpi-card">
-        <div class="kpi-label">${escapeHtml(dict.kpiCitationRate)}</div>
-        <div class="kpi-value">${escapeHtml(formatPct(ov.citationRate, dict.na))}</div>
-        <div class="kpi-sub">${escapeHtml(`${formatInt(ov.citationHits)}/${formatInt(ov.totalObservations)} ${dict.kpiObservationsSuffix}`)}</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">${escapeHtml(dict.kpiOwnedCitationRate)}</div>
-        <div class="kpi-value">${escapeHtml(formatPct(ov.ownedCitationRate, dict.na))}</div>
-        <div class="kpi-sub">${escapeHtml(`${formatInt(ov.ownedCitationHits)}/${formatInt(ov.totalObservations)} ${dict.kpiObservationsSuffix}`)}</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">${escapeHtml(dict.kpiDidNetLift)}</div>
-        <div class="kpi-value">${escapeHtml(didCardValue)}</div>
-        <div class="kpi-sub">${escapeHtml(didCardSub)}</div>
-      </div>
-    </section>
+    <section class="section-card">
+      <h2>${escapeHtml(dict.sectionOverviewTitle)}</h2>
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">${escapeHtml(dict.kpiMentionRate)}</div>
+          <div class="kpi-value kpi-value--accent">${escapeHtml(formatPct(ov.mentionRate, dict.na))}</div>
+          <div class="kpi-sub">${escapeHtml(`${formatInt(mentionHits)}/${formatInt(totalObs)} ${dict.obsUnit}`)}</div>
+          <div class="kpi-delta-row">${formatDeltaPpBadge(prev?.mentionRateDeltaPp, dict)}</div>
+        </div>
 
-    <section class="section-card chart-card">
-      <h2>${escapeHtml(dict.sectionTrendTitle)}</h2>
-      ${trendSvg}
-    </section>
+        <div class="kpi-card">
+          <div class="kpi-label">${escapeHtml(dict.kpiTop1Rate)}</div>
+          <div class="kpi-value">${escapeHtml(top1ValText)}</div>
+          <div class="kpi-sub">${escapeHtml(top1SubText)}</div>
+          <div class="kpi-delta-row">${formatDeltaPpBadge(prev?.top1RateDeltaPp, dict)}</div>
+        </div>
 
-    <section class="section-card chart-card">
-      <h2>${escapeHtml(dict.sectionFunnelTitle)}</h2>
-      ${funnelSvg}
+        <div class="kpi-card">
+          <div class="kpi-label">${escapeHtml(dict.kpiOwnedCitationRate)}</div>
+          <div class="kpi-value kpi-value--lift">${escapeHtml(formatPct(ov.ownedCitationRate, dict.na))}</div>
+          <div class="kpi-sub">${escapeHtml(ownedSubParts.join(' · '))}</div>
+          <div class="kpi-delta-row">${formatDeltaPpBadge(prev?.ownedCitationRateDeltaPp, dict)}</div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label">${escapeHtml(dict.kpiDeliveryTitle)}</div>
+          ${deliveryItemsHtml}
+        </div>
+      </div>
     </section>
 
     <section class="section-card">
-      <h2>${escapeHtml(dict.sectionEngineTitle)}</h2>
-      <table>
-        <thead>
-          <tr>
-            <th>${escapeHtml(dict.engineColName)}</th>
-            <th class="num">${escapeHtml(dict.engineColObs)}</th>
-            <th class="num">${escapeHtml(dict.engineColMention)}</th>
-            <th class="num">${escapeHtml(dict.engineColTop1)}</th>
-            <th class="num">${escapeHtml(dict.engineColTop3)}</th>
-            <th class="num" title="${escapeHtml(dict.mrrFootnote)}">${escapeHtml(dict.engineColMrr)}</th>
-            <th class="num">${escapeHtml(dict.engineColAvgPos)}</th>
-            <th class="num">${escapeHtml(dict.engineColCitation)}</th>
-            <th class="num">${escapeHtml(dict.engineColOwned)}</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${engineRowsHtml}
-        </tbody>
-      </table>
-      <p class="table-footnote">${escapeHtml(dict.mrrFootnote)}</p>
-    </section>
-
-    <section class="section-card">
-      <h2>${escapeHtml(dict.sectionChannelTitle)}</h2>
-      <table>
-        <thead>
-          <tr>
-            <th>${escapeHtml(dict.channelColName)}</th>
-            <th>${escapeHtml(dict.channelColMode)}</th>
-            <th class="num">${escapeHtml(dict.channelColPublished)}</th>
-            <th class="num">${escapeHtml(dict.channelColRetested)}</th>
-            <th class="num">${escapeHtml(dict.channelColCitationHits)}</th>
-            <th class="num">${escapeHtml(dict.channelColCitationRate)}</th>
-            <th class="num">${escapeHtml(dict.channelColDelta)}</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${channelRowsHtml}
-        </tbody>
-      </table>
-    </section>
-
-    <section class="section-card">
-      <h2>${escapeHtml(dict.sectionNearMissTitle)}</h2>
-      <div class="mini-grid">
-        <div class="mini-stat">
-          <div class="mini-label">${escapeHtml(dict.nearMissTotal)}</div>
-          <div class="mini-value">${escapeHtml(formatInt(summary.nearMiss.totalOpportunities))}</div>
-        </div>
-        <div class="mini-stat">
-          <div class="mini-label">${escapeHtml(dict.nearMissBoosts)}</div>
-          <div class="mini-value">${escapeHtml(formatInt(summary.nearMiss.boostBriefsCreated))}</div>
-        </div>
-        <div class="mini-stat">
-          <div class="mini-label">${escapeHtml(dict.nearMissConverted)}</div>
-          <div class="mini-value">${escapeHtml(formatInt(summary.nearMiss.convertedToCited))}</div>
-        </div>
+      <h2>${escapeHtml(dict.sectionBreakdownTitle)}</h2>
+      ${productLinesHtml}
+      <div class="sub-block">
+        <h3>${escapeHtml(dict.subEnginesTitle)}</h3>
+        ${engineBarsSvg}
+        <table>
+          <thead>
+            <tr>
+              <th>${escapeHtml(dict.engineColName)}</th>
+              <th class="num">${escapeHtml(dict.engineColObs)}</th>
+              <th class="num">${escapeHtml(dict.engineColMention)}</th>
+              <th class="num">${escapeHtml(dict.engineColTop1)}</th>
+              <th class="num">${escapeHtml(dict.engineColOwned)}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${engineRowsHtml}
+          </tbody>
+        </table>
       </div>
-      <table>
-        <thead>
-          <tr>
-            <th>${escapeHtml(dict.nearMissColTier)}</th>
-            <th class="num">${escapeHtml(dict.nearMissColCount)}</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${nearMissRowsHtml}
-        </tbody>
-      </table>
+      ${changesBlockHtml}
     </section>
 
-    ${pointsRoiSectionHtml}
+    <section class="section-card">
+      <h2>${escapeHtml(dict.sectionWorkTitle)}</h2>
+      <div class="sub-block">
+        <h3>${escapeHtml(dict.subMonitoringTitle)}</h3>
+        <p class="status-line">${escapeHtml(monitoringText)}</p>
+      </div>
+      ${articlesBlockHtml}
+      ${distributionBlockHtml}
+    </section>
 
-    <footer class="report-footer">${footerLine}</footer>
+    ${actionsSectionHtml}
+
+    <footer class="report-footer">
+      ${lowSampleFootnoteHtml}
+      <div>${footerLine}</div>
+    </footer>
   </main>
 </body>
 </html>
