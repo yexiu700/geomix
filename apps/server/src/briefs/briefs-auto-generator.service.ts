@@ -909,9 +909,16 @@ export class BriefsAutoGeneratorService implements OnVisibilityRunCompleteHook {
           presentFactSlots,
         };
 
+        const observationFingerprint = candidate.observations
+          .map(
+            (obs) =>
+              `${obs.id}:${obs.brandMentioned ? 1 : 0}:${obs.brandPosition ?? ''}:${obs.brandSentiment ?? ''}:${obs.answerText?.length ?? 0}`,
+          )
+          .sort()
+          .join('|');
         const digest = createHash('sha256')
           .update(
-            `${run.id}:${candidate.sourceType}:${candidate.targetPrompt}:${candidate.sourceCitationUrl ?? ''}`,
+            `${run.id}:${candidate.sourceType}:${candidate.targetPrompt}:${candidate.sourceCitationUrl ?? ''}:${observationFingerprint}`,
           )
           .digest('hex')
           .slice(0, 16);

@@ -384,6 +384,7 @@ export const VISIBILITY_OBSERVATION_ERROR_CODES = [
   'schema',
   'offline_no_search',
   'watchdog_timeout',
+  'billing_closed',
   'unknown',
 ] as const;
 
@@ -401,6 +402,7 @@ export const VISIBILITY_OBSERVATION_ERROR_LABELS: Readonly<
   schema: '响应结构异常',
   offline_no_search: '未联网检索',
   watchdog_timeout: '任务滞留超时',
+  billing_closed: '冻结单已结单',
   unknown: '采集异常',
 };
 
@@ -418,6 +420,7 @@ export function inferVisibilityObservationErrorCode(
 ): VisibilityObservationErrorCode | null {
   if (!message || !message.trim()) return null;
   const text = message.trim();
+  if (/冻结单已结单|冻结单不存在|billing_closed/i.test(text)) return 'billing_closed';
   if (/滞留|无响应|watchdog/i.test(text)) return 'watchdog_timeout';
   if (/超时|timeout/i.test(text)) return 'timeout';
   if (/维护中|暂未上线|未开通/i.test(text)) return 'engine_not_available';
