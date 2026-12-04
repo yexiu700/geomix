@@ -70,6 +70,7 @@ describe('schema migrations contract', () => {
       '20261125090000_geomix_v2_2_roi_connectors',
       '20261126090000_geomix_product_lines_budget_cap',
       '20261203100000_geo_article_seo_metadata',
+      '20261203120000_brand_media_tagging',
     ]);
     const sql = readFileSync(
       resolve(migrationsDir, '20261116120000_init', 'migration.sql'),
@@ -251,6 +252,24 @@ describe('schema migrations contract', () => {
     expect(seoMetaSql).toContain('ADD COLUMN IF NOT EXISTS "slug"');
     expect(seoMetaSql.toLowerCase()).not.toContain('drop table');
     expect(seoMetaSql.toLowerCase()).not.toContain('create extension');
+    const mediaTagSql = readFileSync(
+      resolve(migrationsDir, '20261203120000_brand_media_tagging', 'migration.sql'),
+      'utf8',
+    );
+    expect(mediaTagSql).toContain('CREATE TYPE "MediaShotType" AS ENUM');
+    expect(mediaTagSql).toContain('CREATE TYPE "MediaTagStatus" AS ENUM');
+    expect(mediaTagSql).toContain('ALTER TABLE "BrandMediaAsset"');
+    expect(mediaTagSql).toContain('ADD COLUMN IF NOT EXISTS "shotType"');
+    expect(mediaTagSql).toContain('ADD COLUMN IF NOT EXISTS "tags"');
+    expect(mediaTagSql).toContain('ADD COLUMN IF NOT EXISTS "description"');
+    expect(mediaTagSql).toContain('ADD COLUMN IF NOT EXISTS "tagStatus"');
+    expect(mediaTagSql).toContain('ADD COLUMN IF NOT EXISTS "embedding" vector(1024)');
+    expect(mediaTagSql).toContain('idx_brand_media_asset_embedding');
+    expect(mediaTagSql.toLowerCase()).toContain('using hnsw');
+    expect(mediaTagSql.toLowerCase()).toContain('vector_cosine_ops');
+    expect(mediaTagSql).toContain('ON DELETE SET NULL');
+    expect(mediaTagSql.toLowerCase()).not.toContain('drop table');
+    expect(mediaTagSql.toLowerCase()).not.toContain('create extension');
     const schema = readFileSync(resolve(packageRoot, 'prisma/schema.prisma'), 'utf8');
     const models = [...schema.matchAll(/^model (\w+) \{/gm)].map((match) => match[1]);
     expect(models).toEqual(SCHEMA_MODELS);

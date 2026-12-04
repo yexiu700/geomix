@@ -8,6 +8,8 @@ import {
   GEO_TARGET_FORMATS,
   HUMANIZE_PRESETS,
   L1_CHANNEL_PROVIDERS,
+  MEDIA_SHOT_TYPES,
+  MEDIA_TAG_STATUSES,
   NEAR_MISS_TIERS,
 } from '@geomix/shared';
 import { describe, expect, it } from 'vitest';
@@ -22,6 +24,8 @@ import {
   GEO_REWRITE_ACTION_SHORT,
   GEO_TARGET_FORMAT_SHORT,
   HUMANIZE_PRESET_SHORT,
+  MEDIA_SHOT_TYPE_SHORT,
+  MEDIA_TAG_STATUS_SHORT,
   NEAR_MISS_TIER_SHORT,
   WORKSPACE_NAV_SHORT,
 } from './short-labels';
@@ -38,6 +42,8 @@ describe('short-labels', () => {
     expect(Object.keys(GEO_BRIEF_SOURCE_SHORT)).toEqual([...GEO_BRIEF_SOURCES]);
     expect(Object.keys(NEAR_MISS_TIER_SHORT)).toEqual([...NEAR_MISS_TIERS]);
     expect(Object.keys(GEO_MARKET_SHORT)).toEqual([...GEO_MARKETS]);
+    expect(Object.keys(MEDIA_SHOT_TYPE_SHORT)).toEqual([...MEDIA_SHOT_TYPES]);
+    expect(Object.keys(MEDIA_TAG_STATUS_SHORT)).toEqual([...MEDIA_TAG_STATUSES]);
     expect(Object.keys(WORKSPACE_NAV_SHORT)).toEqual([
       '/home',
       '/brands',
@@ -58,6 +64,8 @@ describe('short-labels', () => {
       GEO_BRIEF_SOURCE_SHORT,
       NEAR_MISS_TIER_SHORT,
       GEO_MARKET_SHORT,
+      MEDIA_SHOT_TYPE_SHORT,
+      MEDIA_TAG_STATUS_SHORT,
       WORKSPACE_NAV_SHORT,
     ];
 

@@ -95,6 +95,22 @@ enum BrandMediaOrigin {
   AI_INLINE_GEN
 }
 
+enum MediaShotType {
+  PRODUCT
+  DETAIL
+  SCENARIO
+  COMPARISON
+  PROOF
+  OTHER
+}
+
+enum MediaTagStatus {
+  NONE
+  TAGGING
+  READY
+  FAILED
+}
+
 enum VisibilityTriggerType {
   MANUAL
   RETEST
@@ -557,6 +573,7 @@ model BrandProductLine {
   updatedAt           DateTime @updatedAt
 
   facts          BrandFact[]
+  mediaAssets    BrandMediaAsset[]
   visibilityRuns VisibilityRun[]
   geoBriefs      GeoBrief[]
   geoArticles    GeoArticle[]
@@ -608,28 +625,40 @@ model BrandFactChunk {
 }
 
 model BrandMediaAsset {
-  id        String           @id @default(cuid())
-  tenantId  String
-  tenant    Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  brandId   String
-  brand     Brand            @relation(fields: [brandId], references: [id], onDelete: Cascade)
-  origin    BrandMediaOrigin @default(PRODUCT_UPLOAD)
-  title     String
-  objectKey String           @unique
-  thumbKey  String?
-  url       String
-  thumbUrl  String?
-  mime      String
-  bytes     Int
-  width     Int
-  height    Int
-  aiPrompt  String?
-  aiModel   String?
-  usedCount Int              @default(0)
-  createdAt DateTime         @default(now())
+  id            String                       @id @default(cuid())
+  tenantId      String
+  tenant        Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  brandId       String
+  brand         Brand                        @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  productLineId String?
+  productLine   BrandProductLine?            @relation(fields: [productLineId], references: [id], onDelete: SetNull)
+  origin        BrandMediaOrigin             @default(PRODUCT_UPLOAD)
+  title         String
+  shotType      MediaShotType?
+  tags          String[]                     @default([])
+  description   String?
+  tagStatus     MediaTagStatus               @default(NONE)
+  embedding     Unsupported("vector(1024)")?
+  // 迁移里用 HNSW（vector_cosine_ops）。这里声明同名索引，避免 migrate dev 把它当成多余对象删掉。
+  objectKey     String                       @unique
+  thumbKey      String?
+  url           String
+  thumbUrl      String?
+  mime          String
+  bytes         Int
+  width         Int
+  height        Int
+  aiPrompt      String?
+  aiModel       String?
+  usedCount     Int                          @default(0)
+  createdAt     DateTime                     @default(now())
 
   @@index([tenantId, brandId, createdAt])
   @@index([tenantId, brandId, origin])
+  @@index([tenantId, brandId, productLineId])
+  @@index([tenantId, brandId, shotType])
+  @@index([tenantId, brandId, tagStatus])
+  @@index([embedding], map: "idx_brand_media_asset_embedding")
 }
 
 // ===================== AI 可见度诊断 =====================

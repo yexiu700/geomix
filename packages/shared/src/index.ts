@@ -96,6 +96,7 @@ export {
   QUALITY_LLM_SCENES,
   ROBOTS_CACHE_MS,
   STORAGE_MAX_OBJECT_BYTES,
+  VISION_TIMEOUT_MS,
   readLlmDocument,
   resolveEmbeddingSettings,
   resolveFetchSettings,
@@ -103,6 +104,7 @@ export {
   resolveLlmRoute,
   resolveSearchSettings,
   resolveStorageSettings,
+  resolveVisionSettings,
 } from './adapters';
 export type {
   EmbeddingSettings,
@@ -113,6 +115,7 @@ export type {
   LlmScene,
   SearchSettings,
   StorageSettings,
+  VisionSettings,
 } from './adapters';
 export {
   CRUD_EMPTY_TEXT,
@@ -229,3 +232,4 @@ export * from './locales';
 export * from './roi-report';
 export * from './extension-bridge';
 export * from './product-lines';
+export * from './media-tags';

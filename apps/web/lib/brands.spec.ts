@@ -2,6 +2,8 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  autoTagBrandMedia,
+  autoTagBrandMediaBatch,
   createBrand,
   createBrandProductLine,
   deleteBrand,
@@ -15,6 +17,7 @@ import {
   listBrandMedia,
   listBrandProductLines,
   listBrands,
+  matchBrandMedia,
   resolveMediaUrl,
   saveBrandFacts,
   updateBrand,
@@ -249,6 +252,44 @@ describe('apps/web/lib/brands v2 API client', () => {
       method: 'GET',
       storage: undefined,
       signal: ctrl.signal,
+    });
+  });
+
+  it('routes media tagging filters, auto-tag, batch auto-tag, and writing match helpers cleanly', async () => {
+    requestMock.mockResolvedValue({ items: [] });
+
+    await listBrandMedia('b1', { shotType: 'SCENARIO', q: 'iPhone', productLineId: 'pl_1' });
+    expect(requestMock).toHaveBeenLastCalledWith(
+      '/brands/b1/media?productLineId=pl_1&shotType=SCENARIO&q=iPhone',
+      {
+        method: 'GET',
+        storage: undefined,
+        signal: undefined,
+      },
+    );
+
+    await autoTagBrandMedia('b1', 'm1', { forceTitle: true });
+    expect(requestMock).toHaveBeenLastCalledWith('/brands/b1/media/m1/auto-tag', {
+      method: 'POST',
+      body: { forceTitle: true },
+      storage: undefined,
+      signal: undefined,
+    });
+
+    await autoTagBrandMediaBatch('b1', { onlyUntagged: true });
+    expect(requestMock).toHaveBeenLastCalledWith('/brands/b1/media/auto-tag-batch', {
+      method: 'POST',
+      body: { onlyUntagged: true },
+      storage: undefined,
+      signal: undefined,
+    });
+
+    await matchBrandMedia('b1', { query: 'iPhone USB-C', productLineId: 'pl_1', limit: 4 });
+    expect(requestMock).toHaveBeenLastCalledWith('/brands/b1/media/match', {
+      method: 'POST',
+      body: { query: 'iPhone USB-C', productLineId: 'pl_1', limit: 4 },
+      storage: undefined,
+      signal: undefined,
     });
   });
 });

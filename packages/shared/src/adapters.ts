@@ -49,6 +49,7 @@ export const LLM_TIMEOUT_MS = 30_000;
 export const LLM_STREAM_TIMEOUT_MS = 240_000;
 export const LLM_STREAM_IDLE_TIMEOUT_MS = 45_000;
 export const EMBEDDING_TIMEOUT_MS = 15_000;
+export const VISION_TIMEOUT_MS = 25_000;
 export const EMBEDDING_MAX_BATCH = 32;
 export const EMBEDDING_MAX_CHARS = 8_000;
 
@@ -248,6 +249,33 @@ export function resolveImageSettings(source: Record<string, string | undefined>)
     apiKeyEnv: 'IMAGE_API_KEY',
     model: (source.IMAGE_MODEL ?? 'fake-image').trim() || 'fake-image',
     timeoutMs: positiveInt(source.IMAGE_TIMEOUT_MS, LLM_TIMEOUT_MS, 'IMAGE_TIMEOUT_MS'),
+  };
+}
+
+export type VisionSettings = {
+  provider: 'fake' | 'openai';
+  baseUrl: string | null;
+  apiKeyEnv: 'VISION_API_KEY';
+  model: string;
+  timeoutMs: number;
+};
+
+export function resolveVisionSettings(source: Record<string, string | undefined>): VisionSettings {
+  const provider = (source.VISION_PROVIDER ?? 'fake').trim() || 'fake';
+  if (provider !== 'fake' && provider !== 'openai') {
+    throw new Error('VISION_PROVIDER must be fake or openai');
+  }
+  const baseUrl = (source.VISION_BASE_URL ?? '').trim();
+  if (provider === 'openai') {
+    if (!baseUrl) throw new Error('VISION_BASE_URL is required for the openai vision provider');
+    assertHttpsBase(baseUrl, 'vision');
+  }
+  return {
+    provider,
+    baseUrl: baseUrl || null,
+    apiKeyEnv: 'VISION_API_KEY',
+    model: (source.VISION_MODEL ?? 'fake-vision').trim() || 'fake-vision',
+    timeoutMs: positiveInt(source.VISION_TIMEOUT_MS, VISION_TIMEOUT_MS, 'VISION_TIMEOUT_MS'),
   };
 }
 

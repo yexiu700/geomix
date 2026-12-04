@@ -6,6 +6,11 @@ import {
   FACT_INDEX_ENQUEUER,
   FACT_INDEX_HANDLER,
 } from '../brands/brand-fact-index.runner';
+import {
+  BrandMediaTagRunner,
+  MEDIA_TAG_ENQUEUER,
+  MEDIA_TAG_HANDLER,
+} from '../brands/brand-media-tag.runner';
 import { BrandsService } from '../brands/brands.service';
 import { BriefsAutoGeneratorService } from '../briefs/briefs-auto-generator.service';
 import { SecretBox } from '../common/secret-box';
@@ -64,7 +69,14 @@ import { QueueRuntime } from './queue.runtime';
 import { StepGate } from './step-gate';
 import { WorkDriver } from './work-driver';
 
-export { DISTRIBUTION_ENQUEUER, DISTRIBUTION_HANDLER, VARIANT_JOB_ENQUEUER, VARIANT_JOB_HANDLER };
+export {
+  DISTRIBUTION_ENQUEUER,
+  DISTRIBUTION_HANDLER,
+  MEDIA_TAG_ENQUEUER,
+  MEDIA_TAG_HANDLER,
+  VARIANT_JOB_ENQUEUER,
+  VARIANT_JOB_HANDLER,
+};
 
 @Module({})
 export class QueueModule {
@@ -80,6 +92,7 @@ export class QueueModule {
         { provide: JOB_ENQUEUER, useExisting: QueueProducer },
         { provide: VISIBILITY_RUN_ENQUEUER, useExisting: QueueProducer },
         { provide: FACT_INDEX_ENQUEUER, useExisting: QueueProducer },
+        { provide: MEDIA_TAG_ENQUEUER, useExisting: QueueProducer },
         { provide: GEO_BATCH_ENQUEUER, useExisting: QueueProducer },
         { provide: DISTRIBUTION_ENQUEUER, useExisting: QueueProducer },
         { provide: VARIANT_JOB_ENQUEUER, useExisting: QueueProducer },
@@ -91,6 +104,7 @@ export class QueueModule {
         JOB_ENQUEUER,
         VISIBILITY_RUN_ENQUEUER,
         FACT_INDEX_ENQUEUER,
+        MEDIA_TAG_ENQUEUER,
         GEO_BATCH_ENQUEUER,
         DISTRIBUTION_ENQUEUER,
         VARIANT_JOB_ENQUEUER,
@@ -110,6 +124,7 @@ export class QueueModule {
         { provide: JOB_ENQUEUER, useExisting: QueueProducer },
         { provide: VISIBILITY_RUN_ENQUEUER, useExisting: QueueProducer },
         { provide: FACT_INDEX_ENQUEUER, useExisting: QueueProducer },
+        { provide: MEDIA_TAG_ENQUEUER, useExisting: QueueProducer },
         { provide: GEO_BATCH_ENQUEUER, useExisting: QueueProducer },
         { provide: DISTRIBUTION_ENQUEUER, useExisting: QueueProducer },
         { provide: VARIANT_JOB_ENQUEUER, useExisting: QueueProducer },
@@ -150,6 +165,8 @@ export class QueueModule {
         MaintenanceRunner,
         BrandFactIndexRunner,
         { provide: FACT_INDEX_HANDLER, useExisting: BrandFactIndexRunner },
+        BrandMediaTagRunner,
+        { provide: MEDIA_TAG_HANDLER, useExisting: BrandMediaTagRunner },
         StudioGenerationService,
         GeoBatchRunner,
         { provide: GEO_BATCH_HANDLER, useExisting: GeoBatchRunner },
@@ -174,6 +191,7 @@ export class QueueModule {
         QueueProducer,
         VISIBILITY_RUN_ENQUEUER,
         FACT_INDEX_ENQUEUER,
+        MEDIA_TAG_ENQUEUER,
         GEO_BATCH_ENQUEUER,
         DISTRIBUTION_ENQUEUER,
         DISTRIBUTION_HANDLER,
@@ -192,6 +210,7 @@ export class QueueModule {
         DistributionRunner,
         VisibilityRunRunner,
         BrandFactIndexRunner,
+        BrandMediaTagRunner,
         StudioGenerationService,
         GeoBatchRunner,
         BriefsAutoGeneratorService,

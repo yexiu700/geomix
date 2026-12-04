@@ -587,6 +587,7 @@ export function BrandsWorkspace() {
           <BrandMediaSection
             key={`media-${activeBrand.id}`}
             brand={activeBrand}
+            productLines={state.productLinesBrandId === activeBrand.id ? state.productLines : []}
             items={mediaItems}
             storage={mediaStorage}
             loading={mediaLoading}

@@ -44,6 +44,7 @@ export const PRISMA_BASE_ALLOWLIST: Readonly<Record<string, PrismaBaseAllowance>
   'billing/billing.service.ts': { category: 'billing', direct: 22, txOrRaw: 2 },
   'billing/quota.service.ts': { category: 'billing', direct: 2, txOrRaw: 2 },
   'brands/brand-fact-index.runner.ts': { category: 'worker', direct: 3, txOrRaw: 3 },
+  'brands/brand-media-tag.runner.ts': { category: 'worker', direct: 4, txOrRaw: 2 },
   'brands/brand-media.service.ts': { category: 'billing', direct: 0, txOrRaw: 2 },
   'brands/brands.service.ts': { category: 'billing', direct: 0, txOrRaw: 1 },
   'briefs/briefs-auto-generator.service.ts': { category: 'worker', direct: 1, txOrRaw: 1 },

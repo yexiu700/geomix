@@ -14,6 +14,12 @@ import {
   type FactIndexHandler,
 } from '../brands/brand-fact-index.runner';
 import {
+  MEDIA_TAG_ENQUEUER,
+  MEDIA_TAG_HANDLER,
+  type MediaTagHandler,
+  type MediaTagJobData,
+} from '../brands/brand-media-tag.runner';
+import {
   DISTRIBUTION_ENQUEUER,
   DISTRIBUTION_HANDLER,
   type DistributionHandler,
@@ -52,6 +58,8 @@ export {
   FACT_INDEX_HANDLER,
   GEO_BATCH_ENQUEUER,
   GEO_BATCH_HANDLER,
+  MEDIA_TAG_ENQUEUER,
+  MEDIA_TAG_HANDLER,
   VARIANT_JOB_ENQUEUER,
   VARIANT_JOB_HANDLER,
   VISIBILITY_RUN_ENQUEUER,
@@ -90,6 +98,9 @@ export class QueueRuntime implements OnModuleInit, OnModuleDestroy {
     @Optional()
     @Inject(VARIANT_JOB_HANDLER)
     private readonly variantJobRunner?: VariantJobHandler,
+    @Optional()
+    @Inject(MEDIA_TAG_HANDLER)
+    private readonly mediaTagger?: MediaTagHandler,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -164,6 +175,13 @@ export class QueueRuntime implements OnModuleInit, OnModuleDestroy {
       const factData = readFactIndexPayload(job.data);
       if (factData && this.factIndexer) {
         await this.factIndexer.process(factData);
+      }
+      return;
+    }
+    if (name === 'fact-index' && job.name === 'media-tag') {
+      const mediaData = readMediaTagPayload(job.data);
+      if (mediaData && this.mediaTagger) {
+        await this.mediaTagger.process(mediaData);
       }
       return;
     }
@@ -278,6 +296,33 @@ function readFactIndexPayload(data: unknown): { tenantId: string; brandId: strin
   if (!ID.test(tenantId) || !ID.test(brandId)) return null;
   if (tenantId === 'system' || brandId === 'system') return null;
   return { tenantId, brandId };
+}
+
+function readMediaTagPayload(data: unknown): MediaTagJobData | null {
+  if (!data || typeof data !== 'object') return null;
+  const raw = data as {
+    tenantId?: unknown;
+    brandId?: unknown;
+    mediaId?: unknown;
+    forceTitle?: unknown;
+  };
+  if (
+    typeof raw.tenantId !== 'string' ||
+    typeof raw.brandId !== 'string' ||
+    typeof raw.mediaId !== 'string'
+  ) {
+    return null;
+  }
+  if (!ID.test(raw.tenantId) || !ID.test(raw.brandId) || !ID.test(raw.mediaId)) return null;
+  if (raw.tenantId === 'system' || raw.brandId === 'system' || raw.mediaId === 'system') {
+    return null;
+  }
+  return {
+    tenantId: raw.tenantId,
+    brandId: raw.brandId,
+    mediaId: raw.mediaId,
+    ...(raw.forceTitle === true ? { forceTitle: true } : {}),
+  };
 }
 
 function readGeoBatchPayload(data: unknown): GeoBatchJobData | null {

@@ -10,6 +10,7 @@ import { BrandFactsService } from './brand-facts.service';
 import { BrandMarketAiSuggestService } from './brand-market-ai-suggest.service';
 import { BrandMediaController, BrandMediaPublicController } from './brand-media.controller';
 import { BrandMediaService } from './brand-media.service';
+import { BrandMediaTagRunner } from './brand-media-tag.runner';
 import { BrandProductLinesController } from './brand-product-lines.controller';
 import { BrandProductLinesService } from './brand-product-lines.service';
 import { BrandsController } from './brands.controller';
@@ -30,6 +31,7 @@ import { BrandsService } from './brands.service';
     BrandProductLinesService,
     FreeActionRateLimiter,
     BrandFactIndexRunner,
+    BrandMediaTagRunner,
     BrandFactsService,
     BrandMarketAiSuggestService,
     {
@@ -43,6 +45,7 @@ import { BrandsService } from './brands.service';
     BrandProductLinesService,
     BrandFactsService,
     BrandFactIndexRunner,
+    BrandMediaTagRunner,
     BrandMarketAiSuggestService,
     BrandMediaService,
     FreeActionRateLimiter,

@@ -7,6 +7,7 @@ import {
   GEO_TARGET_FORMAT_LABELS,
   LLM_STREAM_IDLE_TIMEOUT_MS,
   LLM_STREAM_TIMEOUT_MS,
+  MEDIA_SHOT_TYPE_LABELS,
   analyzeAiTaste,
   buildAntiAiDirective,
   buildArticleSeoMetadata,
@@ -22,6 +23,7 @@ import {
   lockMarkdownForRewrite,
   markdownToSanitizedHtml,
   normalizeLatinFullwidthPunctuation,
+  normalizeMediaTags,
   normalizeMissingFactPlaceholdersForMarket,
   postProcessArticleMarkdown,
   resolveEffectiveCategory,
@@ -29,6 +31,7 @@ import {
   resolveLocaleWritingDirective,
   resolveProductLineLocalName,
   restoreLockedMarkdown,
+  sanitizeGeneratedMediaMarkdown,
   stripInlineJsonLdBlocks,
   stripModelResidue,
   verifyFactPreservation,
@@ -42,6 +45,7 @@ import {
   type GeoRewriteAction,
   type GeoTargetFormat,
   type HumanizePreset,
+  type MediaShotType,
   type SupportedLocale,
 } from '@geomix/shared';
 import {
@@ -95,6 +99,16 @@ export type StudioProductLineContext = {
   competitorsJson?: unknown;
 };
 
+export type StudioBrandMediaAssetContext = {
+  id: string;
+  title: string;
+  url: string;
+  origin?: string;
+  shotType?: MediaShotType | null;
+  tags?: readonly string[];
+  description?: string | null;
+};
+
 export type StudioGenerateArticleParams = {
   tenantId: string;
   articleId: string;
@@ -111,7 +125,7 @@ export type StudioGenerateArticleParams = {
   targetFanOuts: readonly string[];
   factSnippets: readonly RetrievedBrandFactSnippet[];
   matchedFactIds: readonly string[];
-  brandMediaAssets?: ReadonlyArray<{ id: string; title: string; url: string; origin?: string }>;
+  brandMediaAssets?: ReadonlyArray<StudioBrandMediaAssetContext>;
   customToneNote?: string | null;
   customForbiddenWords?: readonly string[];
   recipeOverride?: string | null;
@@ -381,9 +395,15 @@ export class StudioGenerationService {
       effectiveLocale,
     );
 
-    const finalMarkdown = normalizeLatinFullwidthPunctuation(
+    const normalizedMarkdown = normalizeLatinFullwidthPunctuation(
       normalizeMissingFactPlaceholdersForMarket(bodyScan.text, params.market.market),
       effectiveLocale,
+    );
+    const allowedMediaIds = new Set((params.brandMediaAssets ?? []).map((item) => item.id));
+    const finalMarkdown = sanitizeGeneratedMediaMarkdown(
+      normalizedMarkdown,
+      params.brand.id,
+      allowedMediaIds,
     );
 
     const leakage = detectLocaleLeakage(
@@ -1193,12 +1213,33 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
     );
   }
   if (params.brandMediaAssets && params.brandMediaAssets.length > 0) {
-    userParts.push(
-      `Available Brand Media Assets:\n${params.brandMediaAssets
-        .slice(0, 8)
-        .map((m) => `- ${m.title}: ${m.url}`)
-        .join('\n')}`,
-    );
+    const mediaLines = params.brandMediaAssets.slice(0, 8).map((m) => {
+      const tags = normalizeMediaTags(m.tags);
+      const desc = m.description?.trim() ?? '';
+      const hasMeta = Boolean(m.shotType || tags.length > 0 || desc);
+      if (!hasMeta) {
+        return `- ${m.title}: ${m.url}`;
+      }
+      const shotBadge = m.shotType
+        ? isZh
+          ? MEDIA_SHOT_TYPE_LABELS[m.shotType]
+          : m.shotType
+        : isZh
+          ? '实拍图'
+          : 'PHOTO';
+      return [
+        `- [${shotBadge}] ${m.title}`,
+        tags.length > 0 ? `${isZh ? '标签' : 'Tags'}: ${tags.join(isZh ? '、' : ', ')}` : '',
+        desc ? `${isZh ? '画面' : 'Scene'}: ${desc}` : '',
+        `URL: ${m.url}`,
+      ]
+        .filter(Boolean)
+        .join(' | ');
+    });
+    const guidance = isZh
+      ? 'Available Brand Media Assets（仅在对应小节内容与实拍画面高度吻合时插入 0–2 张，使用标准 Markdown 图片语法 `![图注](URL)`；严禁编造图片 URL 或强行插入无关照片）：'
+      : 'Available Brand Media Assets (insert 0–2 ONLY where a section directly matches what the photo depicts using `![caption](URL)`; NEVER invent image URLs or force an unrelated photo):';
+    userParts.push(`${guidance}\n${mediaLines.join('\n')}`);
   }
   if (params.targetFanOuts.length > 0) {
     userParts.push(`Target Fan-Out Queries to cover: ${params.targetFanOuts.join('; ')}`);
