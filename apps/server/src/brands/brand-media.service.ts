@@ -182,6 +182,52 @@ export class BrandMediaService {
     return timingSafeEqual(actualBuf, expectedBuf);
   }
 
+  signMarkdownMediaUrls(
+    markdown: string,
+    tenantId: string,
+    brandId: string,
+    nowMs: number = Date.now(),
+    ttlSeconds: number = MEDIA_URL_TTL_SECONDS,
+  ): string {
+    if (!markdown || !tenantId?.trim() || !brandId?.trim()) return markdown;
+    if (!markdown.includes('/api/v2/brands/')) return markdown;
+    const exp = this.computeMediaExpiry(nowMs, ttlSeconds);
+    const tidParam = encodeURIComponent(tenantId.trim());
+    return rewriteBrandMediaUrlsInMarkdown(
+      markdown,
+      brandId,
+      (canonicalPath, mediaId, variant, keptQueryParts) => {
+        const sig = this.signMediaVariant(tenantId.trim(), brandId, mediaId, variant, exp);
+        const query = [...keptQueryParts, `tid=${tidParam}`, `exp=${exp}`, `sig=${sig}`].join('&');
+        return `${canonicalPath}?${query}`;
+      },
+    );
+  }
+
+  signHtmlMediaUrls(
+    html: string,
+    tenantId: string,
+    brandId: string,
+    nowMs: number = Date.now(),
+    ttlSeconds: number = MEDIA_URL_TTL_SECONDS,
+  ): string {
+    if (!html || !tenantId?.trim() || !brandId?.trim()) return html;
+    if (!html.includes('/api/v2/brands/')) return html;
+    const exp = this.computeMediaExpiry(nowMs, ttlSeconds);
+    const tidParam = encodeURIComponent(tenantId.trim());
+    return rewriteBrandMediaUrlsInHtml(
+      html,
+      brandId,
+      (canonicalPath, mediaId, variant, keptQueryParts) => {
+        const sig = this.signMediaVariant(tenantId.trim(), brandId, mediaId, variant, exp);
+        const query = [...keptQueryParts, `tid=${tidParam}`, `exp=${exp}`, `sig=${sig}`].join(
+          '&amp;',
+        );
+        return `${canonicalPath}?${query}`;
+      },
+    );
+  }
+
   async listMedia(
     tenantId: string,
     brandId: string,
@@ -1135,4 +1181,203 @@ export class BrandMediaService {
       createdAt: row.createdAt.toISOString(),
     };
   }
+}
+
+type MediaUrlTransformFn = (
+  canonicalPath: string,
+  mediaId: string,
+  variant: 'file' | 'thumb',
+  keptQueryParts: readonly string[],
+) => string;
+
+function escapeMediaRegExp(raw: string): string {
+  return raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildBrandMediaSegmentPattern(brandId: string): string {
+  const escaped = escapeMediaRegExp(brandId);
+  const encoded = escapeMediaRegExp(encodeURIComponent(brandId));
+  return encoded === escaped ? escaped : `(?:${escaped}|${encoded})`;
+}
+
+function stripMediaAuthQueryParams(rawQuery: string | undefined): string[] {
+  if (!rawQuery) return [];
+  const decoded = rawQuery.replace(/&amp;/gi, '&');
+  const kept: string[] = [];
+  for (const part of decoded.split('&')) {
+    if (!part) continue;
+    const eqIdx = part.indexOf('=');
+    const key = (eqIdx >= 0 ? part.slice(0, eqIdx) : part).trim().toLowerCase();
+    if (key === 'tid' || key === 'exp' || key === 'sig') continue;
+    kept.push(part);
+  }
+  return kept;
+}
+
+function splitInlineCodeSegmentsLinear(line: string): Array<{ text: string; isCode: boolean }> {
+  if (!line.includes('`')) return [{ text: line, isCode: false }];
+  const out: Array<{ text: string; isCode: boolean }> = [];
+  const len = line.length;
+  let plainStart = 0;
+  let i = 0;
+
+  while (i < len) {
+    if (line[i] !== '`') {
+      i += 1;
+      continue;
+    }
+    let tickCount = 0;
+    while (i + tickCount < len && line[i + tickCount] === '`') {
+      tickCount += 1;
+    }
+    const marker = '`'.repeat(tickCount);
+    let closeIdx = -1;
+    let searchPos = i + tickCount;
+    while (searchPos < len) {
+      const idx = line.indexOf(marker, searchPos);
+      if (idx === -1) break;
+      const prevIsTick = idx > 0 && line[idx - 1] === '`';
+      const nextIsTick = idx + tickCount < len && line[idx + tickCount] === '`';
+      if (!prevIsTick && !nextIsTick) {
+        closeIdx = idx;
+        break;
+      }
+      searchPos = idx + 1;
+    }
+    if (closeIdx === -1) {
+      i += tickCount;
+      continue;
+    }
+    if (i > plainStart) {
+      out.push({ text: line.slice(plainStart, i), isCode: false });
+    }
+    out.push({ text: line.slice(i, closeIdx + tickCount), isCode: true });
+    i = closeIdx + tickCount;
+    plainStart = i;
+  }
+
+  if (plainStart < len) {
+    out.push({ text: line.slice(plainStart), isCode: false });
+  }
+  return out;
+}
+
+function rewriteBrandMediaUrlsInMarkdown(
+  markdown: string,
+  brandId: string,
+  transform: MediaUrlTransformFn,
+): string {
+  if (!markdown || !brandId || !markdown.includes('/api/v2/brands/')) return markdown;
+  const brandSegment = buildBrandMediaSegmentPattern(brandId);
+  const encodedBrand = encodeURIComponent(brandId);
+  const urlRe = new RegExp(
+    `\\/api\\/v2\\/brands\\/${brandSegment}\\/media\\/([A-Za-z0-9_-]{1,64})\\/(file|thumb)(?:\\?([A-Za-z0-9_=&%.;:+~/-]*))?(?=[)\\s"'<>]|$)`,
+    'g',
+  );
+
+  const lines = markdown.split('\n');
+  let inFence = false;
+  let fenceChar = '';
+  const rewrittenLines: string[] = [];
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!inFence && (trimmed.startsWith('```') || trimmed.startsWith('~~~'))) {
+      inFence = true;
+      fenceChar = trimmed.slice(0, 3);
+      rewrittenLines.push(rawLine);
+      continue;
+    }
+    if (inFence) {
+      rewrittenLines.push(rawLine);
+      if (trimmed.startsWith(fenceChar)) {
+        inFence = false;
+        fenceChar = '';
+      }
+      continue;
+    }
+    if (!rawLine.includes('/api/v2/brands/')) {
+      rewrittenLines.push(rawLine);
+      continue;
+    }
+
+    const segments = splitInlineCodeSegmentsLinear(rawLine);
+    let rebuilt = '';
+    for (const seg of segments) {
+      if (seg.isCode || !seg.text.includes('/api/v2/brands/')) {
+        rebuilt += seg.text;
+        continue;
+      }
+      urlRe.lastIndex = 0;
+      rebuilt += seg.text.replace(
+        urlRe,
+        (_match, mediaId: string, variantRaw: string, rawQuery?: string) => {
+          const variant: 'file' | 'thumb' = variantRaw === 'thumb' ? 'thumb' : 'file';
+          const canonicalPath = `/api/v2/brands/${encodedBrand}/media/${mediaId}/${variant}`;
+          const kept = stripMediaAuthQueryParams(rawQuery);
+          return transform(canonicalPath, mediaId, variant, kept);
+        },
+      );
+    }
+    rewrittenLines.push(rebuilt);
+  }
+
+  return rewrittenLines.join('\n');
+}
+
+const HTML_MEDIA_ATTR_RE = /\b(src|href)(\s*=\s*)(["'])([^"'<>\s]+)\3/gi;
+
+function rewriteBrandMediaUrlsInHtml(
+  html: string,
+  brandId: string,
+  transform: MediaUrlTransformFn,
+): string {
+  if (!html || !brandId || !html.includes('/api/v2/brands/')) return html;
+  const brandSegment = buildBrandMediaSegmentPattern(brandId);
+  const encodedBrand = encodeURIComponent(brandId);
+  const exactPathRe = new RegExp(
+    `^\\/api\\/v2\\/brands\\/${brandSegment}\\/media\\/([A-Za-z0-9_-]{1,64})\\/(file|thumb)(?:\\?(.*))?$`,
+  );
+
+  return html.replace(
+    HTML_MEDIA_ATTR_RE,
+    (fullMatch, attrName: string, eq: string, quote: string, attrVal: string) => {
+      if (!attrVal.includes('/api/v2/brands/')) return fullMatch;
+      const match = exactPathRe.exec(attrVal);
+      if (!match) return fullMatch;
+      const mediaId = match[1]!;
+      const variant: 'file' | 'thumb' = match[2] === 'thumb' ? 'thumb' : 'file';
+      const canonicalPath = `/api/v2/brands/${encodedBrand}/media/${mediaId}/${variant}`;
+      const kept = stripMediaAuthQueryParams(match[3]);
+      const nextUrl = transform(canonicalPath, mediaId, variant, kept);
+      return `${attrName}${eq}${quote}${nextUrl}${quote}`;
+    },
+  );
+}
+
+/**
+ * 落库规范化：剥离 Markdown 中当前品牌图库图片 URL 的短时签名参数（tid / exp / sig），
+ * 仅保留无状态规范路径 `/api/v2/brands/:brandId/media/:mediaId/(file|thumb)`，防止静态签名过期失效。
+ */
+export function normalizeBrandMediaUrlsInMarkdown(markdown: string, brandId: string): string {
+  return rewriteBrandMediaUrlsInMarkdown(
+    markdown,
+    brandId,
+    (canonicalPath, _mediaId, _variant, keptQueryParts) =>
+      keptQueryParts.length > 0 ? `${canonicalPath}?${keptQueryParts.join('&')}` : canonicalPath,
+  );
+}
+
+/**
+ * 落库规范化：剥离 HTML `src` / `href` 属性中当前品牌图库图片 URL 的短时签名参数（tid / exp / sig）。
+ */
+export function normalizeBrandMediaUrlsInHtml(html: string, brandId: string): string {
+  return rewriteBrandMediaUrlsInHtml(
+    html,
+    brandId,
+    (canonicalPath, _mediaId, _variant, keptQueryParts) =>
+      keptQueryParts.length > 0
+        ? `${canonicalPath}?${keptQueryParts.join('&amp;')}`
+        : canonicalPath,
+  );
 }

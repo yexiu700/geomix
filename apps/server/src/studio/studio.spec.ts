@@ -2036,5 +2036,113 @@ describe('StudioGenerationService & GeoBatchRunner unit tests', () => {
       expect(zhUsr).toContain('[单品/专题页] https://starframe.example/products/p10');
       expect(zhUsr).toContain('[首页兜底] https://starframe.example/');
     });
+
+    it('Issue #502: branches rule 5b to replace [Visual Slot] with matched real photos when brandMediaAssets exist and keeps slot planning when empty', () => {
+      const baseEnParams = {
+        tenantId: 't1',
+        articleId: 'ga_502_en',
+        brand: { id: 'b1', name: 'AuraFrame', category: 'Digital Photo Frame' },
+        market: {
+          id: 'm_gl',
+          market: 'GLOBAL' as const,
+          locale: 'en-US',
+          region: 'US',
+          localBrandName: 'AuraFrame',
+          localCategory: 'Digital Photo Frame',
+          aliases: [],
+          ownedDomains: ['auraframe.example'],
+          competitors: ['CloudFrame X2'],
+        },
+        recipe: 'AUTHORITY_GUIDE' as const,
+        targetFormat: 'GLOBAL_AUTHORITY_GUIDE' as const,
+        targetLocale: 'en-US' as const,
+        targetPrompt: 'Best digital photo frame for grandparents',
+        title: 'Best Digital Photo Frame for Grandparents',
+        outlineH2: [],
+        targetFanOuts: [],
+        factSnippets: [],
+        matchedFactIds: [],
+        reservationShadow: true,
+        onDelta: () => undefined,
+      };
+
+      const enWithMedia = buildGeoWriteMessages({
+        ...baseEnParams,
+        brandMediaAssets: [
+          {
+            id: 'med_real_1',
+            title: 'P10 Pro Living Room',
+            url: '/api/v2/brands/b1/media/med_real_1/file',
+            shotType: 'SCENARIO',
+            tags: ['living room', 'grandparents'],
+            description: 'P10 Pro on wooden mantel in sunlit living room',
+          },
+        ],
+      });
+      expect(enWithMedia[0]!.content).toContain('Direct Brand Photo Replacement');
+      expect(enWithMedia[0]!.content).toContain('NEVER output duplicate `> **[Visual Slot');
+      expect(enWithMedia[0]!.content).toContain('output ZERO `[Visual Slot]` placeholder blocks');
+      expect(enWithMedia[0]!.content).not.toContain('Plan 2–3 clear visual callout blocks');
+      expect(enWithMedia[1]!.content).toContain('directly replace `[Visual Slot]` placeholders');
+
+      const enWithoutMedia = buildGeoWriteMessages({
+        ...baseEnParams,
+        brandMediaAssets: [],
+      });
+      expect(enWithoutMedia[0]!.content).toContain('Plan 2–3 clear visual callout blocks');
+      expect(enWithoutMedia[0]!.content).not.toContain('Direct Brand Photo Replacement');
+
+      const baseZhParams = {
+        tenantId: 't1',
+        articleId: 'ga_502_zh',
+        brand: { id: 'b1', name: '星辰相框', category: '电子相框' },
+        market: {
+          id: 'm_cn',
+          market: 'CN' as const,
+          locale: 'zh-CN',
+          region: 'CN',
+          localBrandName: '星辰相框',
+          localCategory: '电子相框',
+          aliases: [],
+          ownedDomains: ['starframe.example'],
+          competitors: ['竞品A'],
+        },
+        recipe: 'COMPARISON_MATRIX' as const,
+        targetFormat: 'CN_DEEP_REVIEW' as const,
+        targetLocale: 'zh-CN' as const,
+        targetPrompt: '免订阅电子相框对比评测',
+        title: '2026 免订阅电子相框对比评测',
+        outlineH2: [],
+        targetFanOuts: [],
+        factSnippets: [],
+        matchedFactIds: [],
+        reservationShadow: true,
+        onDelta: () => undefined,
+      };
+
+      const zhWithMedia = buildGeoWriteMessages({
+        ...baseZhParams,
+        brandMediaAssets: [
+          {
+            id: 'med_cn_1',
+            title: '客厅无线传图实拍',
+            url: '/api/v2/brands/b1/media/med_cn_1/file',
+            shotType: 'SCENARIO',
+            tags: ['客厅', '无线传图'],
+          },
+        ],
+      });
+      expect(zhWithMedia[0]!.content).toContain('品牌实拍图优先替代配图位');
+      expect(zhWithMedia[0]!.content).toContain('严禁对已嵌入实拍图的同一场景或主题再重复输出');
+      expect(zhWithMedia[0]!.content).not.toContain('规划 2–3 处标准化配图提示块');
+      expect(zhWithMedia[1]!.content).toContain('优先用以下匹配实拍图直接替代 `[配图位]`');
+
+      const zhWithoutMedia = buildGeoWriteMessages({
+        ...baseZhParams,
+        brandMediaAssets: [],
+      });
+      expect(zhWithoutMedia[0]!.content).toContain('规划 2–3 处标准化配图提示块');
+      expect(zhWithoutMedia[0]!.content).not.toContain('品牌实拍图优先替代配图位');
+    });
   });
 });

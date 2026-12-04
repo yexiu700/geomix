@@ -1,7 +1,13 @@
 import {
   API_ERROR,
+  detectLocaleLeakage,
   extractMissingFactSlots,
+  extractUnreplacedVisualSlots,
+  getLocaleMeta,
+  isRawFilenameTitle,
+  normalizeLatinFullwidthPunctuation,
   replaceMissingFactSlot,
+  resolveEffectiveLocale,
   type ArticleArchiveFormat,
   type GeoArticleListResponse,
   type GeoArticlePublishFilter,
@@ -23,10 +29,12 @@ import {
   type GeoStreamDeltaEvent,
   type GeoStreamErrorEvent,
   type GeoStreamMetaEvent,
+  type MediaShotType,
   type MissingFactSlot,
   type PromptPreferenceInput,
   type PromptPreferenceRecord,
   type PublishRecordCreateInput,
+  type SupportedLocale,
   type VisibilityEngineKey,
   type VisibilityRunDetailRecord,
 } from '@geomix/shared';
@@ -310,12 +318,111 @@ export function mergeFactFeedbackContent(
   return `${base}\n${entry}`;
 }
 
-export function buildMarkdownImageToken(alt: string, url: string): string {
+const MEDIA_SHOT_TYPE_EN_ALT: Record<MediaShotType, string> = {
+  PRODUCT: 'Product Photo',
+  DETAIL: 'Detail View',
+  SCENARIO: 'Lifestyle Scene',
+  COMPARISON: 'Comparison View',
+  PROOF: 'Certification Proof',
+  OTHER: 'Product Photo',
+};
+
+const CJK_OR_KANA_RE = /[\u3400-\u9fff\uf900-\ufaff\u3040-\u309f\u30a0-\u30ff]/;
+const CJK_IDEOGRAPH_RE = /[\u3400-\u9fff\uf900-\ufaff]/;
+const JAPANESE_KANA_RE = /[\u3040-\u309f\u30a0-\u30ff]/;
+
+function cleanAltCandidate(raw: string | null | undefined): string {
+  return (raw ?? '')
+    .replace(/[\r\n[\]]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+}
+
+function validateNonZhAltCandidate(
+  raw: string | null | undefined,
+  locale: SupportedLocale,
+): string | null {
+  const cleaned = cleanAltCandidate(raw);
+  if (cleaned.length < 2 || isRawFilenameTitle(cleaned)) {
+    return null;
+  }
+  const meta = getLocaleMeta(locale);
+  if (meta.scriptFamily === 'LATIN') {
+    const normalized = normalizeLatinFullwidthPunctuation(cleaned, locale);
+    if (CJK_OR_KANA_RE.test(normalized)) {
+      return null;
+    }
+    return normalized;
+  }
+  if (meta.scriptFamily === 'JAPANESE') {
+    if (detectLocaleLeakage(cleaned, 'ja-JP').leaked) {
+      return null;
+    }
+    if (CJK_IDEOGRAPH_RE.test(cleaned) && !JAPANESE_KANA_RE.test(cleaned)) {
+      return null;
+    }
+    return cleaned;
+  }
+  return cleaned;
+}
+
+export type LocalizedMediaAltOptions = {
+  market: GeoMarket;
+  targetLocale?: string | null;
+  productLineName?: string | null;
+  brandName?: string | null;
+};
+
+/**
+ * 为手动插图生成与文章语种一致的规范 Markdown Alt 文本：
+ * - zh-CN 文章保留素材标题/描述（兜底「产品配图」）；
+ * - GLOBAL / 非中文文章若标题含未翻译中文或原始文件名，自动优先采用目标语种描述，
+ *   否则降级为「产品线海外本地名 / 品牌本地名 + 镜头类型」（如 `Product Photo` / `Lifestyle Scene` / `Detail View`），
+ *   彻底避免中文图库文件名直接注入海外文章源码（Issue #502）。
+ */
+export function resolveLocalizedMediaAltText(
+  asset: {
+    title?: string | null;
+    description?: string | null;
+    shotType?: MediaShotType | null;
+  },
+  options: LocalizedMediaAltOptions,
+): string {
+  const effectiveLocale = resolveEffectiveLocale(options.targetLocale, options.market);
+  if (effectiveLocale === 'zh-CN') {
+    return cleanAltCandidate(asset.title) || cleanAltCandidate(asset.description) || '产品配图';
+  }
+
+  const safeTitle = validateNonZhAltCandidate(asset.title, effectiveLocale);
+  if (safeTitle) {
+    return safeTitle;
+  }
+
+  const safeDesc = validateNonZhAltCandidate(asset.description, effectiveLocale);
+  if (safeDesc) {
+    return safeDesc;
+  }
+
+  const shotLabel = asset.shotType
+    ? (MEDIA_SHOT_TYPE_EN_ALT[asset.shotType] ?? 'Product Photo')
+    : 'Product Photo';
+  const safeLine = validateNonZhAltCandidate(options.productLineName, effectiveLocale);
+  const safeBrand = validateNonZhAltCandidate(options.brandName, effectiveLocale);
+  const subject = safeLine || safeBrand;
+  return subject ? `${subject} - ${shotLabel}` : shotLabel;
+}
+
+export function buildMarkdownImageToken(
+  alt: string,
+  url: string,
+  fallbackAlt = '产品配图',
+): string {
   const safeAlt =
     alt
       .replace(/[\r\n[\]]+/g, ' ')
       .replace(/\s+/g, ' ')
-      .trim() || '产品配图';
+      .trim() || fallbackAlt;
   return `![${safeAlt}](${url.trim()})`;
 }
 
@@ -340,12 +447,125 @@ export function insertMarkdownAtCursor(
   return trimmed ? `${trimmed}\n\n${cleanSnippet}` : cleanSnippet;
 }
 
+type VisualSlotBlockRange = { start: number; end: number };
+
+function collectVisualSlotBlockRanges(markdown: string): VisualSlotBlockRange[] {
+  if (
+    !markdown ||
+    (!markdown.includes('[') && !markdown.includes('【') && !markdown.includes('［'))
+  ) {
+    return [];
+  }
+
+  const lineSpans: Array<{ text: string; start: number; end: number }> = [];
+  let pos = 0;
+  const len = markdown.length;
+  while (pos <= len) {
+    const nlIdx = markdown.indexOf('\n', pos);
+    const rawEnd = nlIdx === -1 ? len : nlIdx;
+    const textEnd = rawEnd > pos && markdown[rawEnd - 1] === '\r' ? rawEnd - 1 : rawEnd;
+    lineSpans.push({ text: markdown.slice(pos, textEnd), start: pos, end: textEnd });
+    if (nlIdx === -1) break;
+    pos = nlIdx + 1;
+  }
+
+  const ranges: VisualSlotBlockRange[] = [];
+  let inFence = false;
+  let fenceChar = '';
+
+  for (let i = 0; i < lineSpans.length; i += 1) {
+    const span = lineSpans[i]!;
+    const trimmed = span.text.trim();
+    if (!inFence && (trimmed.startsWith('```') || trimmed.startsWith('~~~'))) {
+      inFence = true;
+      fenceChar = trimmed.slice(0, 3);
+      continue;
+    }
+    if (inFence) {
+      if (trimmed.startsWith(fenceChar)) {
+        inFence = false;
+        fenceChar = '';
+      }
+      continue;
+    }
+
+    if (extractUnreplacedVisualSlots(span.text).length === 0) {
+      continue;
+    }
+
+    const start = span.start;
+    let end = span.end;
+    if (span.text.trimStart().startsWith('>')) {
+      let j = i + 1;
+      while (j < lineSpans.length) {
+        const nextSpan = lineSpans[j]!;
+        if (!nextSpan.text.trimStart().startsWith('>')) break;
+        if (extractUnreplacedVisualSlots(nextSpan.text).length > 0) break;
+        end = nextSpan.end;
+        i = j;
+        j += 1;
+      }
+    }
+    ranges.push({ start, end });
+  }
+
+  return ranges;
+}
+
+/**
+ * 插入图片时优先智能替换光标所在（或首个未替换）的 `[Visual Slot]` / `[配图位]` 占位块；
+ * 若正文无配图占位块，则回退到 `insertMarkdownAtCursor` 正常插入（Issue #502）。
+ */
+export function insertOrReplaceVisualSlotMarkdown(
+  markdown: string,
+  snippet: string,
+  cursorOffset?: number | null,
+): { markdown: string; replacedVisualSlot: boolean } {
+  const cleanSnippet = snippet.trim();
+  if (!cleanSnippet) {
+    return { markdown, replacedVisualSlot: false };
+  }
+  const slotRanges = collectVisualSlotBlockRanges(markdown);
+  if (slotRanges.length === 0) {
+    return {
+      markdown: insertMarkdownAtCursor(markdown, cleanSnippet, cursorOffset),
+      replacedVisualSlot: false,
+    };
+  }
+
+  let target = slotRanges[0]!;
+  if (
+    typeof cursorOffset === 'number' &&
+    Number.isInteger(cursorOffset) &&
+    cursorOffset >= 0 &&
+    cursorOffset <= markdown.length
+  ) {
+    const atCursor = slotRanges.find(
+      (range) => cursorOffset >= range.start && cursorOffset <= range.end,
+    );
+    if (atCursor) {
+      target = atCursor;
+    }
+  }
+
+  const before = markdown.slice(0, target.start).replace(/\n+$/, '');
+  const after = markdown.slice(target.end).replace(/^\n+/, '');
+  return {
+    markdown: [before, cleanSnippet, after].filter((part) => part.length > 0).join('\n\n'),
+    replacedVisualSlot: true,
+  };
+}
+
 /**
  * 仅用于客户端实时预览：将相对签名图片路径 /api/... 重写为完整 API 源地址，
  * 避免 Next.js :3000 预览发出 404 请求，同时保持保存至后端的 Markdown 路径可移植。
  */
 function escapeHtmlAttrUrl(raw: string): string {
-  return raw.replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return raw
+    .replace(/&(?!amp;)/gi, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 export function rewritePreviewRelativeMediaUrls(

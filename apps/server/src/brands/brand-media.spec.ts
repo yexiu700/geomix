@@ -891,4 +891,46 @@ describe('BrandMediaController, BrandMediaPublicController & BrandMediaService (
       storageDeleteSpy.mockRestore();
     }
   });
+
+  it('Issue #502 (P0): serves HTTP 200 without Authorization header for dynamically signed and renewed Markdown brand media URLs', async () => {
+    const tokenA = makeToken('u_a', 'tenant_a');
+    const mediaService = app.get(BrandMediaService);
+    const pngBytes = await sharp({
+      create: { width: 120, height: 80, channels: 3, background: { r: 30, g: 120, b: 200 } },
+    })
+      .png()
+      .toBuffer();
+    const form = new FormData();
+    form.append(
+      'files',
+      new Blob([new Uint8Array(pngBytes)], { type: 'image/png' }),
+      'studio-auto.png',
+    );
+    form.append('title', 'Studio Auto Photo');
+    const uploadRes = await fetch(`${baseUrl}/api/v2/brands/brand_a1/media`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${tokenA}` },
+      body: form,
+    });
+    expect(uploadRes.status).toBe(200);
+    const uploadBody = (await uploadRes.json()) as { data: { items: Array<{ id: string }> } };
+    const mediaId = uploadBody.data.items[0]!.id;
+
+    // Unsigned URL fails with 401 without Authorization header
+    const unsignedRes = await fetch(`${baseUrl}/api/v2/brands/brand_a1/media/${mediaId}/file`);
+    expect(unsignedRes.status).toBe(401);
+
+    // Dynamically signing an unsigned path AND renewing an expired static signature both return HTTP 200
+    const rawMd = `![Auto](/api/v2/brands/brand_a1/media/${mediaId}/file)\n![Expired](/api/v2/brands/brand_a1/media/${mediaId}/thumb?tid=tenant_a&exp=1000&sig=00000000000000000000000000000000)`;
+    const signedMd = mediaService.signMarkdownMediaUrls(rawMd, 'tenant_a', 'brand_a1');
+    const fileMatch = /!\[Auto\]\(([^)]+)\)/.exec(signedMd);
+    const thumbMatch = /!\[Expired\]\(([^)]+)\)/.exec(signedMd);
+    expect(fileMatch?.[1]).toBeTruthy();
+    expect(thumbMatch?.[1]).toBeTruthy();
+
+    const signedFileRes = await fetch(`${baseUrl}${fileMatch![1]}`);
+    expect(signedFileRes.status).toBe(200);
+    const signedThumbRes = await fetch(`${baseUrl}${thumbMatch![1]}`);
+    expect(signedThumbRes.status).toBe(200);
+  });
 });

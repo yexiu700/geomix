@@ -50,6 +50,11 @@ import {
   type SupportedLocale,
 } from '@geomix/shared';
 import type { RetrievedBrandFactSnippet } from '../brands/brand-fact-index.runner';
+import {
+  BrandMediaService,
+  normalizeBrandMediaUrlsInHtml,
+  normalizeBrandMediaUrlsInMarkdown,
+} from '../brands/brand-media.service';
 import { BrandMediaTagRunner } from '../brands/brand-media-tag.runner';
 import { BrandsService } from '../brands/brands.service';
 import { BillingService, type ReservationView } from '../billing/billing.service';
@@ -64,6 +69,7 @@ import {
 import { ComplianceService } from '../infra/compliance';
 import { ProviderError, PROVIDER_KIND } from '../infra/provider-error';
 import { PrismaService } from '../prisma/prisma.service';
+import { currentTenantId } from '../tenant/tenant-context';
 import { GEO_BATCH_ENQUEUER, type GeoBatchEnqueuer } from './geo-batch.runner';
 import {
   StudioGenerationService,
@@ -82,6 +88,7 @@ import {
   presentGeoBatchJob,
   presentPromptPreference,
   resolveStudioTargetLocale,
+  type GeoArticleRowWithMarket,
 } from './studio.mapper';
 
 export type StudioAuthContext = {
@@ -174,7 +181,38 @@ export class StudioService {
     @Optional()
     @Inject(BrandMediaTagRunner)
     private readonly mediaTagRunner?: BrandMediaTagRunner,
+    @Optional()
+    @Inject(BrandMediaService)
+    private readonly brandMedia?: BrandMediaService,
   ) {}
+
+  private presentSignedGeoArticle(
+    row: GeoArticleRowWithMarket & { tenantId?: string },
+    fallbackMarket?: GeoMarket,
+    tenantIdOverride?: string,
+  ): GeoArticleRecord {
+    const presented = presentGeoArticle(row, fallbackMarket);
+    const tenantId = tenantIdOverride ?? row.tenantId ?? currentTenantId();
+    if (!tenantId || !this.brandMedia) {
+      return presented;
+    }
+    const nowMs = Date.now();
+    return {
+      ...presented,
+      contentMarkdown: this.brandMedia.signMarkdownMediaUrls(
+        presented.contentMarkdown,
+        tenantId,
+        presented.brandId,
+        nowMs,
+      ),
+      contentHtml: this.brandMedia.signHtmlMediaUrls(
+        presented.contentHtml,
+        tenantId,
+        presented.brandId,
+        nowMs,
+      ),
+    };
+  }
 
   async listArticles(brandId: string, query: GeoArticleListQuery): Promise<GeoArticleListResponse> {
     const resolved = await this.brands.resolveBrandMarket(brandId, query.market);
@@ -223,7 +261,7 @@ export class StudioService {
     ]);
 
     return {
-      items: rows.map((row) => presentGeoArticle(row, resolved.market.market)),
+      items: rows.map((row) => this.presentSignedGeoArticle(row, resolved.market.market)),
       total,
     };
   }
@@ -236,7 +274,7 @@ export class StudioService {
     if (!row) {
       throw new ApiError(404, AUTH_ERROR.NOT_FOUND, '文章不存在');
     }
-    return presentGeoArticle(row);
+    return this.presentSignedGeoArticle(row);
   }
 
   async updateArticle(
@@ -369,7 +407,11 @@ export class StudioService {
 
     let shouldRecomputeEval = false;
     if (input.contentMarkdown !== undefined) {
-      const bodyScan = this.compliance.scan(input.contentMarkdown, {
+      const normalizedInputMd = normalizeBrandMediaUrlsInMarkdown(
+        input.contentMarkdown,
+        existing.brandId,
+      );
+      const bodyScan = this.compliance.scan(normalizedInputMd, {
         market,
         customForbiddenWords,
       });
@@ -380,7 +422,11 @@ export class StudioService {
       data.complianceFlags = nextFlags as unknown as Prisma.InputJsonValue;
       shouldRecomputeEval = true;
     } else if (sanitizedHtmlInput !== null) {
-      const rewritten = this.scanAndRewriteSanitizedHtml(sanitizedHtmlInput.contentHtml, {
+      const normalizedHtml = normalizeBrandMediaUrlsInHtml(
+        sanitizedHtmlInput.contentHtml,
+        existing.brandId,
+      );
+      const rewritten = this.scanAndRewriteSanitizedHtml(normalizedHtml, {
         market,
         customForbiddenWords,
       });
@@ -512,7 +558,7 @@ export class StudioService {
       });
     }
 
-    return presentGeoArticle(updated);
+    return this.presentSignedGeoArticle(updated, undefined, auth.tenantId);
   }
 
   async deleteArticle(articleId: string): Promise<{ deleted: boolean; id: string }> {
@@ -698,7 +744,7 @@ export class StudioService {
         );
       }
       const replayBillingMode = await this.resolveReplayBillingMode(articleId);
-      const presented = presentGeoArticle(existing);
+      const presented = this.presentSignedGeoArticle(existing, market, auth.tenantId);
       return {
         kind: 'replay',
         article: presented,
@@ -1066,6 +1112,12 @@ export class StudioService {
         throw new ProviderError(PROVIDER_KIND.CANCELLED, '客户端已中断生成', 'client_abort');
       }
 
+      const canonicalMarkdown = normalizeBrandMediaUrlsInMarkdown(
+        generated.contentMarkdown,
+        prepared.brand.id,
+      );
+      const canonicalHtml = normalizeBrandMediaUrlsInHtml(generated.contentHtml, prepared.brand.id);
+
       const created = await this.prisma.scoped.geoArticle.create({
         data: {
           id: prepared.articleId,
@@ -1083,8 +1135,8 @@ export class StudioService {
           slug: generated.slug,
           targetPrompt: prepared.targetPrompt,
           outlineJson: prepared.outlineH2 as unknown as Prisma.InputJsonValue,
-          contentMarkdown: generated.contentMarkdown,
-          contentHtml: generated.contentHtml,
+          contentMarkdown: canonicalMarkdown,
+          contentHtml: canonicalHtml,
           schemaJsonLd: generated.evaluation.schemaJsonLd as unknown as Prisma.InputJsonValue,
           llmsTxtSnippet: generated.evaluation.llmsTxtSnippet,
           geoScore: generated.evaluation.geoScore,
@@ -1131,7 +1183,7 @@ export class StudioService {
 
       const generatedMediaIds = diffNewlyEmbeddedBrandMediaIds(
         '',
-        generated.contentMarkdown,
+        canonicalMarkdown,
         prepared.brand.id,
       );
       if (
@@ -1153,7 +1205,11 @@ export class StudioService {
         .applyArticleEvent(prepared.tenantId, 'GEO_STREAM', 'create')
         .catch(() => undefined);
 
-      const presented = presentGeoArticle(created, prepared.market.market);
+      const presented = this.presentSignedGeoArticle(
+        created,
+        prepared.market.market,
+        prepared.tenantId,
+      );
       if (!clientDisconnected && !res.writableEnded) {
         writeSseEvent(res, 'complete', {
           article: presented,
@@ -1274,8 +1330,16 @@ export class StudioService {
         customForbiddenWords,
       });
 
+      const signedRewrittenText = this.brandMedia
+        ? this.brandMedia.signMarkdownMediaUrls(
+            result.rewrittenText,
+            auth.tenantId,
+            article.brandId,
+          )
+        : result.rewrittenText;
+
       return {
-        rewrittenText: result.rewrittenText,
+        rewrittenText: signedRewrittenText,
         action: input.action,
         complianceFlags: result.complianceFlags,
         model: result.model,
@@ -1374,7 +1438,11 @@ export class StudioService {
         : extractCompetitorNames(article.brandMarket.competitors);
 
     try {
-      return await this.generation.humanizeArticle({
+      const canonicalMarkdown = normalizeBrandMediaUrlsInMarkdown(
+        article.contentMarkdown,
+        article.brandId,
+      );
+      const humanized = await this.generation.humanizeArticle({
         tenantId: auth.tenantId,
         articleId: article.id,
         brand: article.brand,
@@ -1407,11 +1475,22 @@ export class StudioService {
           productLineId: f.productLineId ?? null,
           source: 'direct' as const,
         })),
-        contentMarkdown: article.contentMarkdown,
+        contentMarkdown: canonicalMarkdown,
         preset: input.preset,
         customToneNote: pref?.customToneNote ?? null,
         customForbiddenWords,
       });
+      if (!this.brandMedia) {
+        return humanized;
+      }
+      return {
+        ...humanized,
+        markdown: this.brandMedia.signMarkdownMediaUrls(
+          humanized.markdown,
+          auth.tenantId,
+          article.brandId,
+        ),
+      };
     } catch (err) {
       if (err instanceof ApiError) throw err;
       if (err instanceof ProviderError) {

@@ -3,15 +3,19 @@
 import {
   BRAND_FACT_CARD_MAX,
   BRAND_FACT_SLOT_LABELS,
+  resolveEffectiveLocale,
+  resolveProductLineLocalName,
   type BrandFactRecord,
   type BrandFactSlot,
   type BrandFactsResponse,
   type BrandMediaAssetRecord,
+  type BrandProductLineDto,
   type GeoArticleRecord,
   type GeoEvaluationResult,
   type GeoMarket,
   type GeoRewriteAction,
   type MissingFactSlot,
+  type SupportedLocale,
 } from '@geomix/shared';
 import {
   type Dispatch,
@@ -26,9 +30,10 @@ import {
   buildMarkdownImageToken,
   deleteArticle,
   evaluateArticleGeo,
-  insertMarkdownAtCursor,
+  insertOrReplaceVisualSlotMarkdown,
   mergeFactFeedbackContent,
   replaceMissingFactSlot,
+  resolveLocalizedMediaAltText,
   rewriteArticleSection,
   updateArticle,
 } from '../../lib/studio';
@@ -48,6 +53,9 @@ export interface UseStudioArticleActionsOptions {
   activeBrandId: string | null;
   truthAgreementSignedAt: string | null | undefined;
   activeMarket: GeoMarket;
+  activeLocale?: SupportedLocale;
+  localBrandName?: string | null;
+  productLines?: readonly BrandProductLineDto[];
   activeProductLineId: string | null;
   activeArticle: GeoArticleRecord | null;
   draftTitle: string;
@@ -81,6 +89,9 @@ export function useStudioArticleActions({
   activeBrandId,
   truthAgreementSignedAt,
   activeMarket,
+  activeLocale,
+  localBrandName,
+  productLines,
   activeProductLineId,
   activeArticle,
   draftTitle,
@@ -257,8 +268,30 @@ export function useStudioArticleActions({
   const handleInsertMedia = async (asset: BrandMediaAssetRecord) => {
     if (!activeArticle || readOnly || insertingMediaRef.current) return;
     insertingMediaRef.current = true;
-    const token = buildMarkdownImageToken(asset.title, asset.url);
-    const nextMarkdown = insertMarkdownAtCursor(draftMarkdown, token, editorCursorRef.current);
+    const effectiveLocale = resolveEffectiveLocale(
+      activeArticle.targetLocale ?? activeLocale,
+      activeMarket,
+    );
+    const targetLineId = asset.productLineId ?? activeArticle.productLineId ?? activeProductLineId;
+    const matchedLine = targetLineId
+      ? (productLines?.find((line) => line.id === targetLineId) ?? null)
+      : null;
+    const resolvedLineName = matchedLine
+      ? resolveProductLineLocalName(matchedLine, activeMarket) || matchedLine.name
+      : null;
+    const localizedAlt = resolveLocalizedMediaAltText(asset, {
+      market: activeMarket,
+      targetLocale: effectiveLocale,
+      productLineName: resolvedLineName,
+      brandName: localBrandName,
+    });
+    const fallbackAlt = effectiveLocale === 'zh-CN' ? '产品配图' : 'Product Photo';
+    const token = buildMarkdownImageToken(localizedAlt, asset.url, fallbackAlt);
+    const { markdown: nextMarkdown, replacedVisualSlot } = insertOrReplaceVisualSlotMarkdown(
+      draftMarkdown,
+      token,
+      editorCursorRef.current,
+    );
     setDraftMarkdown(nextMarkdown);
 
     const seq = contextSeqRef.current;
@@ -285,7 +318,13 @@ export function useStudioArticleActions({
         ),
       );
       feedback.notifySuccess(
-        asset.origin === 'AI_INLINE_GEN' ? 'AI 配图已生成并插入正文' : '已免费插入品牌实拍图',
+        replacedVisualSlot
+          ? asset.origin === 'AI_INLINE_GEN'
+            ? 'AI 配图已生成并替换正文配图位'
+            : '已插入品牌实拍图并替换配图位'
+          : asset.origin === 'AI_INLINE_GEN'
+            ? 'AI 配图已生成并插入正文'
+            : '已免费插入品牌实拍图',
       );
     } catch (err) {
       if (seq !== contextSeqRef.current || artSeq !== articleSeqRef.current) return;

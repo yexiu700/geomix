@@ -20,6 +20,7 @@ import { signToken } from '../auth/token';
 import { BillingService, type ReservationView } from '../billing/billing.service';
 import { QuotaService } from '../billing/quota.service';
 import { BrandFactIndexRunner } from '../brands/brand-fact-index.runner';
+import { BrandMediaService } from '../brands/brand-media.service';
 import { ApiError } from '../common/api-error';
 import { createApiApp } from '../common/create-api-app';
 import { FreeActionRateLimiter } from '../common/free-action-rate-limiter';
@@ -1725,5 +1726,373 @@ describe('Studio HTTP v2 endpoints, SSE streaming, billing refund & WorkerModule
       }),
     });
     expect(rwStillOk.status).toBe(200);
+  });
+
+  it('Issue #502 (P0): stores canonical unsigned brand media URLs in DB and dynamically signs/renews them across SSE complete, replay, PATCH, GET, and list while ignoring foreign brands and code blocks', async () => {
+    const brandMedia = app.get(BrandMediaService);
+    const generation = app.get(StudioGenerationService);
+
+    const extractSignedParams = (
+      text: string,
+      brandId: string,
+      mediaId: string,
+      variant: string,
+    ) => {
+      const re = new RegExp(
+        `/api/v2/brands/${brandId}/media/${mediaId}/${variant}\\?([^)"'\\s<>]+)`,
+      );
+      const match = re.exec(text);
+      if (!match?.[1]) return null;
+      const qs = new URLSearchParams(match[1].replace(/&amp;/gi, '&'));
+      return {
+        raw: match[0],
+        tid: qs.get('tid'),
+        exp: qs.get('exp'),
+        sig: qs.get('sig'),
+        v: qs.get('v'),
+      };
+    };
+
+    // 1. SSE generation embeds an unsigned brand photo; DB must store canonical unsigned URL,
+    //    while SSE complete event (and idempotent replay) must deliver valid signed URLs.
+    const aiMarkdown = [
+      '星辰存储 X4 实测低噪运行 28 dB，双 2.5GbE 标配。',
+      '',
+      '## 实拍展示',
+      '![正面实拍](/api/v2/brands/brand_a/media/media_ai_1/file)',
+      '',
+      '示例路径：`/api/v2/brands/brand_a/media/media_inline_code/file`',
+      '',
+      '```markdown',
+      '![代码块内忽略](/api/v2/brands/brand_a/media/media_fenced/file)',
+      '```',
+    ].join('\n');
+
+    const streamSpy = vi.spyOn(generation, 'streamArticle').mockResolvedValueOnce({
+      title: '星辰存储 X4 实拍指南',
+      seoTitle: '星辰存储 X4 实拍指南',
+      metaDescription: '星辰存储 X4 实测低噪与接口实拍。',
+      slug: 'star-x4-photo-guide',
+      targetLocale: 'zh-CN',
+      contentMarkdown: aiMarkdown,
+      contentHtml:
+        '<p>星辰存储 X4 实测低噪运行 28 dB。</p><p><img src="/api/v2/brands/brand_a/media/media_ai_1/file" alt="正面实拍" style="max-width:100%" /></p>',
+      complianceFlags: [],
+      evaluation: {
+        geoScore: 88,
+        geoScoreDetail: {
+          dimensions: {
+            directAnswer: {
+              key: 'directAnswer',
+              label: '首段直答',
+              score: 22,
+              maxScore: 25,
+              passed: true,
+              hints: [],
+            },
+            structuredExtractable: {
+              key: 'structuredExtractable',
+              label: '结构化可摘录',
+              score: 22,
+              maxScore: 25,
+              passed: true,
+              hints: [],
+            },
+            factDensity: {
+              key: 'factDensity',
+              label: '事实密度',
+              score: 18,
+              maxScore: 20,
+              passed: true,
+              hints: [],
+            },
+            fanOutCoverage: {
+              key: 'fanOutCoverage',
+              label: '追问覆盖',
+              score: 13,
+              maxScore: 15,
+              passed: true,
+              hints: [],
+            },
+            deAiCompliance: {
+              key: 'deAiCompliance',
+              label: '去 AI 味与合规',
+              score: 13,
+              maxScore: 15,
+              passed: true,
+              hints: [],
+            },
+          },
+          coveredFanOuts: [],
+          missingFanOuts: [],
+        },
+        schemaJsonLd: { '@context': 'https://schema.org', '@type': 'Article' },
+        llmsTxtSnippet: null,
+        crawlerChecklist: [],
+        recommendedChannels: [],
+      },
+      model: 'mock-studio',
+      tokensIn: 100,
+      tokensOut: 200,
+    });
+
+    try {
+      const streamRes = await fetch(`${baseUrl}/brands/brand_a/articles/stream`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${tokenTenantA}`,
+          'content-type': 'application/json',
+          'idempotency-key': 'idem-issue-502-sign-01',
+        },
+        body: JSON.stringify({
+          market: 'CN',
+          recipe: 'AUTHORITY_GUIDE',
+          targetFormat: 'CN_DEEP_REVIEW',
+          targetPrompt: '星辰存储 X4 实拍评测',
+        }),
+      });
+      expect(streamRes.status).toBe(200);
+      const frames = parseSseFrames(await streamRes.text());
+      const complete = frames.find((f) => f.event === 'complete')?.data as {
+        article: GeoArticleRecord;
+      };
+      const articleId = complete.article.id;
+
+      // SSE complete payload carries valid signed Markdown & HTML URLs
+      const mdSigned = extractSignedParams(
+        complete.article.contentMarkdown,
+        'brand_a',
+        'media_ai_1',
+        'file',
+      );
+      expect(mdSigned).not.toBeNull();
+      expect(mdSigned!.tid).toBe('tenant_a');
+      expect(
+        brandMedia.verifyMediaVariant(
+          'tenant_a',
+          'brand_a',
+          'media_ai_1',
+          'file',
+          mdSigned!.sig,
+          mdSigned!.exp,
+        ),
+      ).toBe(true);
+
+      const htmlSigned = extractSignedParams(
+        complete.article.contentHtml,
+        'brand_a',
+        'media_ai_1',
+        'file',
+      );
+      expect(htmlSigned).not.toBeNull();
+      expect(complete.article.contentHtml).toContain('&amp;exp=');
+      expect(
+        brandMedia.verifyMediaVariant(
+          'tenant_a',
+          'brand_a',
+          'media_ai_1',
+          'file',
+          htmlSigned!.sig,
+          htmlSigned!.exp,
+        ),
+      ).toBe(true);
+
+      // Inline code & fenced code blocks are untouched
+      expect(complete.article.contentMarkdown).toContain(
+        '`/api/v2/brands/brand_a/media/media_inline_code/file`',
+      );
+      expect(complete.article.contentMarkdown).toContain(
+        '![代码块内忽略](/api/v2/brands/brand_a/media/media_fenced/file)',
+      );
+
+      // Persisted DB record stores canonical unsigned URLs
+      const storedAfterCreate = articles.get(articleId)!;
+      expect(storedAfterCreate.contentMarkdown).toContain(
+        '![正面实拍](/api/v2/brands/brand_a/media/media_ai_1/file)',
+      );
+      expect(storedAfterCreate.contentMarkdown).not.toContain('sig=');
+      expect(storedAfterCreate.contentHtml).not.toContain('sig=');
+
+      // Idempotent SSE replay also yields signed URLs
+      const replayRes = await fetch(`${baseUrl}/brands/brand_a/articles/stream`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${tokenTenantA}`,
+          'content-type': 'application/json',
+          'idempotency-key': 'idem-issue-502-sign-01',
+        },
+        body: JSON.stringify({
+          market: 'CN',
+          recipe: 'AUTHORITY_GUIDE',
+          targetFormat: 'CN_DEEP_REVIEW',
+          targetPrompt: '星辰存储 X4 实拍评测',
+        }),
+      });
+      expect(replayRes.status).toBe(200);
+      const replayFrames = parseSseFrames(await replayRes.text());
+      const replayComplete = replayFrames.find((f) => f.event === 'complete')?.data as {
+        article: GeoArticleRecord;
+      };
+      const replayParams = extractSignedParams(
+        replayComplete.article.contentMarkdown,
+        'brand_a',
+        'media_ai_1',
+        'file',
+      );
+      expect(replayParams).not.toBeNull();
+      expect(
+        brandMedia.verifyMediaVariant(
+          'tenant_a',
+          'brand_a',
+          'media_ai_1',
+          'file',
+          replayParams!.sig,
+          replayParams!.exp,
+        ),
+      ).toBe(true);
+
+      // 2. PATCH with stale static signature + extra param + foreign brand URL:
+      //    DB strips tid/exp/sig for brand_a while keeping v=2; response re-signs brand_a and ignores brand_other.
+      const patchMd = [
+        '更新后正文。',
+        '![过期旧签名](/api/v2/brands/brand_a/media/media_manual_2/file?v=2&tid=tenant_a&exp=1000&sig=00000000000000000000000000000000)',
+        '![缩略图](/api/v2/brands/brand_a/media/media_manual_3/thumb)',
+        '![跨品牌不签名](/api/v2/brands/brand_other/media/media_foreign/file)',
+      ].join('\n\n');
+      const patchRes = await fetch(`${baseUrl}/articles/${articleId}`, {
+        method: 'PATCH',
+        headers: {
+          authorization: `Bearer ${tokenTenantA}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ contentMarkdown: patchMd }),
+      });
+      expect(patchRes.status).toBe(200);
+      const patchJson = (await patchRes.json()) as Envelope<GeoArticleRecord>;
+
+      const storedAfterPatch = articles.get(articleId)!;
+      expect(storedAfterPatch.contentMarkdown).toContain(
+        '![过期旧签名](/api/v2/brands/brand_a/media/media_manual_2/file?v=2)',
+      );
+      expect(storedAfterPatch.contentMarkdown).toContain(
+        '![缩略图](/api/v2/brands/brand_a/media/media_manual_3/thumb)',
+      );
+      expect(storedAfterPatch.contentMarkdown).not.toContain('sig=');
+
+      const patchedFile = extractSignedParams(
+        patchJson.data.contentMarkdown,
+        'brand_a',
+        'media_manual_2',
+        'file',
+      );
+      expect(patchedFile).not.toBeNull();
+      expect(patchedFile!.v).toBe('2');
+      expect(Number(patchedFile!.exp)).toBeGreaterThan(Math.floor(Date.now() / 1000));
+      expect(
+        brandMedia.verifyMediaVariant(
+          'tenant_a',
+          'brand_a',
+          'media_manual_2',
+          'file',
+          patchedFile!.sig,
+          patchedFile!.exp,
+        ),
+      ).toBe(true);
+
+      const patchedThumb = extractSignedParams(
+        patchJson.data.contentMarkdown,
+        'brand_a',
+        'media_manual_3',
+        'thumb',
+      );
+      expect(patchedThumb).not.toBeNull();
+      expect(
+        brandMedia.verifyMediaVariant(
+          'tenant_a',
+          'brand_a',
+          'media_manual_3',
+          'thumb',
+          patchedThumb!.sig,
+          patchedThumb!.exp,
+        ),
+      ).toBe(true);
+      expect(patchJson.data.contentMarkdown).toContain(
+        '![跨品牌不签名](/api/v2/brands/brand_other/media/media_foreign/file)',
+      );
+
+      // 3. Simulate a legacy draft in DB that still holds an expired static signature:
+      //    Both GET /articles/:id and GET /brands/:brandId/articles must dynamically renew it!
+      storedAfterPatch.contentMarkdown =
+        '![历史过期图](/api/v2/brands/brand_a/media/media_legacy/file?tid=tenant_a&exp=1000&sig=deadbeefdeadbeefdeadbeefdeadbeef)';
+      storedAfterPatch.contentHtml =
+        '<p><img src="/api/v2/brands/brand_a/media/media_legacy/file?tid=tenant_a&amp;exp=1000&amp;sig=deadbeefdeadbeefdeadbeefdeadbeef" alt="历史过期图" /></p>';
+
+      const getRes = await fetch(`${baseUrl}/articles/${articleId}`, {
+        headers: { authorization: `Bearer ${tokenTenantA}` },
+      });
+      expect(getRes.status).toBe(200);
+      const getJson = (await getRes.json()) as Envelope<GeoArticleRecord>;
+      const renewedMd = extractSignedParams(
+        getJson.data.contentMarkdown,
+        'brand_a',
+        'media_legacy',
+        'file',
+      );
+      const renewedHtml = extractSignedParams(
+        getJson.data.contentHtml,
+        'brand_a',
+        'media_legacy',
+        'file',
+      );
+      expect(renewedMd).not.toBeNull();
+      expect(renewedHtml).not.toBeNull();
+      expect(Number(renewedMd!.exp)).toBeGreaterThan(Math.floor(Date.now() / 1000));
+      expect(
+        brandMedia.verifyMediaVariant(
+          'tenant_a',
+          'brand_a',
+          'media_legacy',
+          'file',
+          renewedMd!.sig,
+          renewedMd!.exp,
+        ),
+      ).toBe(true);
+      expect(
+        brandMedia.verifyMediaVariant(
+          'tenant_a',
+          'brand_a',
+          'media_legacy',
+          'file',
+          renewedHtml!.sig,
+          renewedHtml!.exp,
+        ),
+      ).toBe(true);
+
+      const listRes = await fetch(`${baseUrl}/brands/brand_a/articles?market=CN`, {
+        headers: { authorization: `Bearer ${tokenTenantA}` },
+      });
+      expect(listRes.status).toBe(200);
+      const listJson = (await listRes.json()) as Envelope<GeoArticleListResponse>;
+      const listed = listJson.data.items.find((item) => item.id === articleId)!;
+      const listRenewed = extractSignedParams(
+        listed.contentMarkdown,
+        'brand_a',
+        'media_legacy',
+        'file',
+      );
+      expect(listRenewed).not.toBeNull();
+      expect(
+        brandMedia.verifyMediaVariant(
+          'tenant_a',
+          'brand_a',
+          'media_legacy',
+          'file',
+          listRenewed!.sig,
+          listRenewed!.exp,
+        ),
+      ).toBe(true);
+    } finally {
+      streamSpy.mockRestore();
+    }
   });
 });

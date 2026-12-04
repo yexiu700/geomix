@@ -15,6 +15,10 @@ import {
   type GeoTargetFormat,
   type SupportedLocale,
 } from '@geomix/shared';
+import {
+  normalizeBrandMediaUrlsInHtml,
+  normalizeBrandMediaUrlsInMarkdown,
+} from '../brands/brand-media.service';
 import { BrandMediaTagRunner } from '../brands/brand-media-tag.runner';
 import { BillingService } from '../billing/billing.service';
 import { QuotaService } from '../billing/quota.service';
@@ -350,8 +354,11 @@ export class GeoBatchRunner implements GeoBatchHandler {
               slug: generated.slug,
               targetPrompt: brief.targetPrompt,
               outlineJson: outlineH2 as unknown as Prisma.InputJsonValue,
-              contentMarkdown: generated.contentMarkdown,
-              contentHtml: generated.contentHtml,
+              contentMarkdown: normalizeBrandMediaUrlsInMarkdown(
+                generated.contentMarkdown,
+                job.brandId,
+              ),
+              contentHtml: normalizeBrandMediaUrlsInHtml(generated.contentHtml, job.brandId),
               schemaJsonLd: generated.evaluation.schemaJsonLd as unknown as Prisma.InputJsonValue,
               llmsTxtSnippet: generated.evaluation.llmsTxtSnippet,
               geoScore: generated.evaluation.geoScore,

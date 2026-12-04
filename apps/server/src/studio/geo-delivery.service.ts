@@ -37,6 +37,7 @@ import {
   type VisibilityEngineKey,
   type VisibilityRunDetailRecord,
 } from '@geomix/shared';
+import { BrandMediaService } from '../brands/brand-media.service';
 import { BrandsService } from '../brands/brands.service';
 import { ApiError } from '../common/api-error';
 import {
@@ -49,6 +50,7 @@ import {
   ensureRetestSchedulesForPublishRecord,
 } from '../distribution/retest-scheduler.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { currentTenantId } from '../tenant/tenant-context';
 import { VisibilityService } from '../visibility/visibility.service';
 import { computeRetestMetricSnapshot } from './retest-metrics-hook.service';
 import {
@@ -170,6 +172,9 @@ export class GeoDeliveryService {
     @Optional()
     @Inject(RetestSchedulerService)
     private readonly retestScheduler?: RetestSchedulerService,
+    @Optional()
+    @Inject(BrandMediaService)
+    private readonly brandMedia?: BrandMediaService,
   ) {}
 
   async evaluateGeo(
@@ -319,13 +324,29 @@ export class GeoDeliveryService {
       throw new ApiError(404, AUTH_ERROR.NOT_FOUND, '文章不存在');
     }
 
+    const tenantId = article.tenantId ?? currentTenantId();
+    const nowMs = Date.now();
+    const exportMarkdown =
+      tenantId && this.brandMedia
+        ? this.brandMedia.signMarkdownMediaUrls(
+            article.contentMarkdown,
+            tenantId,
+            article.brandId,
+            nowMs,
+          )
+        : article.contentMarkdown;
+    const exportHtml =
+      tenantId && this.brandMedia
+        ? this.brandMedia.signHtmlMediaUrls(article.contentHtml, tenantId, article.brandId, nowMs)
+        : article.contentHtml;
+
     const doc: ExportableArticleDoc = {
       id: article.id,
       title: article.title,
       categoryName: article.tags[0] ?? null,
-      contentHtml: article.contentHtml,
-      contentText: stripHtmlToText(article.contentHtml || article.contentMarkdown),
-      contentMarkdown: article.contentMarkdown,
+      contentHtml: exportHtml,
+      contentText: stripHtmlToText(exportHtml || exportMarkdown),
+      contentMarkdown: exportMarkdown,
       locale:
         article.targetLocale ||
         article.brandMarket?.locale ||
