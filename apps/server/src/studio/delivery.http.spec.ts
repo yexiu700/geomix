@@ -1759,12 +1759,21 @@ describe('M5 Delivery, Export, Publish/Retest, Action Home HTTP & ApiModule/Work
       ),
     ).toBe(true);
     expect(htmlBody).toContain('src="/api/v2/brands/brand_other/media/media_x/file"');
+    // Issue #510: own-brand media URLs in exported HTML MUST be absolute http(s)://... (never relative /api/v2/...)
+    expect(htmlBody).toMatch(
+      /src="https?:\/\/[^"]+\/api\/v2\/brands\/brand_dual\/media\/media_auto_1\/file\?tid=tenant_a&amp;exp=/,
+    );
+    expect(htmlBody).not.toContain('src="/api/v2/brands/brand_dual/');
+    expect((htmlBody.match(/<h1\b/gi) ?? []).length).toBe(1);
 
     const mdRes = await fetch(`${baseUrl}/api/v2/articles/art_cn_1/export?format=md`, {
       headers: { authorization: `Bearer ${tokenTenantA}` },
     });
     expect(mdRes.status).toBe(200);
     const mdBody = await mdRes.text();
+    expect(mdBody).toMatch(
+      /\(https?:\/\/[^\s)]+\/api\/v2\/brands\/brand_dual\/media\/media_auto_1\/file\?tid=tenant_a&exp=/,
+    );
     const mdAuto = extractParams(mdBody, 'media_auto_1', 'file');
     expect(mdAuto).not.toBeNull();
     expect(

@@ -279,6 +279,98 @@ export function resolveShareAbsoluteUrl(
   return share.shareUrl;
 }
 
+export const ROI_REPORT_SHARE_CACHE_KEY = 'gm:roi-report-shares:v1';
+
+function isValidCachedShareEntry(
+  value: unknown,
+  nowMs: number,
+): value is GeoRoiReportShareCreatedDto {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Partial<GeoRoiReportShareCreatedDto>;
+  if (
+    typeof candidate.reportId !== 'string' ||
+    !candidate.reportId.trim() ||
+    typeof candidate.token !== 'string' ||
+    !candidate.token.trim() ||
+    typeof candidate.sharePath !== 'string' ||
+    !candidate.sharePath.startsWith('/share/report/') ||
+    typeof candidate.shareUrl !== 'string' ||
+    typeof candidate.expiresAt !== 'string'
+  ) {
+    return false;
+  }
+  const expMs = Date.parse(candidate.expiresAt);
+  return Number.isFinite(expMs) && expMs > nowMs;
+}
+
+export function readCachedRoiReportShares(
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null,
+  nowMs: number = Date.now(),
+): Record<string, GeoRoiReportShareCreatedDto> {
+  const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+  if (!store) return {};
+  try {
+    const raw = store.getItem(ROI_REPORT_SHARE_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const next: Record<string, GeoRoiReportShareCreatedDto> = {};
+    let mutated = false;
+    for (const [key, entry] of Object.entries(parsed as Record<string, unknown>)) {
+      if (isValidCachedShareEntry(entry, nowMs) && entry.reportId === key) {
+        next[key] = entry;
+      } else {
+        mutated = true;
+      }
+    }
+    if (mutated) {
+      if (Object.keys(next).length > 0) {
+        store.setItem(ROI_REPORT_SHARE_CACHE_KEY, JSON.stringify(next));
+      } else {
+        store.removeItem(ROI_REPORT_SHARE_CACHE_KEY);
+      }
+    }
+    return next;
+  } catch {
+    return {};
+  }
+}
+
+export function saveCachedRoiReportShare(
+  share: GeoRoiReportShareCreatedDto,
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null,
+): void {
+  const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+  if (!store) return;
+  try {
+    const current = readCachedRoiReportShares(store);
+    current[share.reportId] = share;
+    store.setItem(ROI_REPORT_SHARE_CACHE_KEY, JSON.stringify(current));
+  } catch {
+    // Ignore storage quota or privacy-mode errors
+  }
+}
+
+export function removeCachedRoiReportShare(
+  reportId: string,
+  storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null,
+): void {
+  const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : null);
+  if (!store) return;
+  try {
+    const current = readCachedRoiReportShares(store);
+    if (!(reportId in current)) return;
+    delete current[reportId];
+    if (Object.keys(current).length > 0) {
+      store.setItem(ROI_REPORT_SHARE_CACHE_KEY, JSON.stringify(current));
+    } else {
+      store.removeItem(ROI_REPORT_SHARE_CACHE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 /**
  * Print standalone self-contained ROI HTML report without creating Blob URLs (zero URL.revokeObjectURL).
  */

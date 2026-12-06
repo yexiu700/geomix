@@ -15,6 +15,7 @@ import {
   extractEmptyMarkdownLinks,
   extractMissingFactSlots,
   extractUnreplacedVisualSlots,
+  fitCompleteSentenceMetaDescription,
   markdownToSanitizedHtml,
   slugifyAtWordBoundary,
   stripHtmlTagsLinear,
@@ -2713,10 +2714,30 @@ export function htmlToExportMarkdown(doc: ExportableArticleDoc): string {
   return `${lines.join('\n')}\n`;
 }
 
+export function buildDeliveryRichHtml(doc: {
+  title?: string | null;
+  contentHtml?: string | null;
+  contentMarkdown?: string | null;
+}): string {
+  const safeBody = resolveDocExportHtml({
+    id: 'delivery',
+    title: doc.title ?? '',
+    contentHtml: doc.contentHtml ?? '',
+    contentText: '',
+    contentMarkdown: doc.contentMarkdown ?? undefined,
+  }).trim();
+  const cleanTitle = sanitizeExportMarkdownTitle(doc.title ?? '');
+  if (!cleanTitle) return safeBody;
+  if (/^\s*<\s*h1(?:\s|>)/i.test(safeBody)) return safeBody;
+  const heading = `<h1>${escapeHtmlAttr(cleanTitle)}</h1>`;
+  return safeBody ? `${heading}\n${safeBody}` : heading;
+}
+
 export function htmlToExportDocument(doc: ExportableArticleDoc): string {
   const safeTitle = escapeHtmlAttr(doc.title.trim());
   const safeLocale = escapeHtmlAttr(doc.locale?.trim() || 'zh-CN');
   const exportHtml = resolveDocExportHtml(doc);
+  const bodyAlreadyStartsWithH1 = /^\s*<\s*h1(?:\s|>)/i.test(exportHtml);
   const safeCoverUrl = normalizeSafeExportUrl(doc.coverUrl);
   const coverBlock = safeCoverUrl
     ? `<figure class="cover"><img src="${escapeHtmlAttr(safeCoverUrl)}" alt="${safeTitle}" /></figure>`
@@ -2742,7 +2763,7 @@ export function htmlToExportDocument(doc: ExportableArticleDoc): string {
 </head>
 <body>
   <article>
-    <h1>${safeTitle}</h1>
+    ${bodyAlreadyStartsWithH1 || !safeTitle ? '' : `<h1>${safeTitle}</h1>`}
     <div class="meta">${doc.categoryName ? `标签：${escapeHtmlAttr(doc.categoryName)}` : 'GeoMix 导出文档'}</div>
     ${coverBlock}
     <div class="content">${exportHtml}</div>
@@ -4145,7 +4166,13 @@ export function buildGeoSchemaJsonLd(input: {
   const brandName = sanitizeJsonLdText(input.localBrandName || 'GeoMix Brand');
   const headline = sanitizeJsonLdText(input.title || input.targetPrompt);
   const firstParagraph = extractFirstBodyParagraph(input.contentMarkdown);
-  const description = truncateAtWordBoundary(sanitizeJsonLdText(firstParagraph || headline), 240);
+  const effectiveLocale = resolveEffectiveLocale(input.locale, input.market);
+  const isLatinLocale = getLocaleMeta(effectiveLocale).scriptFamily === 'LATIN';
+  const rawDescSource = sanitizeJsonLdText(firstParagraph || headline);
+  const description =
+    Array.from(rawDescSource).length <= 240
+      ? rawDescSource
+      : fitCompleteSentenceMetaDescription(rawDescSource, 240, isLatinLocale);
   const inLanguage = sanitizeJsonLdText(
     input.locale || (input.market === 'GLOBAL' ? 'en-US' : 'zh-CN'),
   );

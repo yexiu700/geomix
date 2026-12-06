@@ -750,4 +750,41 @@ describe('geo-studio v2 contracts and extracted markdown helpers', () => {
     expect(classifyOwnedUrlRole('https://auraframe.example/home')).toBe('HOMEPAGE_FALLBACK');
     expect(classifyOwnedUrlRole('https://auraframe.example/en-us')).toBe('HOMEPAGE_FALLBACK');
   });
+
+  it('prevents English seoTitle from truncating after transitive verbs or leaving incomplete question tails (#510)', async () => {
+    const { buildArticleSeoMetadata, truncateAtWordBoundary } = await import('./geo-studio');
+
+    const vsQuestionMeta = buildArticleSeoMetadata({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      brandName: 'BrandA',
+      title: 'BrandA ModelX vs. BrandB: Which Portable Gaming Monitor Fits Your Desk?',
+      contentMarkdown:
+        'BrandA ModelX pairs a 144Hz IPS panel with dual USB-C inputs so console and laptop players can switch cleanly without external power bricks.',
+    });
+    expect(vsQuestionMeta.seoTitle.length).toBeLessThanOrEqual(60);
+    expect(vsQuestionMeta.seoTitle).toBe('BrandA ModelX vs. BrandB');
+    expect(
+      /\b(?:fits|offers|includes|supports|which|what|how)$/i.test(vsQuestionMeta.seoTitle),
+    ).toBe(false);
+
+    const yearQuestionMeta = buildArticleSeoMetadata({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      brandName: 'BrandA',
+      title: 'BrandA ModelX vs. BrandB: Which 2026 Gaming Monitor Offers Better HDR?',
+      contentMarkdown:
+        'BrandA ModelX supports 144Hz output over USB-C and delivers lower latency for handheld consoles.',
+    });
+    expect(yearQuestionMeta.seoTitle).toBe('BrandA ModelX vs. BrandB (2026)');
+
+    const noColonVerbCut = truncateAtWordBoundary(
+      'Portable Gaming Monitor Comparison Guide That Directly Fits Every Travel Setup',
+      60,
+    );
+    expect(noColonVerbCut.length).toBeLessThanOrEqual(60);
+    expect(
+      /\b(?:fits|offers|includes|supports|delivers|provides|that|which)$/i.test(noColonVerbCut),
+    ).toBe(false);
+  });
 });

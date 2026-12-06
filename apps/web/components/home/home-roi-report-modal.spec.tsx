@@ -141,6 +141,7 @@ function makeReport(overrides?: Partial<GeoRoiReportRecordDto>): GeoRoiReportRec
 
 describe('HomeRoiReportModal — Weekly GEO Report (#498)', () => {
   beforeEach(() => {
+    window.localStorage.removeItem(reportsApi.ROI_REPORT_SHARE_CACHE_KEY);
     mockConfirm.mockReset();
     mockNotifySuccess.mockReset();
     mockNotifyWarning.mockReset();
@@ -149,6 +150,7 @@ describe('HomeRoiReportModal — Weekly GEO Report (#498)', () => {
 
   afterEach(() => {
     cleanup();
+    window.localStorage.removeItem(reportsApi.ROI_REPORT_SHARE_CACHE_KEY);
     vi.restoreAllMocks();
   });
 
@@ -455,18 +457,25 @@ describe('HomeRoiReportModal — Weekly GEO Report (#498)', () => {
     expect(detail.textContent).toContain('—/— 观测');
   });
 
-  it('Tier 5 regression: clears cached plaintext share URL on modal close/reopen and resets in-flight generating lock on brandId/market switch', async () => {
+  it('recalls valid cached share URL on modal close/reopen, renders clean reissue banner when uncached, and resets in-flight generating lock on brandId/market switch (#509)', async () => {
+    const futureExpiry = new Date(Date.now() + 30 * 86_400_000).toISOString();
     const baseRep = makeReport({ id: 'rep_secret_1', shareActive: false, shareExpiresAt: null });
     const sharedRep = makeReport({
       id: 'rep_secret_1',
       shareActive: true,
-      shareExpiresAt: '2026-12-23T08:00:00.000Z',
+      shareExpiresAt: futureExpiry,
+    });
+    const uncachedSharedRep = makeReport({
+      id: 'rep_other_device_2',
+      title: 'Cross-Device Shared Report',
+      shareActive: true,
+      shareExpiresAt: futureExpiry,
     });
 
     const fetchSpy = vi
       .spyOn(reportsApi, 'fetchGeoRoiReports')
       .mockResolvedValueOnce({ items: [baseRep] })
-      .mockResolvedValueOnce({ items: [sharedRep] })
+      .mockResolvedValueOnce({ items: [sharedRep, uncachedSharedRep] })
       .mockResolvedValueOnce({ items: [] });
 
     vi.spyOn(reportsApi, 'createGeoRoiReportShare').mockResolvedValueOnce({
@@ -474,7 +483,7 @@ describe('HomeRoiReportModal — Weekly GEO Report (#498)', () => {
       token: 'tok_once_only_secret_999',
       sharePath: '/share/report/tok_once_only_secret_999',
       shareUrl: 'https://app.geomix.example/share/report/tok_once_only_secret_999',
-      expiresAt: '2026-12-23T08:00:00.000Z',
+      expiresAt: futureExpiry,
     });
     vi.spyOn(studioLib, 'copyTextToClipboard').mockResolvedValue(true);
 
@@ -549,12 +558,22 @@ describe('HomeRoiReportModal — Weekly GEO Report (#498)', () => {
       />,
     );
 
+    // Issue #509 (P2): Reopening recalls cached share URL & copy button immediately
     await waitFor(() => {
       expect(fetchSpy).toHaveBeenCalledTimes(2);
-      expect(screen.getByTestId('roi-report-share-active-notice')).toBeTruthy();
+      expect(screen.getByTestId('roi-report-share-box')).toBeTruthy();
     });
-    expect(screen.queryByTestId('roi-report-share-box')).toBeNull();
-    expect(screen.queryByTestId('roi-report-share-url')).toBeNull();
+    expect(screen.getByTestId('roi-report-share-url').textContent).toContain(
+      '/share/report/tok_once_only_secret_999',
+    );
+    expect(screen.getByTestId('roi-report-copy-share-btn')).toBeTruthy();
+
+    // Selecting a historical shared report created on another device shows clean status + reissue button (no blank Antd Alert)
+    fireEvent.click(screen.getByTestId('roi-report-item-rep_other_device_2'));
+    const notice = await screen.findByTestId('roi-report-share-active-notice');
+    expect(notice.textContent).toContain('已开启分享');
+    expect(notice.querySelector('.ant-alert')).toBeNull();
+    expect(screen.getByTestId('roi-report-reissue-share-btn')).toBeTruthy();
 
     fireEvent.click(screen.getByTestId('roi-report-generate-btn'));
     expect((screen.getByTestId('roi-report-generate-btn') as HTMLButtonElement).disabled).toBe(

@@ -401,7 +401,9 @@ export function StudioEditorCanvas({
     const sanitized = rewritePreviewRelativeMediaUrls(
       markdownToSanitizedHtml(effectiveMarkdown),
       resolvePreviewMedia,
-    );
+    ).replace(/<table\b[^>]*>[\s\S]*?<\/table>/gi, (tableHtml) => {
+      return `<div class="gm-studio-table-wrap">${tableHtml}</div>`;
+    });
     if (streaming) return sanitized;
     const withTbd = highlightMissingFactHtml(sanitized, missingSlots);
     if (!highlightAiTaste || !aiTasteReport || aiTasteReport.hits.length === 0) {

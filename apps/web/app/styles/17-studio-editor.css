@@ -369,9 +369,21 @@
   background: var(--gm-surface-2);
 }
 
-.gm-studio-preview-body table {
+.gm-studio-table-wrap {
   width: 100%;
   max-width: 100%;
+  overflow-x: auto;
+  margin: 14px 0;
+  -webkit-overflow-scrolling: touch;
+}
+
+.gm-studio-table-wrap table {
+  margin: 0;
+}
+
+.gm-studio-preview-body table {
+  width: 100%;
+  min-width: 100%;
   border-collapse: collapse;
   margin: 14px 0;
   font-size: var(--gm-fs-sm);
@@ -380,15 +392,19 @@
 .gm-studio-preview-body th,
 .gm-studio-preview-body td {
   border: 1px solid var(--gm-border-outer);
-  padding: 6px 8px;
+  padding: 6px 10px;
   text-align: left;
   vertical-align: top;
-  word-break: break-word;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 .gm-studio-preview-body th {
   background: var(--gm-surface-2);
   font-weight: 600;
+  word-break: normal;
+  overflow-wrap: normal;
+  white-space: nowrap;
 }
 
 .gm-studio-stream-cursor {

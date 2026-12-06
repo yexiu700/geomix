@@ -23,8 +23,11 @@ import {
   fetchGeoRoiReports,
   formatUtcCalendarDate,
   printStandaloneReportHtml,
+  readCachedRoiReportShares,
+  removeCachedRoiReportShare,
   resolveShareAbsoluteUrl,
   revokeGeoRoiReportShare,
+  saveCachedRoiReportShare,
   type GeoRoiReportShareCreatedDto,
   type RoiPeriodPreset,
 } from '../../lib/reports';
@@ -136,7 +139,9 @@ export function HomeRoiReportModal({
   const [exportingKey, setExportingKey] = useState<string | null>(null);
   const [sharingReportId, setSharingReportId] = useState<string | null>(null);
   const [revokingReportId, setRevokingReportId] = useState<string | null>(null);
-  const [cachedShares, setCachedShares] = useState<Record<string, GeoRoiReportShareCreatedDto>>({});
+  const [cachedShares, setCachedShares] = useState<Record<string, GeoRoiReportShareCreatedDto>>(
+    () => readCachedRoiReportShares(),
+  );
 
   const seqRef = useRef(0);
   const openRef = useRef(open);
@@ -163,7 +168,7 @@ export function HomeRoiReportModal({
     setExportingKey(null);
     setSharingReportId(null);
     setRevokingReportId(null);
-    setCachedShares({});
+    setCachedShares(readCachedRoiReportShares());
   }, [brandId, market]);
 
   const loadReports = useCallback(async () => {
@@ -178,6 +183,20 @@ export function HomeRoiReportModal({
       const res = await fetchGeoRoiReports(brandId, { market, limit: 20 }, { signal: ctrl.signal });
       if (ctrl.signal.aborted || seq !== seqRef.current) return;
       setReports(res.items);
+      const hydrated = readCachedRoiReportShares();
+      for (const item of res.items) {
+        const cached = hydrated[item.id];
+        if (!cached) continue;
+        const mismatchExpiry =
+          Boolean(item.shareExpiresAt) &&
+          Boolean(cached.expiresAt) &&
+          item.shareExpiresAt !== cached.expiresAt;
+        if (!item.shareActive || mismatchExpiry) {
+          delete hydrated[item.id];
+          removeCachedRoiReportShare(item.id);
+        }
+      }
+      setCachedShares(hydrated);
       setSelectedReportId((prev) => {
         if (prev && res.items.some((r) => r.id === prev)) return prev;
         return res.items[0]?.id ?? null;
@@ -196,7 +215,6 @@ export function HomeRoiReportModal({
     if (!open) {
       seqRef.current += 1;
       listCtrlRef.current?.abort();
-      setCachedShares({});
       setGenerating(false);
       setSharingReportId(null);
       setRevokingReportId(null);
@@ -205,6 +223,7 @@ export function HomeRoiReportModal({
       setFormError(null);
       return;
     }
+    setCachedShares(readCachedRoiReportShares());
     void loadReports();
     return () => {
       listCtrlRef.current?.abort();
@@ -335,6 +354,7 @@ export function HomeRoiReportModal({
     try {
       const share = await createGeoRoiReportShare(report.id, { ttlDays: 30 });
       if (seq !== seqRef.current || !openRef.current) return;
+      saveCachedRoiReportShare(share);
       setCachedShares((prev) => ({ ...prev, [report.id]: share }));
       setReports((prev) =>
         prev.map((item) =>
@@ -385,6 +405,7 @@ export function HomeRoiReportModal({
         try {
           await revokeGeoRoiReportShare(report.id);
           if (seq !== seqRef.current) return;
+          removeCachedRoiReportShare(report.id);
           setCachedShares((prev) => {
             const next = { ...prev };
             delete next[report.id];
@@ -932,15 +953,35 @@ export function HomeRoiReportModal({
                     </div>
                   ) : selectedReport.shareActive ? (
                     <div className="gm-roi-share-box" data-testid="roi-report-share-active-notice">
-                      <Alert type="info" showIcon message="已开启分享" />
-                      <Explain
-                        text={
-                          selectedReport.shareExpiresAt
-                            ? `有效期至 ${formatShanghaiDateTime(selectedReport.shareExpiresAt)}。出于安全策略，分享令牌仅在首次创建时展示明文；如需重新获取可点击「重签链接」，或随时撤销失效。`
-                            : '出于安全策略，分享令牌仅在首次创建时展示明文；如需重新获取可点击「重签链接」，或随时撤销失效。'
-                        }
-                        label="分享说明"
-                      />
+                      <div className="gm-roi-share-row gm-roi-share-row--between">
+                        <div className="gm-roi-share-status">
+                          <span className="gm-roi-share-title">已开启分享</span>
+                          {selectedReport.shareExpiresAt ? (
+                            <span className="gm-roi-share-meta">
+                              有效期至 {formatShanghaiDateTime(selectedReport.shareExpiresAt)}
+                            </span>
+                          ) : null}
+                          <Explain
+                            text={
+                              selectedReport.shareExpiresAt
+                                ? `有效期至 ${formatShanghaiDateTime(selectedReport.shareExpiresAt)}。出于安全策略，明文分享链接仅保存在创建设备上；点击「重签链接」可生成新链接并替换原链接。`
+                                : '出于安全策略，明文分享链接仅保存在创建设备上；点击「重签链接」可生成新链接并替换原链接。'
+                            }
+                            label="分享说明"
+                          />
+                        </div>
+                        {!readOnly ? (
+                          <Button
+                            size="small"
+                            data-testid="roi-report-reissue-share-btn"
+                            loading={sharingReportId === selectedReport.id}
+                            disabled={sharingReportId !== null}
+                            onClick={() => void handleCreateShare(selectedReport)}
+                          >
+                            重签链接
+                          </Button>
+                        ) : null}
+                      </div>
                     </div>
                   ) : null}
                 </div>

@@ -852,4 +852,97 @@ describe('GeoDeliveryService v2.1 auto-retest & ActionHome distributionSummary',
       'warn_3',
     ]);
   });
+
+  it('Issue #510 (P0): exportArticle emits absolute signed brand media URLs with 365d TTL and single H1 heading', async () => {
+    const { BrandMediaService, MEDIA_EXPORT_URL_TTL_SECONDS } =
+      await import('../brands/brand-media.service');
+    const { resolveMediaExportPublicOrigin } = await import('./geo-delivery.service');
+
+    const origPublicApi = process.env.PUBLIC_API_ORIGIN;
+    const origPublicApp = process.env.PUBLIC_APP_URL;
+    try {
+      process.env.PUBLIC_API_ORIGIN = 'https://api.geomix.example/';
+      process.env.PUBLIC_APP_URL = 'https://app.geomix.example';
+      expect(resolveMediaExportPublicOrigin('http://127.0.0.1:4000')).toBe(
+        'https://api.geomix.example',
+      );
+
+      delete process.env.PUBLIC_API_ORIGIN;
+      expect(resolveMediaExportPublicOrigin('http://127.0.0.1:4000')).toBe(
+        'https://app.geomix.example',
+      );
+
+      delete process.env.PUBLIC_APP_URL;
+      expect(resolveMediaExportPublicOrigin('https://proxy.geomix.example/some/path')).toBe(
+        'https://proxy.geomix.example',
+      );
+
+      process.env.PUBLIC_APP_URL = 'https://cdn.geomix.example';
+      const brandMedia = new BrandMediaService(
+        {} as unknown as PrismaService,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        () => 5_000_000,
+      );
+
+      const prisma = {
+        scoped: {
+          geoArticle: {
+            findFirst: vi.fn(async () => ({
+              id: 'art_export_510',
+              tenantId: 'tenant_a',
+              brandId: 'brand_1',
+              title: 'BrandA Z1FC Portable Monitor Guide',
+              tags: ['Portable Monitor'],
+              targetLocale: 'en-US',
+              brandMarket: { locale: 'en-US', market: 'GLOBAL' },
+              contentMarkdown:
+                'Lead paragraph.\n\n![Hero Photo](/api/v2/brands/brand_1/media/media_1/file)',
+              contentHtml:
+                '<p>Lead paragraph.</p><p><img src="/api/v2/brands/brand_1/media/media_1/file" alt="Hero Photo" /></p>',
+              createdAt: new Date('2026-10-15T00:00:00Z'),
+            })),
+          },
+        },
+      } as unknown as PrismaService;
+
+      const service = new GeoDeliveryService(
+        prisma,
+        {} as unknown as BrandsService,
+        {} as unknown as VisibilityService,
+        undefined,
+        undefined,
+        brandMedia,
+      );
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const htmlExport = await service.exportArticle('art_export_510', 'html');
+      const htmlText = htmlExport.buffer.toString('utf8');
+      expect(htmlText).toContain('<h1>BrandA Z1FC Portable Monitor Guide</h1>');
+      expect((htmlText.match(/<h1\b/gi) ?? []).length).toBe(1);
+      expect(htmlText).toContain(
+        'src="https://cdn.geomix.example/api/v2/brands/brand_1/media/media_1/file?tid=tenant_a&amp;exp=',
+      );
+      expect(htmlText).not.toContain('src="/api/v2/brands/brand_1/');
+
+      const expMatch = /exp=(\d+)/.exec(htmlText);
+      expect(expMatch).not.toBeNull();
+      const expSec = Number(expMatch![1]);
+      expect(expSec - nowSec).toBeGreaterThanOrEqual(MEDIA_EXPORT_URL_TTL_SECONDS - 60);
+
+      const mdExport = await service.exportArticle('art_export_510', 'md');
+      const mdText = mdExport.buffer.toString('utf8');
+      expect(mdText).toContain(
+        '(https://cdn.geomix.example/api/v2/brands/brand_1/media/media_1/file?tid=tenant_a&exp=',
+      );
+    } finally {
+      if (origPublicApi === undefined) delete process.env.PUBLIC_API_ORIGIN;
+      else process.env.PUBLIC_API_ORIGIN = origPublicApi;
+      if (origPublicApp === undefined) delete process.env.PUBLIC_APP_URL;
+      else process.env.PUBLIC_APP_URL = origPublicApp;
+    }
+  });
 });

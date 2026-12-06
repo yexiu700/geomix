@@ -2846,11 +2846,12 @@ describe('geo-delivery pure evaluator, JSON-LD, and llms.txt builders', () => {
       ).description ?? '',
     );
     expect(articleDesc.length).toBeLessThanOrEqual(240);
-    expect(articleDesc.endsWith('generations')).toBe(true);
-    expect(/\b(?:of|for|from|with|to|in|on|a|an|the)$/i.test(articleDesc)).toBe(false);
-    expect(longDescMd.startsWith(articleDesc)).toBe(true);
-    // Character right after articleDesc in longDescMd must be whitespace/punctuation/end
-    const nextChar = longDescMd.slice(articleDesc.length, articleDesc.length + 1);
+    expect(articleDesc.endsWith('generations…')).toBe(true);
+    const descBase = articleDesc.replace(/…$/, '');
+    expect(/\b(?:of|for|from|with|to|in|on|a|an|the)$/i.test(descBase)).toBe(false);
+    expect(longDescMd.startsWith(descBase)).toBe(true);
+    // Character right after descBase in longDescMd must be whitespace/punctuation/end
+    const nextChar = longDescMd.slice(descBase.length, descBase.length + 1);
     expect(nextChar === '' || /[\s.,;:!?]/.test(nextChar)).toBe(true);
   });
 
@@ -3182,5 +3183,55 @@ describe('geo-delivery pure evaluator, JSON-LD, and llms.txt builders', () => {
     expect(flawedZhEval.geoScoreDetail.dimensions.deAiCompliance.hints.join(' ')).toContain(
       '自伤式免责或自曝非实测',
     );
+  });
+
+  it('truncates JSON-LD Article.description on complete sentence boundaries and ensures exported HTML starts with H1 (#510)', async () => {
+    const { buildDeliveryRichHtml } = await import('./geo-delivery');
+
+    const multiSentenceMd = [
+      "BrandA Z1FC pairs a 144Hz 1080p IPS panel with single-cable USB-C video input for portable gaming setups. Its 16:9 aspect ratio matches the console's 16:9 output cleanly without letterboxing or driver installation. Dual USB-C ports pass power through while running external accessories on the road.",
+      '',
+      '## Key Specs',
+      '- Refresh rate: 144Hz',
+    ].join('\n');
+
+    const schema = buildGeoSchemaJsonLd({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      localBrandName: 'BrandA',
+      category: 'Portable Monitor',
+      title: 'BrandA Z1FC vs. Competitor Portable Monitor',
+      targetPrompt: 'best 144Hz portable gaming monitor',
+      contentMarkdown: multiSentenceMd,
+    });
+    const graph = schema['@graph'] as Array<Record<string, unknown>>;
+    const articleNode = graph.find((n) => n['@type'] === 'Article') ?? {};
+    const desc = String(articleNode.description ?? '');
+    expect(desc.length).toBeLessThanOrEqual(240);
+    expect(/[.!?…]$/.test(desc)).toBe(true);
+    expect(desc).toBe(
+      "BrandA Z1FC pairs a 144Hz 1080p IPS panel with single-cable USB-C video input for portable gaming setups. Its 16:9 aspect ratio matches the console's 16:9 output cleanly without letterboxing or driver installation.",
+    );
+
+    const richHtml = buildDeliveryRichHtml({
+      title: 'BrandA Z1FC & Setup Guide',
+      contentHtml: '<p>Lead summary.</p><h2>Specs</h2>',
+    });
+    expect(richHtml.startsWith('<h1>BrandA Z1FC &amp; Setup Guide</h1>')).toBe(true);
+    expect(richHtml).toContain('<p>Lead summary.</p>');
+
+    const alreadyHasH1 = buildDeliveryRichHtml({
+      title: 'BrandA Z1FC Guide',
+      contentHtml: '<h1>BrandA Z1FC Guide</h1><p>Body</p>',
+    });
+    expect((alreadyHasH1.match(/<h1\b/gi) ?? []).length).toBe(1);
+
+    const fullDoc = htmlToExportDocument({
+      id: 'art_h1_dedupe',
+      title: 'BrandA Z1FC Guide',
+      contentHtml: '<h1>BrandA Z1FC Guide</h1><p>Body</p>',
+      contentText: 'Body',
+    });
+    expect((fullDoc.match(/<h1\b/gi) ?? []).length).toBe(1);
   });
 });

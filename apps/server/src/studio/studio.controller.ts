@@ -97,6 +97,29 @@ export function resolveIdempotencyHeader(req: unknown): string {
   }
 }
 
+export function extractRequestPublicOrigin(req: unknown): string | null {
+  if (!req || typeof req !== 'object') return null;
+  const headers =
+    'headers' in req ? ((req as { headers?: Record<string, unknown> }).headers ?? {}) : {};
+  const firstToken = (raw: unknown): string => {
+    const str = Array.isArray(raw) ? raw[0] : raw;
+    if (typeof str !== 'string') return '';
+    return str.split(',')[0]?.trim() ?? '';
+  };
+  const rawHost = firstToken(headers['x-forwarded-host'] ?? headers.host);
+  if (!rawHost || !/^[a-z0-9.-]+(?::\d{1,5})?$/i.test(rawHost)) return null;
+  const rawProto = firstToken(
+    headers['x-forwarded-proto'] ??
+      ('protocol' in req ? (req as { protocol?: unknown }).protocol : undefined),
+  ).toLowerCase();
+  const proto = rawProto === 'https' || rawProto === 'http' ? rawProto : 'http';
+  try {
+    return new URL(`${proto}://${rawHost}`).origin;
+  } catch {
+    return null;
+  }
+}
+
 @Controller({ path: 'brands/:brandId', version: '2' })
 @UseGuards(AuthGuard)
 export class BrandStudioController {
@@ -250,6 +273,7 @@ export class ArticlesController {
 
   @Get(':id/export')
   async exportArticle(
+    @Req() req: unknown,
     @Param('id') idRaw: string,
     @Query() query: Record<string, unknown>,
     @Res() res: BinaryExportResponseLike,
@@ -257,7 +281,8 @@ export class ArticlesController {
     const id = parseEntityId(idRaw, '文章编号');
     const flat = flattenQuery(query);
     const parsed = parseBody(articleExportQuerySchema, flat);
-    const exported = await this.delivery.exportArticle(id, parsed.format);
+    const publicOrigin = extractRequestPublicOrigin(req);
+    const exported = await this.delivery.exportArticle(id, parsed.format, { publicOrigin });
 
     res.setHeader('Content-Type', exported.contentType);
     res.setHeader('Content-Disposition', exported.contentDisposition);

@@ -1548,7 +1548,7 @@ const SENTENCE_END_PUNCT_RE = /[.!?。！？]/;
 const CLAUSE_END_PUNCT_RE = /[,;:\-–—/|，；：、|｜]/;
 const TRAILING_CLAUSE_PUNCT_RE = /[,;:\-–—/|，；：、|｜\s]+$/u;
 const TRAILING_DANGLING_LATIN_STOPWORD_RE =
-  /\s+(?:a|an|the|to|of|in|on|for|with|from|by|at|and|or|but|as|if|that|which|who|into|without)$/i;
+  /\s+(?:a|an|the|to|of|in|on|for|with|from|by|at|and|or|but|as|if|that|which|who|whom|whose|what|when|where|why|how|into|onto|upon|over|under|through|without|within|between|among|about|around|against|vs\.?|versus|your|our|their|its|his|her|my|this|these|those|some|any|every|each|is|are|was|were|be|been|being|am|do|does|did|have|has|had|can|could|will|would|shall|should|may|might|must|fits|fit|offers|offer|includes|include|supports|support|delivers|deliver|provides|provide|features|feature|matches|match|beats|beat|uses|use|needs|need|makes|make|gives|give|gets|get|keeps|keep|takes|take|brings|bring|helps|help|lets|let|shows|show|turns|turn|handles|handle|powers|power|runs|run|drives|drive|suits|suit|wins|win|tops|top|outperforms|outperform|compares|compare|replaces|replace|solves|solve|improves|improve|boosts|boost|enhances|enhance|maximizes|maximize|optimizes|optimize|targets|target|builds|build|creates|create|adds|add|picks|pick|chooses|choose|ranks|rank)$/i;
 
 function stripTrailingDanglingLatinStopwords(text: string): string {
   let current = text.replace(TRAILING_CLAUSE_PUNCT_RE, '').trim();
@@ -2125,7 +2125,7 @@ function stripMarkdownForSeoDescription(markdown: string): string {
   return proseLines.join(' ').replace(/\s+/g, ' ').trim();
 }
 
-function fitCompleteSentenceMetaDescription(
+export function fitCompleteSentenceMetaDescription(
   text: string,
   maxLen: number,
   isLatin: boolean,
@@ -2151,12 +2151,12 @@ function fitCompleteSentenceMetaDescription(
   if (rest) sentences.push(rest);
 
   let packed = '';
+  const minComfort = maxLen > 160 ? Math.floor(maxLen * 0.72) : isLatin ? 120 : 60;
   for (const sentence of sentences) {
     const sep = packed ? (isLatin ? ' ' : '') : '';
     const candidate = `${packed}${sep}${sentence}`;
     if (Array.from(candidate).length <= maxLen) {
       packed = candidate;
-      const minComfort = isLatin ? 120 : 60;
       if (Array.from(packed).length >= minComfort) break;
     } else {
       break;
@@ -2201,6 +2201,9 @@ function fitCompleteSentenceMetaDescription(
   return truncated ? `${truncated}…` : '';
 }
 
+const LATIN_QUESTION_INTRO_RE =
+  /^(?:which|what|how|why|when|where|who|whom|whose|should|can|could|does|do|is|are|will|would)\b/i;
+
 /**
  * 为写作台成稿生成独立 SEO 元信息（SEO Title / Meta Description / Slug）。
  */
@@ -2235,20 +2238,39 @@ export function buildArticleSeoMetadata(input: {
   if (Array.from(seoTitle).length > titleMax) {
     const subtitleParts = seoTitle.split(/\s*(?:(?<!\d):|:(?!\d)|[：|｜—–]|\s-\s)\s*/);
     const mainHead = subtitleParts[0]?.trim() ?? '';
+    const secondPart = subtitleParts[1]?.trim() ?? '';
     const yearTokenMatch = /\b(202\d)\b/.exec(seoTitle);
     const yearSuffix =
       yearTokenMatch && !mainHead.includes(yearTokenMatch[1]!) ? ` (${yearTokenMatch[1]})` : '';
-    if (
-      mainHead &&
-      Array.from(mainHead).length >= Math.floor(titleMax * 0.45) &&
-      Array.from(mainHead).length <= titleMax
-    ) {
+    const mainHeadLen = Array.from(mainHead).length;
+    const subtitleIsQuestionTail = Boolean(
+      isLatin &&
+      secondPart &&
+      (LATIN_QUESTION_INTRO_RE.test(secondPart) || secondPart.includes('?')),
+    );
+    const minMainHeadLen = subtitleIsQuestionTail ? 12 : Math.floor(titleMax * 0.45);
+    if (mainHead && mainHeadLen >= minMainHeadLen && mainHeadLen <= titleMax) {
       seoTitle =
         yearSuffix && Array.from(`${mainHead}${yearSuffix}`).length <= titleMax
           ? `${mainHead}${yearSuffix}`
           : mainHead;
     } else {
-      seoTitle = truncateAtWordBoundary(seoTitle, titleMax);
+      const candidate = truncateAtWordBoundary(seoTitle, titleMax);
+      const hasTruncatedQuestionAfterColon = Boolean(
+        isLatin &&
+        mainHead &&
+        mainHeadLen >= 10 &&
+        mainHeadLen <= titleMax &&
+        !candidate.endsWith('?') &&
+        /(?::|\s[-—–|]\s)\s*(?:which|what|how|why|when|where|who|should|can|does|do|is|are)\b/i.test(
+          candidate,
+        ),
+      );
+      seoTitle = hasTruncatedQuestionAfterColon
+        ? yearSuffix && Array.from(`${mainHead}${yearSuffix}`).length <= titleMax
+          ? `${mainHead}${yearSuffix}`
+          : mainHead
+        : candidate;
     }
   }
 

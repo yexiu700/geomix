@@ -1603,6 +1603,7 @@ describe('StudioWorkspace 3-Pane UI (M4-A #331)', () => {
       expect(copySpy).toHaveBeenCalledTimes(2);
     });
     const copiedHtml = copySpy.mock.calls[1]?.[0] ?? '';
+    expect(copiedHtml).toContain('<h1>Clean Title</h1>');
     expect(copiedHtml).toContain('<p>');
     expect(copiedHtml).toContain('Safe body');
     expect(copiedHtml).not.toMatch(/<script/i);
