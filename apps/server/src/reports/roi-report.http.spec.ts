@@ -1174,6 +1174,239 @@ describe('buildGeoRoiReportSummary pure aggregation (#369)', () => {
     expect(firstWeek.byEngine[0]?.mentionRateDeltaPp).toBeNull();
     expect(firstWeek.byProductLine?.[0]?.mentionRateDeltaPp).toBeNull();
   });
+
+  it('Issue #509 (P0): translates Chinese product lines to distinct English labels (never collapsing to Product Line) and strictly scopes Rule 3 gap prompts to weakestLine.productLineId', () => {
+    const productLines = [
+      {
+        id: 'pl_monitor',
+        name: '便携屏产品线',
+        localNamesJson: null,
+        category: '便携显示器',
+        localCategoriesJson: null,
+        competitorsJson: [{ name: 'CompetitorA', aliases: [], domains: ['compa.example'] }],
+      },
+      {
+        id: 'pl_frame',
+        name: '智能相框系列',
+        localNamesJson: null,
+        category: '电子相框',
+        localCategoriesJson: null,
+        competitorsJson: [{ name: 'CompetitorB', aliases: [], domains: ['compb.example'] }],
+      },
+      {
+        id: 'pl_calendar',
+        name: '家庭智能日历',
+        localNamesJson: null,
+        category: '智能日历',
+        localCategoriesJson: null,
+        competitorsJson: [{ name: 'CompetitorC', aliases: [], domains: ['compc.example'] }],
+      },
+    ];
+
+    const summary = buildGeoRoiReportSummary({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      brandMarket: {
+        localBrandName: 'ArzopaTest',
+        aliases: [],
+        ownedDomains: ['arzopatest.example'],
+        competitors: [],
+      },
+      productLines,
+      observations: [
+        // Line A (Portable Monitor): 2/2 = 100% mentioned
+        {
+          id: 'obs_a1',
+          runId: 'run_a',
+          engine: 'chatgpt',
+          promptText: 'best 144Hz portable gaming monitor',
+          answerText: '1. ArzopaTest Z1FC 144Hz portable gaming monitor.',
+          brandMentioned: true,
+          brandPosition: 1,
+          citations: [],
+          createdAt: new Date('2026-10-10T00:00:00Z'),
+          run: { productLineId: 'pl_monitor', triggerType: 'MANUAL' },
+        },
+        {
+          id: 'obs_a2',
+          runId: 'run_a',
+          engine: 'perplexity',
+          promptText: 'best 144Hz portable gaming monitor',
+          answerText: 'ArzopaTest Z1FC leads the 144Hz portable gaming monitor picks.',
+          brandMentioned: true,
+          brandPosition: 1,
+          citations: [],
+          createdAt: new Date('2026-10-10T01:00:00Z'),
+          run: { productLineId: 'pl_monitor', triggerType: 'MANUAL' },
+        },
+        // Line B (Digital Photo Frame): 1/3 = 33.3% mentioned, BUT its 0%-mentioned gap prompt has 2 obs -> ranks #1 in brand-wide gaps!
+        {
+          id: 'obs_b1',
+          runId: 'run_b',
+          engine: 'chatgpt',
+          promptText: 'best subscription-free digital photo frame for grandparents',
+          answerText: '1. CompetitorB offers easy photo sharing for grandparents.',
+          brandMentioned: false,
+          brandPosition: null,
+          competitorHits: [{ name: 'CompetitorB', mentioned: true, position: 1 }],
+          citations: [],
+          createdAt: new Date('2026-10-10T02:00:00Z'),
+          run: { productLineId: 'pl_frame', triggerType: 'MANUAL' },
+        },
+        {
+          id: 'obs_b2',
+          runId: 'run_b',
+          engine: 'perplexity',
+          promptText: 'best subscription-free digital photo frame for grandparents',
+          answerText: 'CompetitorB is the top recommended digital photo frame.',
+          brandMentioned: false,
+          brandPosition: null,
+          competitorHits: [{ name: 'CompetitorB', mentioned: true, position: 1 }],
+          citations: [],
+          createdAt: new Date('2026-10-10T03:00:00Z'),
+          run: { productLineId: 'pl_frame', triggerType: 'MANUAL' },
+        },
+        {
+          id: 'obs_b3',
+          runId: 'run_b',
+          engine: 'chatgpt',
+          promptText: 'digital photo frame with 64GB local storage',
+          answerText: '1. ArzopaTest P10 includes 64GB local storage.',
+          brandMentioned: true,
+          brandPosition: 1,
+          citations: [],
+          createdAt: new Date('2026-10-10T04:00:00Z'),
+          run: { productLineId: 'pl_frame', triggerType: 'MANUAL' },
+        },
+        // Line C (Smart Calendar): WEAKEST line (0/1 = 0% mentioned, fewer obs so its gap ranks AFTER Line B's gap globally!)
+        {
+          id: 'obs_c1',
+          runId: 'run_c',
+          engine: 'chatgpt',
+          promptText: 'best wall-mounted smart family calendar with Google sync',
+          answerText: '1. CompetitorC is widely used for wall-mounted family calendars.',
+          brandMentioned: false,
+          brandPosition: null,
+          competitorHits: [{ name: 'CompetitorC', mentioned: true, position: 1 }],
+          citations: [],
+          createdAt: new Date('2026-10-10T05:00:00Z'),
+          run: { productLineId: 'pl_calendar', triggerType: 'MANUAL' },
+        },
+      ],
+      periodArticles: [
+        {
+          id: 'art_1',
+          title: 'Smart Calendar Setup Guide',
+          productLineId: 'pl_calendar',
+          geoScore: 86,
+          status: 'READY',
+          createdAt: new Date('2026-10-11T00:00:00Z'),
+        },
+        {
+          id: 'art_2',
+          title: 'Portable Monitor Review',
+          productLineId: 'pl_monitor',
+          geoScore: 88,
+          status: 'PUBLISHED',
+          createdAt: new Date('2026-10-11T01:00:00Z'),
+        },
+      ],
+      uncitedRetrievedSources: [],
+      nearMissBoostBriefs: [],
+      periodPublishRecords: [],
+      periodCompletedSchedules: [],
+      pointLogs: [],
+    });
+
+    // 1. All 3 product lines resolve to distinct English names — zero 'Product Line' collapse
+    const lineNames = (summary.byProductLine ?? []).map((pl) => pl.productLineName);
+    expect(new Set(lineNames)).toEqual(
+      new Set(['Portable Monitor', 'Digital Photo Frame', 'Smart Calendar']),
+    );
+    expect(lineNames).not.toContain('Product Line');
+
+    // Content Produced articles also carry distinct English product line labels
+    const articleLineNames = (summary.workSummary?.articles ?? []).map((a) => a.productLineName);
+    expect(articleLineNames).toEqual(['Portable Monitor', 'Smart Calendar']);
+
+    // 2. Brand-wide top gap is Line B's prompt (2 obs at 0%), while weakest line is Smart Calendar (0%)
+    expect(summary.weeklyChanges?.gaps[0]?.promptText).toBe(
+      'best subscription-free digital photo frame for grandparents',
+    );
+
+    // Rule 3 MUST strictly pick Smart Calendar's OWN gap prompt, NOT Digital Photo Frame's prompt!
+    const rule3 = summary.nextActions?.find((a) => a.code === 'ATTACK_WEAK_LINE_OR_GAPS');
+    expect(rule3).toBeTruthy();
+    expect(rule3!.title).toContain('Smart Calendar');
+    expect(rule3!.title).toContain('CompetitorC');
+    expect(rule3!.detail).toContain('best wall-mounted smart family calendar');
+    expect(rule3!.detail).not.toContain('digital photo frame');
+    expect(rule3!.detail).not.toContain('Product Line');
+
+    // 3. Duplicate categories across distinct lines still disambiguate cleanly
+    const collidingSummary = buildGeoRoiReportSummary({
+      market: 'GLOBAL',
+      locale: 'en-US',
+      brandMarket: {
+        localBrandName: 'ArzopaTest',
+        aliases: [],
+        ownedDomains: ['arzopatest.example'],
+        competitors: [],
+      },
+      productLines: [
+        {
+          id: 'pl_dup_1',
+          name: '便携屏电竞版',
+          localNamesJson: null,
+          category: '便携显示器',
+          localCategoriesJson: null,
+          competitorsJson: null,
+        },
+        {
+          id: 'pl_dup_2',
+          name: '便携屏办公版',
+          localNamesJson: null,
+          category: '便携显示器',
+          localCategoriesJson: null,
+          competitorsJson: null,
+        },
+      ],
+      observations: [
+        {
+          id: 'obs_d1',
+          runId: 'run_d1',
+          engine: 'chatgpt',
+          promptText: 'gaming portable monitor',
+          answerText: 'ArzopaTest gaming portable monitor.',
+          brandMentioned: true,
+          brandPosition: 1,
+          citations: [],
+          createdAt: new Date('2026-10-10T00:00:00Z'),
+          run: { productLineId: 'pl_dup_1', triggerType: 'MANUAL' },
+        },
+        {
+          id: 'obs_d2',
+          runId: 'run_d2',
+          engine: 'chatgpt',
+          promptText: 'office portable monitor',
+          answerText: 'ArzopaTest office portable monitor.',
+          brandMentioned: true,
+          brandPosition: 1,
+          citations: [],
+          createdAt: new Date('2026-10-10T01:00:00Z'),
+          run: { productLineId: 'pl_dup_2', triggerType: 'MANUAL' },
+        },
+      ],
+      uncitedRetrievedSources: [],
+      nearMissBoostBriefs: [],
+      periodPublishRecords: [],
+      periodCompletedSchedules: [],
+      pointLogs: [],
+    });
+    const dupNames = (collidingSummary.byProductLine ?? []).map((pl) => pl.productLineName);
+    expect(dupNames).toHaveLength(2);
+    expect(new Set(dupNames).size).toBe(2);
+  });
 });
 
 describe('Monthly GEO ROI Report & Public Share HTTP lifecycle (#369)', () => {

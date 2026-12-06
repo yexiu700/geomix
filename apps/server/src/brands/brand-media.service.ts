@@ -104,6 +104,19 @@ type BrandMediaRow = {
 };
 
 export const MEDIA_URL_TTL_SECONDS = 86_400;
+export const MEDIA_EXPORT_URL_TTL_SECONDS = 365 * 86_400;
+
+function normalizeMediaPublicOrigin(origin?: string | null): string {
+  const raw = typeof origin === 'string' ? origin.trim() : '';
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
 
 function deriveInlineMediaId(tenantId: string, idempotencyKey: string): string {
   const hash = createHash('sha256')
@@ -188,18 +201,20 @@ export class BrandMediaService {
     brandId: string,
     nowMs: number = Date.now(),
     ttlSeconds: number = MEDIA_URL_TTL_SECONDS,
+    publicOrigin?: string | null,
   ): string {
     if (!markdown || !tenantId?.trim() || !brandId?.trim()) return markdown;
     if (!markdown.includes('/api/v2/brands/')) return markdown;
     const exp = this.computeMediaExpiry(nowMs, ttlSeconds);
     const tidParam = encodeURIComponent(tenantId.trim());
+    const originPrefix = normalizeMediaPublicOrigin(publicOrigin);
     return rewriteBrandMediaUrlsInMarkdown(
       markdown,
       brandId,
       (canonicalPath, mediaId, variant, keptQueryParts) => {
         const sig = this.signMediaVariant(tenantId.trim(), brandId, mediaId, variant, exp);
         const query = [...keptQueryParts, `tid=${tidParam}`, `exp=${exp}`, `sig=${sig}`].join('&');
-        return `${canonicalPath}?${query}`;
+        return `${originPrefix}${canonicalPath}?${query}`;
       },
     );
   }
@@ -210,11 +225,13 @@ export class BrandMediaService {
     brandId: string,
     nowMs: number = Date.now(),
     ttlSeconds: number = MEDIA_URL_TTL_SECONDS,
+    publicOrigin?: string | null,
   ): string {
     if (!html || !tenantId?.trim() || !brandId?.trim()) return html;
     if (!html.includes('/api/v2/brands/')) return html;
     const exp = this.computeMediaExpiry(nowMs, ttlSeconds);
     const tidParam = encodeURIComponent(tenantId.trim());
+    const originPrefix = normalizeMediaPublicOrigin(publicOrigin);
     return rewriteBrandMediaUrlsInHtml(
       html,
       brandId,
@@ -223,7 +240,7 @@ export class BrandMediaService {
         const query = [...keptQueryParts, `tid=${tidParam}`, `exp=${exp}`, `sig=${sig}`].join(
           '&amp;',
         );
-        return `${canonicalPath}?${query}`;
+        return `${originPrefix}${canonicalPath}?${query}`;
       },
     );
   }

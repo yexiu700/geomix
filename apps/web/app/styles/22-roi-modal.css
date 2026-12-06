@@ -325,6 +325,23 @@
   min-width: 0;
 }
 
+.gm-roi-share-row--between {
+  justify-content: space-between;
+}
+
+.gm-roi-share-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gm-sp-2);
+  min-width: 0;
+}
+
+.gm-roi-share-meta {
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-2);
+}
+
 .gm-roi-share-code {
   flex: 1 1 280px;
   min-width: 0;

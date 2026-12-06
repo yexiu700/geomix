@@ -223,4 +223,38 @@ describe('SideMenu (GeoMix flat 5+1 sidebar)', () => {
     fireEvent.click(screen.getByText('跟随系统'));
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('system');
   });
+
+  it('opens account menu dropdown reliably on /account with aria-expanded state and invokes password/logout callbacks (#510)', () => {
+    const onChangePassword = vi.fn();
+    const onLogout = vi.fn();
+    render(
+      <ThemeProvider>
+        <SideMenu
+          activePath="/account"
+          collapsed={false}
+          account={account}
+          onNavigate={vi.fn()}
+          onChangePassword={onChangePassword}
+          onLogout={onLogout}
+        />
+      </ThemeProvider>,
+    );
+
+    const trigger = screen.getByTestId('sider-account-menu-trigger');
+    expect(trigger.getAttribute('aria-label')).toBe('账号菜单');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByTestId('theme-mode-segmented')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('menuitem', { name: '修改密码' }));
+    expect(onChangePassword).toHaveBeenCalledTimes(1);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(screen.getByRole('menuitem', { name: '退出登录' }));
+    expect(onLogout).toHaveBeenCalledTimes(1);
+  });
 });

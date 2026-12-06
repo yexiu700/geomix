@@ -491,3 +491,49 @@ export function resolveMediaUrl(pathOrUrl: string | null | undefined): string {
   if (!origin) return raw;
   return raw.startsWith('/') ? `${origin}${raw}` : `${origin}/${raw}`;
 }
+
+export function resolveAbsoluteMediaUrl(pathOrUrl: string | null | undefined): string {
+  const raw = (pathOrUrl ?? '').trim();
+  if (!raw) return '';
+  if (/^(?:https?:\/\/|data:|blob:)/i.test(raw)) {
+    return raw;
+  }
+  const apiOrigin = apiBase()
+    .replace(/\/api(?:\/v\d+)?\/?$/i, '')
+    .replace(/\/+$/, '');
+  const fallbackOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin.replace(/\/+$/, '')
+      : '';
+  const origin = /^https?:\/\//i.test(apiOrigin) ? apiOrigin : fallbackOrigin;
+  if (!origin) return raw;
+  return raw.startsWith('/') ? `${origin}${raw}` : `${origin}/${raw}`;
+}
+
+const RELATIVE_BRAND_MEDIA_HTML_ATTR_RE =
+  /\b(src|href)(\s*=\s*)(["'])(\/api\/v2\/brands\/[^"'<>\s]+)\3/gi;
+
+const RELATIVE_BRAND_MEDIA_MD_URL_RE =
+  /\/api\/v2\/brands\/[A-Za-z0-9_%-]{1,80}\/media\/[A-Za-z0-9_-]{1,64}\/(?:file|thumb)(?:\?[^\s)"'<>]*)?/g;
+
+export function resolveBrandMediaUrlsInHtmlForExport(html: string): string {
+  if (!html || !html.includes('/api/v2/brands/')) return html;
+  return html.replace(
+    RELATIVE_BRAND_MEDIA_HTML_ATTR_RE,
+    (fullMatch, attrName: string, eq: string, quote: string, relUrl: string) => {
+      const abs = resolveAbsoluteMediaUrl(relUrl);
+      if (!abs || abs === relUrl) return fullMatch;
+      return `${attrName}${eq}${quote}${abs}${quote}`;
+    },
+  );
+}
+
+export function resolveBrandMediaUrlsInMarkdownForExport(markdown: string): string {
+  if (!markdown || !markdown.includes('/api/v2/brands/')) return markdown;
+  return markdown.replace(RELATIVE_BRAND_MEDIA_MD_URL_RE, (relUrl: string, offset: number) => {
+    const prevChar = offset > 0 ? markdown[offset - 1] : '';
+    // Skip URLs that are already prefixed with http(s)://host or a path segment
+    if (prevChar && /[A-Za-z0-9._~:/-]/.test(prevChar)) return relUrl;
+    return resolveAbsoluteMediaUrl(relUrl);
+  });
+}

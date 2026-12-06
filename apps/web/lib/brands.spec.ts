@@ -196,7 +196,13 @@ describe('apps/web/lib/brands v2 API client', () => {
     });
   });
 
-  it('resolves relative, absolute, data, and blob media URLs cleanly', () => {
+  it('resolves relative, absolute, data, and blob media URLs cleanly and converts export HTML/MD media paths to absolute URLs (#510)', async () => {
+    const {
+      resolveAbsoluteMediaUrl,
+      resolveBrandMediaUrlsInHtmlForExport,
+      resolveBrandMediaUrlsInMarkdownForExport,
+    } = await import('./brands');
+
     expect(resolveMediaUrl('')).toBe('');
     expect(resolveMediaUrl('https://cdn.example.com/a.jpg')).toBe('https://cdn.example.com/a.jpg');
     expect(resolveMediaUrl('data:image/png;base64,AAA')).toBe('data:image/png;base64,AAA');
@@ -206,6 +212,25 @@ describe('apps/web/lib/brands v2 API client', () => {
     expect(resolveMediaUrl('/api/v2/brands/b1/media/m1/thumb?tid=t1&sig=abc')).toBe(
       'http://127.0.0.1:3001/api/v2/brands/b1/media/m1/thumb?tid=t1&sig=abc',
     );
+
+    expect(resolveAbsoluteMediaUrl('/api/v2/brands/b1/media/m1/file?tid=t1&exp=999&sig=abc')).toBe(
+      'http://127.0.0.1:3001/api/v2/brands/b1/media/m1/file?tid=t1&exp=999&sig=abc',
+    );
+    const htmlWithRel =
+      '<p><img src="/api/v2/brands/b1/media/m1/file?tid=t1&amp;exp=999&amp;sig=abc" alt="Hero" /></p>';
+    const absHtml = resolveBrandMediaUrlsInHtmlForExport(htmlWithRel);
+    expect(absHtml).toContain(
+      'src="http://127.0.0.1:3001/api/v2/brands/b1/media/m1/file?tid=t1&amp;exp=999&amp;sig=abc"',
+    );
+    expect(absHtml).not.toContain('src="/api/v2/brands/');
+
+    const mdWithRel =
+      '![Hero](/api/v2/brands/b1/media/m1/file?tid=t1&exp=999&sig=abc) and ![Abs](https://cdn.example.com/api/v2/brands/b1/media/m2/file)';
+    const absMd = resolveBrandMediaUrlsInMarkdownForExport(mdWithRel);
+    expect(absMd).toContain(
+      '(http://127.0.0.1:3001/api/v2/brands/b1/media/m1/file?tid=t1&exp=999&sig=abc)',
+    );
+    expect(absMd).toContain('(https://cdn.example.com/api/v2/brands/b1/media/m2/file)');
   });
 
   it('routes BrandProductLine CRUD and getBrandFacts productLineId query param cleanly', async () => {

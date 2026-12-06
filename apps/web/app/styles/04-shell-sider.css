@@ -302,6 +302,10 @@
   background: var(--gm-bg-hover);
 }
 
+.gm-account-dropdown-overlay {
+  z-index: 1100;
+}
+
 .gm-account-dropdown {
   min-width: 224px;
   border-radius: var(--gm-radius-md);

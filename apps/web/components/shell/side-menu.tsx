@@ -3,7 +3,7 @@
 import { SITE_NAME } from '@geomix/shared';
 import { Divider, Dropdown, Menu, Segmented, type MenuProps } from 'antd';
 import Link from 'next/link';
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { AccountProfile } from '../../lib/api';
 import { HOME_ROUTE, buildMenu, menuSelection } from '../../lib/routes';
 import { displayName } from '../../lib/shell-copy';
@@ -67,6 +67,13 @@ export function SideMenu({
   const navItems = useMemo(() => buildMenu({ visibilityEnabled }), [visibilityEnabled]);
   const selection = menuSelection(activePath);
   const { preference, resolvedTheme, setPreference } = useTheme();
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (collapsed || mobileClosed) {
+      setAccountMenuOpen(false);
+    }
+  }, [collapsed, mobileClosed]);
 
   if (mobileClosed) return null;
 
@@ -159,7 +166,10 @@ export function SideMenu({
           </button>
           <Dropdown
             trigger={['click']}
-            placement="topRight"
+            placement="topLeft"
+            open={accountMenuOpen}
+            onOpenChange={setAccountMenuOpen}
+            overlayClassName="gm-account-dropdown-overlay"
             popupRender={(menu) => (
               <div className="gm-account-dropdown">
                 <div
@@ -193,6 +203,7 @@ export function SideMenu({
                 { key: 'logout', label: '退出登录', danger: true },
               ],
               onClick: ({ key }) => {
+                setAccountMenuOpen(false);
                 if (key === 'password') onChangePassword();
                 if (key === 'logout') onLogout();
               },
@@ -201,7 +212,10 @@ export function SideMenu({
             <button
               type="button"
               className="gm-sider-account-more"
+              data-testid="sider-account-menu-trigger"
               aria-label="账号菜单"
+              aria-haspopup="menu"
+              aria-expanded={accountMenuOpen}
               title="账号菜单"
             >
               ⋯

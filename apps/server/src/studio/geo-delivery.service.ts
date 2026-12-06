@@ -11,6 +11,7 @@ import {
   htmlToExportDocument,
   htmlToExportMarkdown,
   isEngineAllowedForMarket,
+  parseEnv,
   resolveEffectiveCategory,
   resolveProductLineLocalName,
   stripHtmlToText,
@@ -37,7 +38,7 @@ import {
   type VisibilityEngineKey,
   type VisibilityRunDetailRecord,
 } from '@geomix/shared';
-import { BrandMediaService } from '../brands/brand-media.service';
+import { BrandMediaService, MEDIA_EXPORT_URL_TTL_SECONDS } from '../brands/brand-media.service';
 import { BrandsService } from '../brands/brands.service';
 import { ApiError } from '../common/api-error';
 import {
@@ -74,6 +75,35 @@ const CRAWL_ALERT_PRIORITY: Record<string, number> = {
   FAILED: 1,
   WARNING: 2,
 };
+
+export function resolveMediaExportPublicOrigin(requestOrigin?: string | null): string {
+  const candidates: Array<string | undefined | null> = [
+    process.env.PUBLIC_API_ORIGIN,
+    process.env.PUBLIC_APP_URL,
+    requestOrigin,
+    process.env.WEB_ORIGIN?.split(',')[0],
+  ];
+  try {
+    const env = parseEnv();
+    candidates.push(env.PUBLIC_APP_URL, env.WEB_ORIGIN.split(',')[0]);
+  } catch {
+    // Ignore parseEnv fallback errors in partial unit-test environments
+  }
+
+  for (const raw of candidates) {
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.origin;
+      }
+    } catch {
+      continue;
+    }
+  }
+  return 'http://localhost:3000';
+}
 
 function roundDecimals(value: number, digits: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -311,6 +341,7 @@ export class GeoDeliveryService {
   async exportArticle(
     articleId: string,
     format: ArticleArchiveFormat,
+    options?: { publicOrigin?: string | null },
   ): Promise<ExportedArticlePayload> {
     const article = await this.prisma.scoped.geoArticle.findFirst({
       where: { id: articleId },
@@ -326,6 +357,7 @@ export class GeoDeliveryService {
 
     const tenantId = article.tenantId ?? currentTenantId();
     const nowMs = Date.now();
+    const exportOrigin = resolveMediaExportPublicOrigin(options?.publicOrigin);
     const exportMarkdown =
       tenantId && this.brandMedia
         ? this.brandMedia.signMarkdownMediaUrls(
@@ -333,11 +365,20 @@ export class GeoDeliveryService {
             tenantId,
             article.brandId,
             nowMs,
+            MEDIA_EXPORT_URL_TTL_SECONDS,
+            exportOrigin,
           )
         : article.contentMarkdown;
     const exportHtml =
       tenantId && this.brandMedia
-        ? this.brandMedia.signHtmlMediaUrls(article.contentHtml, tenantId, article.brandId, nowMs)
+        ? this.brandMedia.signHtmlMediaUrls(
+            article.contentHtml,
+            tenantId,
+            article.brandId,
+            nowMs,
+            MEDIA_EXPORT_URL_TTL_SECONDS,
+            exportOrigin,
+          )
         : article.contentHtml;
 
     const doc: ExportableArticleDoc = {

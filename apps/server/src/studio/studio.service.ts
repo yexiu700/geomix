@@ -52,6 +52,7 @@ import {
 import type { RetrievedBrandFactSnippet } from '../brands/brand-fact-index.runner';
 import {
   BrandMediaService,
+  MEDIA_EXPORT_URL_TTL_SECONDS,
   normalizeBrandMediaUrlsInHtml,
   normalizeBrandMediaUrlsInMarkdown,
 } from '../brands/brand-media.service';
@@ -204,12 +205,14 @@ export class StudioService {
         tenantId,
         presented.brandId,
         nowMs,
+        MEDIA_EXPORT_URL_TTL_SECONDS,
       ),
       contentHtml: this.brandMedia.signHtmlMediaUrls(
         presented.contentHtml,
         tenantId,
         presented.brandId,
         nowMs,
+        MEDIA_EXPORT_URL_TTL_SECONDS,
       ),
     };
   }

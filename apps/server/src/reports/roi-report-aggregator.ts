@@ -20,7 +20,9 @@ import {
   normalizeCitationUrl,
   normalizeVisibilityDomain,
   parseEnv,
+  readProductLineMarketString,
   resolveEffectiveLocale,
+  resolveGlobalCategoryLabel,
   resolveProductLineLocalName,
   wilsonIntervalSchema,
   type ChannelProvider,
@@ -680,6 +682,52 @@ function resolveEngineDisplayLabel(engineKey: string, isZh: boolean): string {
   return Object.hasOwn(zhMap, normalized) ? (zhMap[normalized] ?? normalized) : normalized;
 }
 
+const ENGLISH_TITLE_MINOR_WORDS = new Set([
+  'a',
+  'an',
+  'and',
+  'as',
+  'at',
+  'by',
+  'for',
+  'in',
+  'of',
+  'on',
+  'or',
+  'the',
+  'to',
+  'vs',
+  'with',
+]);
+
+function toEnglishReportTitleCase(input: string): string {
+  const cleaned = input.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  return cleaned
+    .split(' ')
+    .map((word, idx) => {
+      // Preserve intentional acronyms / mixed-case brand or tech tokens like USB-C, GaN, Wi-Fi, NAS, 4K, SaaS
+      if (/[A-Z].*[A-Z]|[a-z][A-Z]|^[A-Z0-9-]+$/.test(word)) {
+        return word;
+      }
+      const lower = word.toLowerCase();
+      if (idx > 0 && ENGLISH_TITLE_MINOR_WORDS.has(lower)) {
+        return lower;
+      }
+      return word.replace(/^[a-z]/, (ch) => ch.toUpperCase());
+    })
+    .join(' ');
+}
+
+function resolveTranslatedEnglishCategory(raw: string | null | undefined): string | null {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) return null;
+  const translated = resolveGlobalCategoryLabel(trimmed, null)?.trim() ?? '';
+  if (!translated || CJK_CHAR_RE.test(translated)) return null;
+  if (translated.toLowerCase() === 'brand') return null;
+  return toEnglishReportTitleCase(translated);
+}
+
 function resolveProductLineLabelForReport(
   line: RoiReportProductLineInput | null | undefined,
   market: GeoMarket,
@@ -701,7 +749,69 @@ function resolveProductLineLabelForReport(
   if (rawName && !CJK_CHAR_RE.test(rawName)) {
     return rawName;
   }
-  return 'Product Line';
+  const globalCategory = readProductLineMarketString(line.localCategoriesJson, 'GLOBAL');
+  if (globalCategory && !CJK_CHAR_RE.test(globalCategory)) {
+    return toEnglishReportTitleCase(globalCategory);
+  }
+  const translatedCategory = resolveTranslatedEnglishCategory(line.category);
+  if (translatedCategory) {
+    return translatedCategory;
+  }
+  const translatedName = resolveTranslatedEnglishCategory(rawName);
+  if (translatedName) {
+    return translatedName;
+  }
+  // Never collapse distinct product lines into identical generic 'Product Line' when a real name exists
+  return rawName || line.category?.trim() || 'Product Line';
+}
+
+function buildProductLineDisplayLabelMap(
+  productLines: readonly RoiReportProductLineInput[],
+  market: GeoMarket,
+  isZh: boolean,
+): Map<string, string> {
+  const entries = productLines
+    .filter((line) => Boolean(line.id))
+    .map((line) => ({
+      line,
+      baseLabel: resolveProductLineLabelForReport(line, market, isZh),
+    }));
+
+  const countByLower = new Map<string, number>();
+  for (const entry of entries) {
+    const key = entry.baseLabel.toLowerCase();
+    countByLower.set(key, (countByLower.get(key) ?? 0) + 1);
+  }
+
+  const usedLower = new Set<string>();
+  const result = new Map<string, string>();
+  const duplicateIndexByLower = new Map<string, number>();
+
+  for (const entry of entries) {
+    const lower = entry.baseLabel.toLowerCase();
+    let label = entry.baseLabel;
+    if ((countByLower.get(lower) ?? 0) > 1) {
+      const rawName = entry.line.name.trim();
+      const rawCategory = entry.line.category?.trim() ?? '';
+      const qualifier =
+        rawName && rawName.toLowerCase() !== lower
+          ? rawName
+          : rawCategory && rawCategory.toLowerCase() !== lower
+            ? rawCategory
+            : '';
+      if (qualifier && !usedLower.has(`${label} (${qualifier})`.toLowerCase())) {
+        label = `${label} (${qualifier})`;
+      } else {
+        const nextIdx = (duplicateIndexByLower.get(lower) ?? 0) + 1;
+        duplicateIndexByLower.set(lower, nextIdx);
+        label = `${label} #${nextIdx}`;
+      }
+    }
+    usedLower.add(label.toLowerCase());
+    result.set(entry.line.id, label);
+  }
+
+  return result;
 }
 
 function normalizeArticleStatus(raw: string | null | undefined): GeoRoiReportArticleStatus {
@@ -823,8 +933,10 @@ type EvaluatedProductLineBucket = {
 };
 
 type EvaluatedPromptBucket = {
+  bucketKey: string;
   promptKey: string;
   promptText: string;
+  productLineId: string | null;
   productLineName: string | null;
   observations: number;
   mentionHits: number;
@@ -870,6 +982,7 @@ function evaluateObservationBatch(params: {
   ownedDomains: readonly string[];
   allCompetitorDomains: readonly string[];
   productLines: readonly RoiReportProductLineInput[];
+  productLineLabelById: ReadonlyMap<string, string>;
   market: GeoMarket;
   isZh: boolean;
 }): EvaluatedObservationBatch {
@@ -880,6 +993,7 @@ function evaluateObservationBatch(params: {
     ownedDomains,
     allCompetitorDomains,
     productLines,
+    productLineLabelById,
     market,
     isZh,
   } = params;
@@ -1014,7 +1128,10 @@ function evaluateObservationBatch(params: {
     if (hasOwnedCitation) ownedCitationHits += 1;
 
     const productLineDisplayName = hasProductLines
-      ? resolveProductLineLabelForReport(matchedLine, market, isZh)
+      ? matchedLine
+        ? (productLineLabelById.get(matchedLine.id) ??
+          resolveProductLineLabelForReport(matchedLine, market, isZh))
+        : resolveProductLineLabelForReport(null, market, isZh)
       : null;
 
     if (hasProductLines) {
@@ -1063,11 +1180,15 @@ function evaluateObservationBatch(params: {
         if (obsTimeMs > prev) ownedCitedPromptLatestTime.set(promptKey, obsTimeMs);
       }
 
-      let pBucket = promptBuckets.get(promptKey);
+      const bucketLineId = matchedLine ? matchedLine.id : null;
+      const promptBucketKey = `${bucketLineId ?? '__general__'}::${promptKey}`;
+      let pBucket = promptBuckets.get(promptBucketKey);
       if (!pBucket) {
         pBucket = {
+          bucketKey: promptBucketKey,
           promptKey,
           promptText: obs.promptText.replace(/\s+/g, ' ').trim(),
+          productLineId: bucketLineId,
           productLineName: matchedLine ? productLineDisplayName : null,
           observations: 0,
           mentionHits: 0,
@@ -1075,7 +1196,7 @@ function evaluateObservationBatch(params: {
           competitorCounts: new Map<string, number>(),
           nonOwnedDomainCounts: new Map<string, number>(),
         };
-        promptBuckets.set(promptKey, pBucket);
+        promptBuckets.set(promptBucketKey, pBucket);
       }
       if (!pBucket.productLineName && matchedLine && productLineDisplayName) {
         pBucket.productLineName = productLineDisplayName;
@@ -1168,6 +1289,10 @@ function evaluateObservationBatch(params: {
   };
 }
 
+type PromptGapCandidate = GeoRoiReportGapItem & {
+  productLineId: string | null;
+};
+
 function buildRuleBasedNextActions(params: {
   isZh: boolean;
   totalObservations: number;
@@ -1176,6 +1301,7 @@ function buildRuleBasedNextActions(params: {
   byEngine: readonly GeoRoiReportEngineMetric[];
   byProductLine: readonly GeoRoiReportProductLineMetric[];
   gaps: readonly GeoRoiReportGapItem[];
+  gapCandidates: readonly PromptGapCandidate[];
   topCompetingDomains: readonly GeoRoiReportDomainCount[];
   workSummary: GeoRoiReportWorkSummary;
 }): GeoRoiReportNextAction[] {
@@ -1187,6 +1313,7 @@ function buildRuleBasedNextActions(params: {
     byEngine,
     byProductLine,
     gaps,
+    gapCandidates,
     topCompetingDomains,
     workSummary,
   } = params;
@@ -1257,7 +1384,7 @@ function buildRuleBasedNextActions(params: {
     });
   }
 
-  // Rule 3: Weakest product line & top competitor / Top blind-spot prompts
+  // Rule 3: Weakest product line & top competitor / Top blind-spot prompts (strictly scoped by productLineId)
   const weakestLine =
     byProductLine.length > 0
       ? [...byProductLine].sort(
@@ -1267,15 +1394,20 @@ function buildRuleBasedNextActions(params: {
             a.productLineName.localeCompare(b.productLineName),
         )[0]
       : undefined;
+  const weakestLineTopGap = weakestLine
+    ? gapCandidates.find(
+        (candidate) => (candidate.productLineId ?? null) === (weakestLine.productLineId ?? null),
+      )
+    : undefined;
   const topGap = gaps[0];
 
-  if (weakestLine && (weakestLine.mentionRate < 0.85 || topGap)) {
+  if (weakestLine && (weakestLine.mentionRate < 0.85 || Boolean(weakestLineTopGap))) {
     const compText = weakestLine.topCompetitor
       ? isZh
         ? `头号竞品 ${weakestLine.topCompetitor.name}（${(weakestLine.topCompetitor.mentionRate * 100).toFixed(1)}%）`
         : `top competitor ${weakestLine.topCompetitor.name} (${(weakestLine.topCompetitor.mentionRate * 100).toFixed(1)}%)`
       : null;
-    const gapSnippet = topGap ? topGap.promptText.slice(0, 48) : null;
+    const gapSnippet = weakestLineTopGap ? weakestLineTopGap.promptText.slice(0, 48) : null;
     actions.push({
       code: 'ATTACK_WEAK_LINE_OR_GAPS',
       title: isZh
@@ -1363,6 +1495,7 @@ export function buildGeoRoiReportSummary(
     productLines,
     market,
   );
+  const productLineLabelById = buildProductLineDisplayLabelMap(productLines, market, isZh);
 
   // ==================== 1. Current & Previous Period Observations ====================
   const currentEval = evaluateObservationBatch({
@@ -1373,6 +1506,7 @@ export function buildGeoRoiReportSummary(
     ownedDomains,
     allCompetitorDomains,
     productLines,
+    productLineLabelById,
     market,
     isZh,
   });
@@ -1388,6 +1522,7 @@ export function buildGeoRoiReportSummary(
         ownedDomains,
         allCompetitorDomains,
         productLines,
+        productLineLabelById,
         market,
         isZh,
       })
@@ -2127,7 +2262,7 @@ export function buildGeoRoiReportSummary(
 
   if (prevEval && prevEval.totalObservations > 0) {
     for (const currBucket of currentEval.promptBuckets.values()) {
-      const prevBucket = prevEval.promptBuckets.get(currBucket.promptKey);
+      const prevBucket = prevEval.promptBuckets.get(currBucket.bucketKey);
       if (!prevBucket || prevBucket.observations <= 0) continue;
 
       const currRate = round4(currBucket.mentionHits / currBucket.observations);
@@ -2192,7 +2327,7 @@ export function buildGeoRoiReportSummary(
     return a.promptText.localeCompare(b.promptText);
   });
 
-  const gaps: GeoRoiReportGapItem[] = [...currentEval.promptBuckets.values()]
+  const allGapCandidates: PromptGapCandidate[] = [...currentEval.promptBuckets.values()]
     .map((bucket) => {
       const rate = round4(bucket.mentionHits / bucket.observations);
       const topCompetitors = [...bucket.competitorCounts.entries()]
@@ -2204,6 +2339,7 @@ export function buildGeoRoiReportSummary(
         .slice(0, 3)
         .map(([domain, count]) => ({ domain, count }));
       return {
+        productLineId: bucket.productLineId,
         promptText: bucket.promptText,
         ...(bucket.productLineName ? { productLineName: bucket.productLineName } : {}),
         observations: bucket.observations,
@@ -2220,8 +2356,11 @@ export function buildGeoRoiReportSummary(
         b.observations - a.observations ||
         b.topCompetitors.length - a.topCompetitors.length ||
         a.promptText.localeCompare(b.promptText),
-    )
-    .slice(0, 5);
+    );
+
+  const gaps: GeoRoiReportGapItem[] = allGapCandidates
+    .slice(0, 5)
+    .map(({ productLineId: _productLineId, ...rest }) => rest);
 
   const topCompetingDomains: GeoRoiReportDomainCount[] = [
     ...currentEval.globalNonOwnedDomainCounts.entries(),
@@ -2257,7 +2396,8 @@ export function buildGeoRoiReportSummary(
     return {
       title: art.title.trim() || (isZh ? '未命名稿件' : 'Untitled Article'),
       productLineName: matchedLine
-        ? resolveProductLineLabelForReport(matchedLine, market, isZh)
+        ? (productLineLabelById.get(matchedLine.id) ??
+          resolveProductLineLabelForReport(matchedLine, market, isZh))
         : null,
       geoScore: rawScore,
       status: normalizeArticleStatus(art.status),
@@ -2283,10 +2423,13 @@ export function buildGeoRoiReportSummary(
     input.periodCompletedSchedules.filter((s) => s.status === undefined || s.status === 'COMPLETED')
       .length || retestHits.length;
   const retestNewCitationHits = retestHits.filter((h) => h.newlyCited).length;
+  const distinctCoveredPrompts = new Set(
+    [...currentEval.promptBuckets.values()].map((b) => b.promptKey),
+  ).size;
 
   const workSummary: GeoRoiReportWorkSummary = {
     runsCompleted: completedRunIds.size,
-    promptsCovered: currentEval.promptBuckets.size,
+    promptsCovered: distinctCoveredPrompts,
     validObservations: totalObservations,
     briefsCreatedOrUpdated: (input.periodBriefs ?? []).length,
     articlesGenerated: periodArticlesSorted.length,
@@ -2308,6 +2451,7 @@ export function buildGeoRoiReportSummary(
     byEngine,
     byProductLine,
     gaps,
+    gapCandidates: allGapCandidates,
     topCompetingDomains,
     workSummary,
   });

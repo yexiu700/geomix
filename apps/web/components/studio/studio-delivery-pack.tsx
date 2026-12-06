@@ -3,13 +3,12 @@
 import {
   buildArticleSeoMetadata,
   buildCrawlerChecklist,
+  buildDeliveryRichHtml,
   buildGeoSchemaJsonLd,
   buildLlmsTxtSnippet,
   evaluateDistributionPreflight,
   formatMarkdownWithFrontmatter,
   htmlToExportMarkdown,
-  markdownToSanitizedHtml,
-  sanitizeRichArticleHtml,
   serializeJsonLdSafe,
   type GeoArticleRecord,
   type GeoBriefChannelRecommendation,
@@ -19,6 +18,10 @@ import {
 import { Button, Checkbox } from 'antd';
 import type { JSX, ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  resolveBrandMediaUrlsInHtmlForExport,
+  resolveBrandMediaUrlsInMarkdownForExport,
+} from '../../lib/brands';
 import { GatewayApiError } from '../../lib/envelope';
 import { copyTextToClipboard, exportArticleFile } from '../../lib/studio';
 import { triggerBlobDownload } from '../../lib/ux-foundation';
@@ -231,13 +234,15 @@ export function StudioDeliveryPack({
   const handleCopyMarkdown = () => {
     if (!article) return;
     runWithPlaceholderGuard('复制 Markdown', () => {
-      const baseText = htmlToExportMarkdown({
-        id: article.id,
-        title: article.title,
-        contentHtml: article.contentHtml,
-        contentText: '',
-        contentMarkdown: article.contentMarkdown,
-      });
+      const baseText = resolveBrandMediaUrlsInMarkdownForExport(
+        htmlToExportMarkdown({
+          id: article.id,
+          title: article.title,
+          contentHtml: article.contentHtml,
+          contentText: '',
+          contentMarkdown: article.contentMarkdown,
+        }),
+      );
       const text = includeFrontmatter
         ? (() => {
             const resolvedSeo = buildArticleSeoMetadata({
@@ -275,18 +280,12 @@ export function StudioDeliveryPack({
   const handleCopyHtml = () => {
     if (!article) return;
     runWithPlaceholderGuard('复制 HTML', () => {
-      const rawHtmlSource = article.contentHtml.trim()
-        ? article.contentHtml
-        : markdownToSanitizedHtml(
-            htmlToExportMarkdown({
-              id: article.id,
-              title: '',
-              contentHtml: '',
-              contentText: '',
-              contentMarkdown: article.contentMarkdown,
-            }),
-          );
-      const safeHtml = sanitizeRichArticleHtml(rawHtmlSource).contentHtml;
+      const richHtml = buildDeliveryRichHtml({
+        title: article.title,
+        contentHtml: article.contentHtml,
+        contentMarkdown: article.contentMarkdown,
+      });
+      const safeHtml = resolveBrandMediaUrlsInHtmlForExport(richHtml);
       void copyTextToClipboard(safeHtml).then((okCopy) => {
         if (okCopy) feedback.notifySuccess('已复制富文本 HTML');
         else feedback.notifyError('复制失败，请检查浏览器剪贴板权限');
