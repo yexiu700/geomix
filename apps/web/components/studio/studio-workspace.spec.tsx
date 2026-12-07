@@ -3999,4 +3999,149 @@ describe('StudioWorkspace 3-Pane UI (M4-A #331)', () => {
     expect(savedMd).not.toMatch(/[\u4e00-\u9fff]/);
     expect(mockNotifySuccess).toHaveBeenCalledWith('已插入品牌实拍图并替换配图位');
   });
+
+  it('renders 精炼/标准/深度 length selector with linked format/recipe/locale units and forwards wordCountTarget on stream and lengthPreset on batch (#512)', async () => {
+    const multiLocaleBrand: BrandRecord = {
+      ...DUAL_BRAND,
+      markets: DUAL_BRAND.markets.map((m) =>
+        m.market === 'GLOBAL' ? { ...m, locale: 'en-US', supportedLocales: ['en-US', 'ja-JP'] } : m,
+      ),
+    };
+    useWorkspaceStore.setState({
+      brandsLoading: false,
+      brandsLoaded: true,
+      brands: [multiLocaleBrand],
+      activeBrandId: multiLocaleBrand.id,
+      activeMarket: 'CN',
+    });
+
+    vi.spyOn(briefsApi, 'fetchBriefs').mockResolvedValue({
+      items: [BRIEF_1, BRIEF_2],
+      total: 2,
+    });
+    vi.spyOn(studioApi, 'fetchArticles').mockResolvedValue({ items: [], total: 0 });
+    vi.spyOn(studioApi, 'fetchBatchJobs').mockResolvedValue({ items: [], total: 0 });
+    vi.spyOn(studioApi, 'getPromptPreferences').mockResolvedValue({
+      customToneNote: null,
+      customForbiddenWords: [],
+      recipeOverrides: null,
+      updatedAt: '2026-11-20T00:00:00.000Z',
+    });
+    vi.spyOn(brandsApi, 'getBrandFacts').mockResolvedValue({
+      brandId: multiLocaleBrand.id,
+      truthAgreementSignedAt: '2026-11-20T00:00:00.000Z',
+      totalChars: 40,
+      vectorIndexRequired: false,
+      vectorIndexed: false,
+      items: [SAMPLE_FACT],
+    });
+    vi.spyOn(brandsApi, 'listBrandMedia').mockResolvedValue({
+      items: [],
+      storage: { used: '0', limit: '104857600', usedText: '0 B', limitText: '100 MB' },
+    });
+    const streamSpy = vi
+      .spyOn(studioApi, 'streamGenerateArticle')
+      .mockResolvedValue({ aborted: false, receivedEvents: 0 });
+    const createBatchSpy = vi.spyOn(studioApi, 'createBatchJob').mockResolvedValue({
+      id: 'gb_len_ui_1',
+      brandId: multiLocaleBrand.id,
+      brandMarketId: 'bm_gl_1',
+      market: 'GLOBAL',
+      briefIds: ['brief_st_1', 'brief_st_2'],
+      total: 2,
+      doneCount: 0,
+      failCount: 0,
+      unitPrice: 10,
+      reservationId: 'res_len_1',
+      status: 'QUEUED',
+      lastError: null,
+      createdAt: '2026-12-07T00:00:00.000Z',
+      updatedAt: '2026-12-07T00:00:00.000Z',
+      finishedAt: null,
+    });
+
+    render(
+      <ConsoleProvider value={makeConsoleContext()}>
+        <StudioWorkspace />
+      </ConsoleProvider>,
+    );
+
+    // 1. CN default: CN_DEEP_REVIEW x AUTHORITY_GUIDE -> 标准 selected (约 2,400 字)
+    const lengthSelector = await screen.findByTestId('studio-length-preset-selector');
+    expect(
+      within(lengthSelector).getByTestId('studio-length-STANDARD').getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(within(lengthSelector).getByTestId('studio-length-estimate').textContent).toBe(
+      '约 2,400 字',
+    );
+
+    // Switch recipe to COMPARISON_MATRIX -> 约 2,100 字
+    fireEvent.click(screen.getByTestId('studio-recipe-COMPARISON_MATRIX'));
+    expect(within(lengthSelector).getByTestId('studio-length-estimate').textContent).toBe(
+      '约 2,100 字',
+    );
+
+    // Switch format to CN_COMMUNITY_QA -> 约 850 字
+    fireEvent.click(screen.getByTestId('studio-format-CN_COMMUNITY_QA'));
+    expect(within(lengthSelector).getByTestId('studio-length-estimate').textContent).toBe(
+      '约 850 字',
+    );
+
+    // 2. Switch to GLOBAL market -> resets to STANDARD on GLOBAL_AUTHORITY_GUIDE x COMPARISON_MATRIX (约 1,350 词)
+    act(() => {
+      useWorkspaceStore.getState().setActiveMarket('GLOBAL', window.localStorage);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('studio-length-estimate').textContent).toBe('约 1,350 词');
+    });
+
+    // Switch locale to ja-JP -> CJK unit (约 2,100 字)
+    fireEvent.click(screen.getByTestId('studio-locale-ja-JP'));
+    expect(screen.getByTestId('studio-length-estimate').textContent).toBe('约 2,100 字');
+
+    // Switch back to en-US, pick DEEP -> 约 1,800 词, and submit stream -> wordCountTarget = 1800
+    fireEvent.click(screen.getByTestId('studio-locale-en-US'));
+    fireEvent.click(screen.getByTestId('studio-length-DEEP'));
+    expect(screen.getByTestId('studio-length-estimate').textContent).toBe('约 1,800 词');
+
+    fireEvent.change(screen.getByLabelText('目标问题'), {
+      target: { value: 'Best quiet 4-bay NAS 2026' },
+    });
+    fireEvent.click(screen.getByTestId('studio-stream-btn'));
+    await waitFor(() => {
+      expect(streamSpy).toHaveBeenCalledWith(
+        multiLocaleBrand.id,
+        expect.objectContaining({
+          market: 'GLOBAL',
+          recipe: 'COMPARISON_MATRIX',
+          targetFormat: 'GLOBAL_AUTHORITY_GUIDE',
+          wordCountTarget: 1800,
+        }),
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
+    // 3. Batch launch while DEEP is selected forwards lengthPreset: 'DEEP'
+    fireEvent.click(screen.getByTestId('studio-batch-mode-btn'));
+    const checkboxes = document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    fireEvent.click(checkboxes[0]!);
+    fireEvent.click(checkboxes[1]!);
+    fireEvent.click(screen.getByTestId('studio-batch-btn'));
+    const batchOnOk = mockConfirm.mock.calls.at(-1)?.[0]?.onOk as (() => Promise<void>) | undefined;
+    await act(async () => {
+      await batchOnOk?.();
+    });
+    await waitFor(() => {
+      expect(createBatchSpy).toHaveBeenCalledWith(
+        multiLocaleBrand.id,
+        expect.objectContaining({
+          market: 'GLOBAL',
+          briefIds: ['brief_st_1', 'brief_st_2'],
+          lengthPreset: 'DEEP',
+        }),
+        expect.any(String),
+      );
+    });
+  });
 });

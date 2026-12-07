@@ -9,6 +9,7 @@ import {
   type GeoArticleStatus,
   type GeoBatchJobRecord,
   type GeoBriefRecord,
+  type GeoLengthPreset,
   type GeoMarket,
   type PreflightItemCode,
   type PromptPreferenceRecord,
@@ -59,6 +60,7 @@ export interface UseStudioWorkspaceDataOptions {
   streaming: boolean;
   showLocaleSelector: boolean;
   targetLocale: SupportedLocale;
+  lengthPreset?: GeoLengthPreset;
   contextSeqRef: MutableRefObject<number>;
   activeArticleIdRef: MutableRefObject<string | null>;
   articlesRef: MutableRefObject<GeoArticleRecord[]>;
@@ -102,6 +104,7 @@ export function useStudioWorkspaceData({
   streaming,
   showLocaleSelector,
   targetLocale,
+  lengthPreset = 'STANDARD',
   contextSeqRef,
   activeArticleIdRef,
   articlesRef,
@@ -736,6 +739,7 @@ export function useStudioWorkspaceData({
           market: activeMarket,
           briefIds: [...briefIds],
           ...(showLocaleSelector && targetLocale ? { targetLocale } : {}),
+          ...(lengthPreset !== 'STANDARD' ? { lengthPreset } : {}),
         },
         idemKey,
       );

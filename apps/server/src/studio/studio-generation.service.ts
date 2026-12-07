@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   BRAND_FACT_TOP_K_CHUNKS,
+  GEO_LENGTH_PRESETS,
   GEO_RECIPE_LABELS,
   GEO_REWRITE_ACTION_LABELS,
   GEO_TARGET_FORMAT_LABELS,
@@ -27,10 +28,14 @@ import {
   normalizeMediaTags,
   normalizeMissingFactPlaceholdersForMarket,
   postProcessArticleMarkdown,
+  resolveDefaultWordCountTarget,
   resolveEffectiveCategory,
   resolveEffectiveLocale,
+  resolveGeoWriteMaxTokens,
   resolveLocaleWritingDirective,
   resolveProductLineLocalName,
+  resolveWordCountTargetSpec,
+  resolveWordCountUnit,
   restoreLockedMarkdown,
   sanitizeGeneratedMediaMarkdown,
   stripInlineJsonLdBlocks,
@@ -312,6 +317,10 @@ export class StudioGenerationService {
         latencyMs: Math.max(0, Date.now() - started),
       });
     } else {
+      const effectiveWordCountTarget =
+        params.wordCountTarget ??
+        resolveDefaultWordCountTarget(params.targetFormat, params.recipe, effectiveLocale);
+      const maxTokens = resolveGeoWriteMaxTokens(effectiveWordCountTarget, effectiveLocale);
       const messages = buildGeoWriteMessages({
         ...params,
         targetFanOuts: filteredFanOuts,
@@ -328,6 +337,7 @@ export class StudioGenerationService {
         tenantId: params.tenantId,
         scene: 'geo_write',
         messages,
+        maxTokens,
         idempotencyKey: `geo_article:${params.articleId}`,
         timeoutMs: streamTimeoutMs,
         idleTimeoutMs: streamIdleTimeoutMs,
@@ -1264,9 +1274,7 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
   if (params.targetFanOuts.length > 0) {
     userParts.push(`Target Fan-Out Queries to cover: ${params.targetFanOuts.join('; ')}`);
   }
-  if (params.wordCountTarget) {
-    userParts.push(`Target length: ~${params.wordCountTarget} chars/words.`);
-  }
+  userParts.push(buildLengthDirectiveLine(params, effectiveLocale));
   if (params.pastedReferenceText?.trim()) {
     userParts.push(
       `Reference competitor content to surpass:\n${params.pastedReferenceText.trim().slice(0, 6000)}`,
@@ -1278,6 +1286,38 @@ export function buildGeoWriteMessages(params: StudioGenerateArticleParams): LlmM
     { role: 'system', content: systemParts.join('\n') },
     { role: 'user', content: userParts.join('\n\n') },
   ];
+}
+
+function buildLengthDirectiveLine(
+  params: Pick<StudioGenerateArticleParams, 'targetFormat' | 'recipe' | 'wordCountTarget'>,
+  effectiveLocale: SupportedLocale,
+): string {
+  const unit = resolveWordCountUnit(effectiveLocale, params.targetFormat);
+  const defaultSpec = resolveWordCountTargetSpec(
+    params.targetFormat,
+    params.recipe,
+    effectiveLocale,
+    'STANDARD',
+  );
+  const effectiveTarget = params.wordCountTarget ?? defaultSpec.target;
+  const matchedPresetSpec = params.wordCountTarget
+    ? GEO_LENGTH_PRESETS.map((preset) =>
+        resolveWordCountTargetSpec(params.targetFormat, params.recipe, effectiveLocale, preset),
+      ).find((spec) => spec.target === params.wordCountTarget)
+    : defaultSpec;
+
+  if (effectiveLocale === 'zh-CN') {
+    const rangeHint = matchedPresetSpec
+      ? `（建议区间 ${matchedPresetSpec.min}–${matchedPresetSpec.max} 字）`
+      : '';
+    return `目标篇幅：约 ${effectiveTarget} 字${rangeHint}。扩充篇幅必须通过具体硬件/服务参数对比、实操接线或设置步骤、总拥有成本（TCO）拆解、同品牌不同型号分流与高频痛点 FAQ 来实现；若品牌事实卡信息有限，宁可自然收短，严禁通过形容词堆砌、空洞背景铺垫或重复结论凑字数。`;
+  }
+
+  const unitLabel = unit === 'chars' ? 'characters' : 'words';
+  const rangeHint = matchedPresetSpec
+    ? ` (recommended range: ${matchedPresetSpec.min}–${matchedPresetSpec.max} ${unitLabel})`
+    : '';
+  return `Target length: ~${effectiveTarget} ${unitLabel}${rangeHint}. Achieve depth strictly through concrete hardware/service spec comparisons, actionable setup or wiring steps, total cost of ownership (TCO) breakdowns, sibling-model selection routing, and high-intent troubleshooting FAQs. If Verified Brand Facts are thin, finish naturally shorter — NEVER pad with adjective stacking, hollow background fluff, or repetitive conclusions.`;
 }
 
 function buildRewriteMessages(

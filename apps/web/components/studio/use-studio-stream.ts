@@ -2,11 +2,14 @@
 
 import {
   defaultTargetFormatForMarket,
+  resolveDefaultWordCountTarget,
+  resolveEffectiveLocale,
   targetFormatsForMarket,
   type BrandFactRecord,
   type BrandFactsResponse,
   type GeoArticleRecord,
   type GeoBriefRecord,
+  type GeoLengthPreset,
   type GeoMarket,
   type GeoOutlineHeading,
   type GeoRecipe,
@@ -46,6 +49,7 @@ export interface UseStudioStreamOptions {
   targetFanOuts: string[];
   recipe: GeoRecipe;
   targetFormat: GeoTargetFormat;
+  lengthPreset: GeoLengthPreset;
   targetLocale: SupportedLocale;
   showLocaleSelector: boolean;
   contextSeqRef: MutableRefObject<number>;
@@ -82,6 +86,7 @@ export function useStudioStream({
   targetFanOuts,
   recipe,
   targetFormat,
+  lengthPreset,
   targetLocale,
   showLocaleSelector,
   contextSeqRef,
@@ -183,6 +188,13 @@ export function useStudioStream({
       const safeTargetFormat = targetFormatsForMarket(activeMarket).includes(targetFormat)
         ? targetFormat
         : defaultTargetFormatForMarket(activeMarket);
+      const effectiveLocale = resolveEffectiveLocale(targetLocale, activeMarket);
+      const wordCountTarget = resolveDefaultWordCountTarget(
+        safeTargetFormat,
+        recipe,
+        effectiveLocale,
+        lengthPreset,
+      );
       const effectiveProductLineId = linkedBrief?.productLineId ?? activeProductLineId ?? undefined;
       const result = await streamGenerateArticle(
         activeBrandId,
@@ -196,6 +208,7 @@ export function useStudioStream({
           recipe,
           targetFormat: safeTargetFormat,
           targetPrompt: promptTrimmed,
+          wordCountTarget,
           ...(outlineH2.length > 0 ? { outlineH2 } : {}),
           ...(targetFanOuts.length > 0 ? { targetFanOuts } : {}),
           ...(showLocaleSelector && targetLocale ? { targetLocale } : {}),

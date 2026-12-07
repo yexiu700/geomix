@@ -228,4 +228,40 @@ describe('QueueRuntime distribution queue isolation', () => {
       targetLocale: 'de-DE',
     });
   });
+
+  it('forwards validated wordCountTarget and lengthPreset on geo-batch payloads and ignores out-of-range values (#512)', async () => {
+    const { runtime, geoBatchRunner } = makeRuntime();
+
+    await runtime.dispatchJob('geo-batch', {
+      name: 'geo-batch',
+      data: {
+        tenantId: 'tenant_a',
+        jobId: 'gb_len_1',
+        wordCountTarget: 1350,
+        lengthPreset: 'DEEP',
+      },
+    });
+
+    await runtime.dispatchJob('geo-batch', {
+      name: 'geo-batch',
+      data: {
+        tenantId: 'tenant_a',
+        jobId: 'gb_len_2',
+        wordCountTarget: 399,
+        lengthPreset: 'INVALID_TIER',
+      },
+    });
+
+    expect(geoBatchRunner.process).toHaveBeenCalledTimes(2);
+    expect(geoBatchRunner.process).toHaveBeenNthCalledWith(1, {
+      tenantId: 'tenant_a',
+      jobId: 'gb_len_1',
+      wordCountTarget: 1350,
+      lengthPreset: 'DEEP',
+    });
+    expect(geoBatchRunner.process).toHaveBeenNthCalledWith(2, {
+      tenantId: 'tenant_a',
+      jobId: 'gb_len_2',
+    });
+  });
 });

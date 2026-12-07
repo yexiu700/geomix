@@ -6,7 +6,15 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
-import { isSupportedLocale, readReconcileConfig, type SupportedLocale } from '@geomix/shared';
+import {
+  GEO_LENGTH_PRESETS,
+  GEO_WORD_COUNT_MAX,
+  GEO_WORD_COUNT_MIN,
+  isSupportedLocale,
+  readReconcileConfig,
+  type GeoLengthPreset,
+  type SupportedLocale,
+} from '@geomix/shared';
 import { Worker } from 'bullmq';
 import {
   FACT_INDEX_ENQUEUER,
@@ -338,10 +346,24 @@ function readGeoBatchPayload(data: unknown): GeoBatchJobData | null {
     recipe?: unknown;
     targetFormat?: unknown;
     targetLocale?: unknown;
+    wordCountTarget?: unknown;
+    lengthPreset?: unknown;
   };
   if (typeof raw.tenantId !== 'string' || typeof raw.jobId !== 'string') return null;
   if (!ID.test(raw.tenantId) || !ID.test(raw.jobId)) return null;
   if (raw.tenantId === 'system' || raw.jobId === 'system') return null;
+  const validWordCountTarget =
+    typeof raw.wordCountTarget === 'number' &&
+    Number.isInteger(raw.wordCountTarget) &&
+    raw.wordCountTarget >= GEO_WORD_COUNT_MIN &&
+    raw.wordCountTarget <= GEO_WORD_COUNT_MAX
+      ? raw.wordCountTarget
+      : undefined;
+  const validLengthPreset =
+    typeof raw.lengthPreset === 'string' &&
+    (GEO_LENGTH_PRESETS as readonly string[]).includes(raw.lengthPreset)
+      ? (raw.lengthPreset as GeoLengthPreset)
+      : undefined;
   return {
     tenantId: raw.tenantId,
     jobId: raw.jobId,
@@ -352,6 +374,8 @@ function readGeoBatchPayload(data: unknown): GeoBatchJobData | null {
     ...(typeof raw.targetLocale === 'string' && isSupportedLocale(raw.targetLocale)
       ? { targetLocale: raw.targetLocale.trim() as SupportedLocale }
       : {}),
+    ...(validWordCountTarget !== undefined ? { wordCountTarget: validWordCountTarget } : {}),
+    ...(validLengthPreset ? { lengthPreset: validLengthPreset } : {}),
   };
 }
 

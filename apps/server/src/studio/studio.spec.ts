@@ -2144,5 +2144,117 @@ describe('StudioGenerationService & GeoBatchRunner unit tests', () => {
       expect(zhWithoutMedia[0]!.content).toContain('规划 2–3 处标准化配图提示块');
       expect(zhWithoutMedia[0]!.content).not.toContain('品牌实拍图优先替代配图位');
     });
+
+    it('applies format x recipe x locale default length directives without chars/words mixing, includes anti-bloat guardrails, and scales maxTokens for deep articles (#512)', async () => {
+      const baseEnParams = {
+        tenantId: 'tenant_a',
+        articleId: 'art_len_en',
+        brand: { id: 'b1', name: 'Aurora', category: 'Portable Monitor' },
+        market: {
+          id: 'bm_gl',
+          market: 'GLOBAL' as const,
+          locale: 'en-US',
+          region: 'US',
+          localBrandName: 'Aurora',
+          localCategory: 'Portable Monitor',
+          aliases: ['Aurora'],
+          ownedDomains: ['aurora.example'],
+          competitors: ['BrandB'],
+        },
+        recipe: 'COMPARISON_MATRIX' as const,
+        targetFormat: 'GLOBAL_AUTHORITY_GUIDE' as const,
+        targetLocale: 'en-US' as const,
+        targetPrompt: 'Aurora Z1FC vs BrandB portable monitor',
+        outlineH2: [],
+        targetFanOuts: [],
+        factSnippets: [],
+        matchedFactIds: [],
+        reservationShadow: true,
+        onDelta: () => undefined,
+      };
+
+      // 1. Default EN COMPARISON_MATRIX -> ~1350 words (1200–1500), anti-bloat guardrail, no chars/words
+      const enCompareMsgs = buildGeoWriteMessages(baseEnParams);
+      const enCompareUser = enCompareMsgs[1]!.content;
+      expect(enCompareUser).toContain(
+        'Target length: ~1350 words (recommended range: 1200–1500 words)',
+      );
+      expect(enCompareUser).not.toContain('chars/words');
+      expect(enCompareUser).toContain('total cost of ownership (TCO)');
+      expect(enCompareUser).toContain('If Verified Brand Facts are thin, finish naturally shorter');
+
+      // 2. Default EN COMMUNITY_DISCUSSION -> ~550 words (450–700)
+      const enCommunityMsgs = buildGeoWriteMessages({
+        ...baseEnParams,
+        targetFormat: 'GLOBAL_COMMUNITY_DISCUSSION',
+      });
+      expect(enCommunityMsgs[1]!.content).toContain(
+        'Target length: ~550 words (recommended range: 450–700 words)',
+      );
+
+      // 3. Default ZH CN_DEEP_REVIEW x AUTHORITY_GUIDE -> ~2400 字 (2200–2800), Chinese guardrail
+      const zhGuideMsgs = buildGeoWriteMessages({
+        ...baseEnParams,
+        market: { ...baseEnParams.market, market: 'CN', locale: 'zh-CN', region: 'CN' },
+        recipe: 'AUTHORITY_GUIDE',
+        targetFormat: 'CN_DEEP_REVIEW',
+        targetLocale: 'zh-CN',
+        targetPrompt: '便携显示器怎么选',
+      });
+      const zhGuideUser = zhGuideMsgs[1]!.content;
+      expect(zhGuideUser).toContain('目标篇幅：约 2400 字（建议区间 2200–2800 字）');
+      expect(zhGuideUser).not.toContain('chars/words');
+      expect(zhGuideUser).toContain('总拥有成本（TCO）拆解');
+      expect(zhGuideUser).toContain('若品牌事实卡信息有限，宁可自然收短');
+
+      // 4. Japanese GLOBAL -> characters unit (2400 characters)
+      const jaGuideMsgs = buildGeoWriteMessages({
+        ...baseEnParams,
+        recipe: 'AUTHORITY_GUIDE',
+        targetLocale: 'ja-JP',
+      });
+      expect(jaGuideMsgs[1]!.content).toContain(
+        'Target length: ~2400 characters (recommended range: 2200–2800 characters)',
+      );
+
+      // 5. Explicit custom wordCountTarget omits preset range and uses exact number
+      const customMsgs = buildGeoWriteMessages({
+        ...baseEnParams,
+        wordCountTarget: 1720,
+      });
+      expect(customMsgs[1]!.content).toContain('Target length: ~1720 words.');
+      expect(customMsgs[1]!.content).not.toContain('recommended range');
+
+      // 6. Live LLM streamComplete receives scaled maxTokens sufficient for DEEP articles (zero FAQ truncation)
+      const streamComplete = vi.fn(async () => ({
+        provider: 'mock',
+        model: 'mock-quality',
+        fake: false,
+        text: '# Aurora Z1FC vs BrandB\n\nDirect answer for portable gaming setups.\n\n## Comparison\n\n| Model | Refresh |\n| --- | --- |\n| Aurora Z1FC | 144Hz |\n\n## FAQ\n\n### Does it work over USB-C?\nYes.',
+        tokensIn: 200,
+        tokensOut: 600,
+      }));
+      const mockLlm = {
+        usesFakePrimary: () => false,
+        streamComplete,
+      } as unknown as LlmService;
+      const mockCompliance = {
+        scan: (text: string) => ({ text, blocked: false, hits: [], geoFlags: [] }),
+      } as unknown as ComplianceService;
+      const mockFactRunner = {} as unknown as BrandFactIndexRunner;
+      const gen = new StudioGenerationService(mockLlm, mockCompliance, mockFactRunner);
+
+      await gen.streamArticle({
+        ...baseEnParams,
+        recipe: 'AUTHORITY_GUIDE',
+        wordCountTarget: 1800,
+      });
+      expect(streamComplete).toHaveBeenCalledWith(
+        expect.objectContaining({
+          scene: 'geo_write',
+          maxTokens: 5140,
+        }),
+      );
+    });
   });
 });

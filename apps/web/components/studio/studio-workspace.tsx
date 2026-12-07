@@ -11,6 +11,7 @@ import {
   type BrandMediaAssetRecord,
   type GeoArticleRecord,
   type GeoBriefRecord,
+  type GeoLengthPreset,
   type GeoOutlineHeading,
   type GeoRecipe,
   type GeoTargetFormat,
@@ -112,6 +113,7 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
   const [targetFormat, setTargetFormat] = useState<GeoTargetFormat>(() =>
     defaultTargetFormatForMarket(activeMarket),
   );
+  const [lengthPreset, setLengthPreset] = useState<GeoLengthPreset>('STANDARD');
   const [targetLocale, setTargetLocale] = useState<SupportedLocale>(() => defaultTargetLocale);
 
   useEffect(() => {
@@ -215,6 +217,7 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
     targetFanOuts,
     recipe,
     targetFormat,
+    lengthPreset,
     targetLocale,
     showLocaleSelector,
     contextSeqRef,
@@ -319,6 +322,7 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
     streaming: stream.streaming,
     showLocaleSelector,
     targetLocale,
+    lengthPreset,
     contextSeqRef,
     activeArticleIdRef,
     articlesRef,
@@ -361,6 +365,7 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
       stream.resetStreamOnContextSwitch();
       setMatchedFactIds([]);
       setTargetFormat(defaultTargetFormatForMarket(activeMarket));
+      setLengthPreset('STANDARD');
       setTargetLocale(defaultTargetLocaleRef.current);
     },
     onContextSwitchCleanup: () => {
@@ -631,6 +636,8 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
             onRecipeChange={setRecipe}
             targetFormat={targetFormat}
             onTargetFormatChange={setTargetFormat}
+            lengthPreset={lengthPreset}
+            onLengthPresetChange={setLengthPreset}
             promptPreference={workspaceData.promptPreference}
             prefsSaving={workspaceData.prefsSaving}
             onSavePromptPreference={workspaceData.handleSavePromptPreference}
