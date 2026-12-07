@@ -787,4 +787,195 @@ describe('geo-studio v2 contracts and extracted markdown helpers', () => {
       /\b(?:fits|offers|includes|supports|delivers|provides|that|which)$/i.test(noColonVerbCut),
     ).toBe(false);
   });
+
+  it('resolves format x recipe x locale x preset word-count targets, units, maxTokens, and 400-4000 schema bounds (#512)', async () => {
+    const {
+      GEO_LENGTH_PRESETS,
+      GEO_RECIPES,
+      GEO_TARGET_FORMATS,
+      formatWordCountEstimate,
+      geoArticleStreamSchema,
+      geoBatchCreateSchema,
+      resolveDefaultWordCountTarget,
+      resolveGeoWriteMaxTokens,
+      resolveWordCountTargetSpec,
+      resolveWordCountUnit,
+    } = await import('./geo-studio');
+
+    // Unit mapping: Latin -> words, CJK (zh-CN / ja-JP) -> chars
+    expect(resolveWordCountUnit('en-US')).toBe('words');
+    expect(resolveWordCountUnit('en-GB')).toBe('words');
+    expect(resolveWordCountUnit('de-DE')).toBe('words');
+    expect(resolveWordCountUnit('zh-CN')).toBe('chars');
+    expect(resolveWordCountUnit('ja-JP')).toBe('chars');
+    expect(resolveWordCountUnit(undefined, 'CN_DEEP_REVIEW')).toBe('chars');
+    expect(resolveWordCountUnit(undefined, 'GLOBAL_AUTHORITY_GUIDE')).toBe('words');
+
+    // STANDARD table exact verification (English/Latin)
+    expect(
+      resolveWordCountTargetSpec('GLOBAL_AUTHORITY_GUIDE', 'AUTHORITY_GUIDE', 'en-US'),
+    ).toEqual({
+      target: 1500,
+      min: 1400,
+      max: 1800,
+      unit: 'words',
+      preset: 'STANDARD',
+    });
+    expect(
+      resolveDefaultWordCountTarget('GLOBAL_AUTHORITY_GUIDE', 'CITATION_COUNTER', 'en-US'),
+    ).toBe(1500);
+    expect(
+      resolveWordCountTargetSpec('GLOBAL_AUTHORITY_GUIDE', 'COMPARISON_MATRIX', 'en-US'),
+    ).toEqual({
+      target: 1350,
+      min: 1200,
+      max: 1500,
+      unit: 'words',
+      preset: 'STANDARD',
+    });
+    expect(resolveWordCountTargetSpec('GLOBAL_AUTHORITY_GUIDE', 'OBJECTION_FAQ', 'en-US')).toEqual({
+      target: 1000,
+      min: 900,
+      max: 1200,
+      unit: 'words',
+      preset: 'STANDARD',
+    });
+    for (const recipe of GEO_RECIPES) {
+      expect(resolveWordCountTargetSpec('GLOBAL_COMMUNITY_DISCUSSION', recipe, 'en-US')).toEqual({
+        target: 550,
+        min: 450,
+        max: 700,
+        unit: 'words',
+        preset: 'STANDARD',
+      });
+    }
+
+    // STANDARD table exact verification (Chinese / Japanese CJK)
+    expect(resolveWordCountTargetSpec('CN_DEEP_REVIEW', 'AUTHORITY_GUIDE', 'zh-CN')).toEqual({
+      target: 2400,
+      min: 2200,
+      max: 2800,
+      unit: 'chars',
+      preset: 'STANDARD',
+    });
+    expect(resolveDefaultWordCountTarget('CN_DEEP_REVIEW', 'CITATION_COUNTER', 'zh-CN')).toBe(2400);
+    expect(resolveWordCountTargetSpec('CN_DEEP_REVIEW', 'COMPARISON_MATRIX', 'zh-CN')).toEqual({
+      target: 2100,
+      min: 1800,
+      max: 2400,
+      unit: 'chars',
+      preset: 'STANDARD',
+    });
+    expect(resolveWordCountTargetSpec('CN_DEEP_REVIEW', 'OBJECTION_FAQ', 'zh-CN')).toEqual({
+      target: 1600,
+      min: 1400,
+      max: 1800,
+      unit: 'chars',
+      preset: 'STANDARD',
+    });
+    expect(resolveWordCountTargetSpec('CN_COMMUNITY_QA', 'AUTHORITY_GUIDE', 'zh-CN')).toEqual({
+      target: 850,
+      min: 700,
+      max: 1000,
+      unit: 'chars',
+      preset: 'STANDARD',
+    });
+    expect(
+      resolveDefaultWordCountTarget('GLOBAL_AUTHORITY_GUIDE', 'AUTHORITY_GUIDE', 'ja-JP'),
+    ).toBe(2400);
+
+    // 3-tier presets (CONCISE < STANDARD < DEEP) strictly monotonic and within 400-4000
+    for (const format of GEO_TARGET_FORMATS) {
+      const locale = format.startsWith('CN_') ? 'zh-CN' : 'en-US';
+      for (const recipe of GEO_RECIPES) {
+        const specs = GEO_LENGTH_PRESETS.map((preset) =>
+          resolveWordCountTargetSpec(format, recipe, locale, preset),
+        );
+        expect(specs[0]!.target).toBeLessThan(specs[1]!.target);
+        expect(specs[1]!.target).toBeLessThan(specs[2]!.target);
+        for (const spec of specs) {
+          expect(spec.min).toBeGreaterThanOrEqual(400);
+          expect(spec.max).toBeLessThanOrEqual(4000);
+          expect(spec.target).toBeGreaterThanOrEqual(spec.min);
+          expect(spec.target).toBeLessThanOrEqual(spec.max);
+        }
+      }
+    }
+
+    // Specific preset targets from Issue #512
+    expect(
+      resolveDefaultWordCountTarget(
+        'GLOBAL_AUTHORITY_GUIDE',
+        'AUTHORITY_GUIDE',
+        'en-US',
+        'CONCISE',
+      ),
+    ).toBe(850);
+    expect(
+      resolveDefaultWordCountTarget('GLOBAL_AUTHORITY_GUIDE', 'AUTHORITY_GUIDE', 'en-US', 'DEEP'),
+    ).toBe(1800);
+    expect(
+      resolveDefaultWordCountTarget(
+        'GLOBAL_COMMUNITY_DISCUSSION',
+        'AUTHORITY_GUIDE',
+        'en-US',
+        'CONCISE',
+      ),
+    ).toBe(450);
+    expect(
+      resolveDefaultWordCountTarget(
+        'GLOBAL_COMMUNITY_DISCUSSION',
+        'AUTHORITY_GUIDE',
+        'en-US',
+        'DEEP',
+      ),
+    ).toBe(750);
+    expect(
+      resolveDefaultWordCountTarget('CN_DEEP_REVIEW', 'AUTHORITY_GUIDE', 'zh-CN', 'CONCISE'),
+    ).toBe(1300);
+    expect(
+      resolveDefaultWordCountTarget('CN_DEEP_REVIEW', 'AUTHORITY_GUIDE', 'zh-CN', 'DEEP'),
+    ).toBe(2800);
+    expect(
+      resolveDefaultWordCountTarget('CN_COMMUNITY_QA', 'AUTHORITY_GUIDE', 'zh-CN', 'CONCISE'),
+    ).toBe(700);
+    expect(
+      resolveDefaultWordCountTarget('CN_COMMUNITY_QA', 'AUTHORITY_GUIDE', 'zh-CN', 'DEEP'),
+    ).toBe(1200);
+
+    // Formatting & dynamic maxTokens
+    expect(formatWordCountEstimate(1350, 'words')).toBe('约 1,350 词');
+    expect(formatWordCountEstimate(2100, 'chars')).toBe('约 2,100 字');
+    expect(resolveGeoWriteMaxTokens(550, 'en-US')).toBe(3500);
+    expect(resolveGeoWriteMaxTokens(1800, 'en-US')).toBeGreaterThanOrEqual(5000);
+    expect(resolveGeoWriteMaxTokens(2800, 'zh-CN')).toBeGreaterThanOrEqual(6000);
+    expect(resolveGeoWriteMaxTokens(4000, 'en-US')).toBe(8192);
+
+    // Schema bounds: 400 allowed, 399 / 4001 rejected; batch accepts wordCountTarget & lengthPreset
+    expect(
+      geoArticleStreamSchema.safeParse({
+        market: 'GLOBAL',
+        recipe: 'AUTHORITY_GUIDE',
+        targetFormat: 'GLOBAL_COMMUNITY_DISCUSSION',
+        targetPrompt: 'Best portable monitor for Steam Deck?',
+        wordCountTarget: 400,
+      }).success,
+    ).toBe(true);
+    expect(
+      geoArticleStreamSchema.safeParse({
+        market: 'GLOBAL',
+        recipe: 'AUTHORITY_GUIDE',
+        targetPrompt: 'Best portable monitor for Steam Deck?',
+        wordCountTarget: 399,
+      }).success,
+    ).toBe(false);
+    expect(
+      geoBatchCreateSchema.safeParse({
+        market: 'GLOBAL',
+        briefIds: ['b_1', 'b_2'],
+        wordCountTarget: 1350,
+        lengthPreset: 'DEEP',
+      }).success,
+    ).toBe(true);
+  });
 });

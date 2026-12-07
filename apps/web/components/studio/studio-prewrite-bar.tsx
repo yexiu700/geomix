@@ -1,11 +1,17 @@
 'use client';
 
 import {
+  GEO_LENGTH_PRESETS,
+  GEO_LENGTH_PRESET_LABELS,
   GEO_RECIPES,
   GEO_WRITE_DEFAULT_UNIT_POINTS,
   SUPPORTED_LOCALES,
+  formatWordCountEstimate,
+  resolveEffectiveLocale,
+  resolveWordCountTargetSpec,
   targetFormatsForMarket,
   type GeoBriefRecord,
+  type GeoLengthPreset,
   type GeoMarket,
   type GeoOutlineHeading,
   type GeoRecipe,
@@ -37,6 +43,8 @@ export type StudioPrewriteBarProps = {
   onRecipeChange: (next: GeoRecipe) => void;
   targetFormat: GeoTargetFormat;
   onTargetFormatChange: (next: GeoTargetFormat) => void;
+  lengthPreset?: GeoLengthPreset;
+  onLengthPresetChange?: (next: GeoLengthPreset) => void;
   promptPreference: PromptPreferenceRecord;
   prefsSaving: boolean;
   onSavePromptPreference: (input: {
@@ -70,6 +78,8 @@ export function StudioPrewriteBar({
   onRecipeChange,
   targetFormat,
   onTargetFormatChange,
+  lengthPreset = 'STANDARD',
+  onLengthPresetChange,
   promptPreference,
   prefsSaving,
   onSavePromptPreference,
@@ -94,6 +104,13 @@ export function StudioPrewriteBar({
   const [newWordInput, setNewWordInput] = useState('');
 
   const marketFormats = targetFormatsForMarket(activeMarket);
+  const effectiveLocale = resolveEffectiveLocale(targetLocale, activeMarket);
+  const activeLengthSpec = resolveWordCountTargetSpec(
+    targetFormat,
+    recipe,
+    effectiveLocale,
+    lengthPreset,
+  );
   const effectiveToneNote = draftToneNote ?? promptPreference.customToneNote ?? '';
   const effectiveForbiddenWords = draftForbiddenWords ?? promptPreference.customForbiddenWords;
 
@@ -334,6 +351,43 @@ export function StudioPrewriteBar({
             </div>
           </div>
         ) : null}
+        <div
+          data-testid="studio-length-preset-selector"
+          className="gm-studio-stack gm-studio-stack--sm"
+        >
+          <span className="gm-studio-section-label gm-studio-explain-row">
+            <span>篇幅</span>
+            <span className="gm-studio-length-estimate gm-num" data-testid="studio-length-estimate">
+              {formatWordCountEstimate(activeLengthSpec.target, activeLengthSpec.unit)}
+            </span>
+            <Explain text="按阵地与文体自动匹配推荐篇幅并附防注水护栏；事实卡偏薄时自然收短，绝不凑字数。" />
+          </span>
+          <div className="gm-studio-chip-group" role="group" aria-label="目标篇幅档位">
+            {GEO_LENGTH_PRESETS.map((preset) => {
+              const spec = resolveWordCountTargetSpec(
+                targetFormat,
+                recipe,
+                effectiveLocale,
+                preset,
+              );
+              const estimate = formatWordCountEstimate(spec.target, spec.unit);
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  className="gm-studio-chip gm-studio-length-chip"
+                  data-testid={`studio-length-${preset}`}
+                  aria-pressed={lengthPreset === preset}
+                  disabled={streaming || !onLengthPresetChange}
+                  onClick={() => onLengthPresetChange?.(preset)}
+                >
+                  <span>{GEO_LENGTH_PRESET_LABELS[preset]}</span>
+                  <span className="gm-studio-chip-sub gm-num">{estimate}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       {/* Item 3: Collapsed Advanced Preferences (PromptPreference) */}

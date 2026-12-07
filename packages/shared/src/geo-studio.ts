@@ -64,6 +64,166 @@ export function defaultTargetFormatForMarket(market: GeoMarket): GeoTargetFormat
   return market === 'GLOBAL' ? 'GLOBAL_AUTHORITY_GUIDE' : 'CN_DEEP_REVIEW';
 }
 
+export const GEO_WORD_COUNT_MIN = 400;
+export const GEO_WORD_COUNT_MAX = 4000;
+
+export const GEO_LENGTH_PRESETS = ['CONCISE', 'STANDARD', 'DEEP'] as const;
+export type GeoLengthPreset = (typeof GEO_LENGTH_PRESETS)[number];
+
+export const GEO_LENGTH_PRESET_LABELS: Record<GeoLengthPreset, string> = {
+  CONCISE: '精炼',
+  STANDARD: '标准',
+  DEEP: '深度',
+};
+
+export type GeoWordCountUnit = 'words' | 'chars';
+
+export type GeoWordCountTargetSpec = {
+  target: number;
+  min: number;
+  max: number;
+  unit: GeoWordCountUnit;
+  preset: GeoLengthPreset;
+};
+
+type WordCountRange = { target: number; min: number; max: number };
+
+const COMMUNITY_WORD_COUNTS: Record<GeoWordCountUnit, Record<GeoLengthPreset, WordCountRange>> = {
+  words: {
+    CONCISE: { target: 450, min: 400, max: 550 },
+    STANDARD: { target: 550, min: 450, max: 700 },
+    DEEP: { target: 750, min: 650, max: 900 },
+  },
+  chars: {
+    CONCISE: { target: 700, min: 600, max: 800 },
+    STANDARD: { target: 850, min: 700, max: 1000 },
+    DEEP: { target: 1200, min: 1000, max: 1400 },
+  },
+};
+
+const LONG_FORM_WORD_COUNTS: Record<
+  GeoRecipe,
+  Record<GeoWordCountUnit, Record<GeoLengthPreset, WordCountRange>>
+> = {
+  AUTHORITY_GUIDE: {
+    words: {
+      CONCISE: { target: 850, min: 750, max: 1000 },
+      STANDARD: { target: 1500, min: 1400, max: 1800 },
+      DEEP: { target: 1800, min: 1600, max: 2100 },
+    },
+    chars: {
+      CONCISE: { target: 1300, min: 1100, max: 1500 },
+      STANDARD: { target: 2400, min: 2200, max: 2800 },
+      DEEP: { target: 2800, min: 2500, max: 3200 },
+    },
+  },
+  CITATION_COUNTER: {
+    words: {
+      CONCISE: { target: 850, min: 750, max: 1000 },
+      STANDARD: { target: 1500, min: 1400, max: 1800 },
+      DEEP: { target: 1800, min: 1600, max: 2100 },
+    },
+    chars: {
+      CONCISE: { target: 1300, min: 1100, max: 1500 },
+      STANDARD: { target: 2400, min: 2200, max: 2800 },
+      DEEP: { target: 2800, min: 2500, max: 3200 },
+    },
+  },
+  COMPARISON_MATRIX: {
+    words: {
+      CONCISE: { target: 850, min: 750, max: 1000 },
+      STANDARD: { target: 1350, min: 1200, max: 1500 },
+      DEEP: { target: 1800, min: 1600, max: 2100 },
+    },
+    chars: {
+      CONCISE: { target: 1300, min: 1100, max: 1500 },
+      STANDARD: { target: 2100, min: 1800, max: 2400 },
+      DEEP: { target: 2800, min: 2500, max: 3200 },
+    },
+  },
+  OBJECTION_FAQ: {
+    words: {
+      CONCISE: { target: 850, min: 750, max: 950 },
+      STANDARD: { target: 1000, min: 900, max: 1200 },
+      DEEP: { target: 1450, min: 1300, max: 1700 },
+    },
+    chars: {
+      CONCISE: { target: 1300, min: 1100, max: 1450 },
+      STANDARD: { target: 1600, min: 1400, max: 1800 },
+      DEEP: { target: 2300, min: 2000, max: 2600 },
+    },
+  },
+};
+
+export function isCommunityTargetFormat(targetFormat: GeoTargetFormat): boolean {
+  return targetFormat === 'CN_COMMUNITY_QA' || targetFormat === 'GLOBAL_COMMUNITY_DISCUSSION';
+}
+
+/**
+ * 解析目标写作语种对应的篇幅计量单位（Issue #512）：
+ * - 拉丁语系（en-US / en-GB / de-DE / es-ES / fr-FR）按 words（词）计数；
+ * - 中文及日文 CJK 语系（zh-CN / ja-JP）按 chars（字）计数。
+ */
+export function resolveWordCountUnit(
+  locale?: SupportedLocale | string | null,
+  targetFormat?: GeoTargetFormat,
+): GeoWordCountUnit {
+  const fallbackMarket: GeoMarket = targetFormat?.startsWith('CN_') ? 'CN' : 'GLOBAL';
+  const effectiveLocale = resolveEffectiveLocale(locale, fallbackMarket);
+  return getLocaleMeta(effectiveLocale).scriptFamily === 'LATIN' ? 'words' : 'chars';
+}
+
+/**
+ * 按「阵地（targetFormat）× 文体（recipe）× 语种（locale）× 档位（preset）」解析推荐篇幅与区间（Issue #512）。
+ */
+export function resolveWordCountTargetSpec(
+  targetFormat: GeoTargetFormat,
+  recipe: GeoRecipe,
+  locale?: SupportedLocale | string | null,
+  preset: GeoLengthPreset = 'STANDARD',
+): GeoWordCountTargetSpec {
+  const unit = resolveWordCountUnit(locale, targetFormat);
+  const range = isCommunityTargetFormat(targetFormat)
+    ? COMMUNITY_WORD_COUNTS[unit][preset]
+    : LONG_FORM_WORD_COUNTS[recipe][unit][preset];
+  return {
+    ...range,
+    unit,
+    preset,
+  };
+}
+
+export function resolveDefaultWordCountTarget(
+  targetFormat: GeoTargetFormat,
+  recipe: GeoRecipe,
+  locale?: SupportedLocale | string | null,
+  preset: GeoLengthPreset = 'STANDARD',
+): number {
+  return resolveWordCountTargetSpec(targetFormat, recipe, locale, preset).target;
+}
+
+export function formatWordCountEstimate(target: number, unit: GeoWordCountUnit): string {
+  const formatted = target.toLocaleString('en-US');
+  return unit === 'chars' ? `约 ${formatted} 字` : `约 ${formatted} 词`;
+}
+
+/**
+ * 根据目标篇幅与语种估算 LLM 生成请求的 maxTokens 上限（3500–8192），
+ * 避免「标准 / 深度」长文在文末 FAQ 处因默认 3500 tokens 上限被截断（Issue #512）。
+ */
+export function resolveGeoWriteMaxTokens(
+  wordCountTarget: number,
+  locale?: SupportedLocale | string | null,
+): number {
+  const unit = resolveWordCountUnit(locale);
+  const safeTarget = Number.isFinite(wordCountTarget)
+    ? Math.max(GEO_WORD_COUNT_MIN, Math.min(GEO_WORD_COUNT_MAX, Math.round(wordCountTarget)))
+    : 1500;
+  const multiplier = unit === 'chars' ? 2.0 : 2.3;
+  const estimated = Math.ceil(safeTarget * multiplier) + 1000;
+  return Math.max(3500, Math.min(8192, estimated));
+}
+
 export const GEO_ARTICLE_STATUSES = ['DRAFT', 'READY', 'PUBLISHED'] as const;
 export type GeoArticleStatus = (typeof GEO_ARTICLE_STATUSES)[number];
 
@@ -2364,7 +2524,7 @@ export const geoArticleStreamSchema = z
     targetFanOuts: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
     sourceCitationUrl: z.string().trim().url().max(2048).optional(),
     pastedReferenceText: z.string().trim().max(50_000).optional(),
-    wordCountTarget: z.number().int().min(600).max(4000).optional(),
+    wordCountTarget: z.number().int().min(GEO_WORD_COUNT_MIN).max(GEO_WORD_COUNT_MAX).optional(),
     customToneNote: z.string().trim().max(500).optional(),
   })
   .refine(
@@ -2445,6 +2605,8 @@ export const geoBatchCreateSchema = z
     recipe: z.enum(GEO_RECIPES).optional(),
     targetFormat: z.enum(GEO_TARGET_FORMATS).optional(),
     targetLocale: z.enum(SUPPORTED_LOCALE_CODES).optional(),
+    wordCountTarget: z.number().int().min(GEO_WORD_COUNT_MIN).max(GEO_WORD_COUNT_MAX).optional(),
+    lengthPreset: z.enum(GEO_LENGTH_PRESETS).optional(),
   })
   .refine(
     (val) => !val.targetFormat || targetFormatsForMarket(val.market).includes(val.targetFormat),

@@ -169,6 +169,8 @@ export class QueueProducer
         ...(data.recipe ? { recipe: data.recipe } : {}),
         ...(data.targetFormat ? { targetFormat: data.targetFormat } : {}),
         ...(data.targetLocale ? { targetLocale: data.targetLocale } : {}),
+        ...(data.wordCountTarget !== undefined ? { wordCountTarget: data.wordCountTarget } : {}),
+        ...(data.lengthPreset ? { lengthPreset: data.lengthPreset } : {}),
       },
       {
         jobId: `geo-batch-${data.jobId}`,

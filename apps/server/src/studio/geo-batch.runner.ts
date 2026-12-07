@@ -8,8 +8,10 @@ import {
   isMediaShotType,
   normalizeMediaTags,
   readProductLineMarketCompetitors,
+  resolveDefaultWordCountTarget,
   targetFormatsForMarket,
   type GeoBriefSource,
+  type GeoLengthPreset,
   type GeoMarket,
   type GeoRecipe,
   type GeoTargetFormat,
@@ -45,6 +47,8 @@ export type GeoBatchJobData = {
   recipe?: GeoRecipe;
   targetFormat?: GeoTargetFormat;
   targetLocale?: SupportedLocale;
+  wordCountTarget?: number;
+  lengthPreset?: GeoLengthPreset;
 };
 
 export interface GeoBatchHandler {
@@ -290,6 +294,17 @@ export class GeoBatchRunner implements GeoBatchHandler {
                 description: m.description ?? null,
               }));
 
+        const resolvedWordCountTarget =
+          payload.wordCountTarget ??
+          (payload.lengthPreset
+            ? resolveDefaultWordCountTarget(
+                targetFormat,
+                recipe,
+                targetLocale,
+                payload.lengthPreset,
+              )
+            : undefined);
+
         const generated = await this.generation.generateArticle({
           tenantId,
           articleId,
@@ -332,6 +347,7 @@ export class GeoBatchRunner implements GeoBatchHandler {
           ...(Array.isArray(brief.missingFactHints) && brief.missingFactHints.length > 0
             ? { briefMissingFactHints: brief.missingFactHints }
             : {}),
+          ...(resolvedWordCountTarget ? { wordCountTarget: resolvedWordCountTarget } : {}),
           reservationShadow,
         });
 

@@ -459,6 +459,28 @@
   font-weight: 600;
 }
 
+.gm-studio-length-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.gm-studio-chip-sub {
+  font-weight: 400;
+  font-size: var(--gm-fs-xs);
+  color: var(--gm-fg-3);
+}
+
+.gm-studio-chip[aria-pressed='true'] .gm-studio-chip-sub {
+  color: var(--gm-selected-fg);
+  opacity: 0.8;
+}
+
+.gm-studio-length-estimate {
+  font-weight: 500;
+  color: var(--gm-fg-2);
+}
+
 .gm-studio-prefs-box {
   padding: 10px 12px;
   border-radius: var(--gm-radius-sm);

@@ -1643,6 +1643,10 @@ export class StudioService {
           recipe: input.recipe,
           targetFormat: input.targetFormat,
           targetLocale,
+          ...(input.wordCountTarget !== undefined
+            ? { wordCountTarget: input.wordCountTarget }
+            : {}),
+          ...(input.lengthPreset !== undefined ? { lengthPreset: input.lengthPreset } : {}),
         });
       }
       return presentGeoBatchJob(createdRow, market);
