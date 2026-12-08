@@ -83,6 +83,7 @@ export interface UseStudioArticleActionsOptions {
   setBrandMedia: Dispatch<SetStateAction<BrandMediaAssetRecord[]>>;
   setBrandMediaLoading: Dispatch<SetStateAction<boolean>>;
   setMobileRightDrawerOpen: Dispatch<SetStateAction<boolean>>;
+  onRefreshBriefs?: () => Promise<void> | void;
 }
 
 export function useStudioArticleActions({
@@ -119,6 +120,7 @@ export function useStudioArticleActions({
   setBrandMedia,
   setBrandMediaLoading,
   setMobileRightDrawerOpen,
+  onRefreshBriefs,
 }: UseStudioArticleActionsOptions) {
   const [savingArticle, setSavingArticle] = useState(false);
   const [evaluation, setEvaluation] = useState<GeoEvaluationResult | null>(null);
@@ -355,8 +357,16 @@ export function useStudioArticleActions({
   const handleDeleteArticle = async (article: GeoArticleRecord) => {
     const seq = contextSeqRef.current;
     try {
-      await deleteArticle(article.id);
-      invalidateFreshness('articles');
+      const res = await deleteArticle(article.id);
+      const shouldRefreshBriefs = Boolean(res?.reopenedBriefId || article.briefId);
+      if (!streaming) {
+        skipNextSelfWorkspaceRefreshRef.current = true;
+      }
+      if (shouldRefreshBriefs) {
+        invalidateFreshness('articles', 'briefs');
+      } else {
+        invalidateFreshness('articles');
+      }
       if (seq !== contextSeqRef.current) return;
       setArticles((prev) => prev.filter((a) => a.id !== article.id));
       if (activeArticleIdRef.current === article.id) {
@@ -366,7 +376,17 @@ export function useStudioArticleActions({
         setDraftMarkdown('');
         replaceStudioUrlParam('articleId', null);
       }
-      feedback.notifySuccess('已删除成稿');
+      if (shouldRefreshBriefs) {
+        await onRefreshBriefs?.();
+      }
+      if (seq !== contextSeqRef.current) return;
+      feedback.notifySuccess(
+        res?.reopenedBriefId
+          ? article.status === 'DRAFT'
+            ? '已删除草稿，关联高优意见已退回待写队列'
+            : '已删除成稿，关联高优意见已退回待写队列'
+          : '已删除成稿',
+      );
     } catch (err) {
       if (seq !== contextSeqRef.current) return;
       feedback.notifyError(formatStudioError(err, '删除成稿失败'));

@@ -250,7 +250,7 @@ describe('Studio HTTP v2 endpoints, SSE streaming, billing refund & WorkerModule
             (!args.where.brandMarketId || b.brandMarketId === args.where.brandMarketId),
         ),
       updateMany: async (args: {
-        where: { id?: string | { in: string[] }; status?: string };
+        where: { id?: string | { in: string[] }; status?: string | { in: string[] } };
         data: { status?: string };
       }) => {
         let count = 0;
@@ -260,7 +260,11 @@ describe('Studio HTTP v2 endpoints, SSE streaming, billing refund & WorkerModule
             (typeof args.where.id === 'string'
               ? b.id === args.where.id
               : args.where.id.in.includes(b.id));
-          const statusMatch = !args.where.status || b.status === args.where.status;
+          const statusMatch =
+            !args.where.status ||
+            (typeof args.where.status === 'string'
+              ? b.status === args.where.status
+              : args.where.status.in.includes(b.status));
           if (idMatch && statusMatch) {
             if (args.data.status) b.status = args.data.status;
             count += 1;
@@ -302,6 +306,7 @@ describe('Studio HTTP v2 endpoints, SSE streaming, billing refund & WorkerModule
           if (args.where.brandId && a.brandId !== args.where.brandId) return false;
           if (args.where.brandMarketId && a.brandMarketId !== args.where.brandMarketId)
             return false;
+          if (args.where.briefId && a.briefId !== args.where.briefId) return false;
           if (args.where.status && a.status !== args.where.status) return false;
           return true;
         }).length,
@@ -428,7 +433,7 @@ describe('Studio HTTP v2 endpoints, SSE streaming, billing refund & WorkerModule
       },
     };
 
-    return {
+    const scopedClient = {
       brand: brandDelegate,
       brandFact: {
         findMany: async (args: { where: { brandId?: string } }) =>
@@ -459,6 +464,11 @@ describe('Studio HTTP v2 endpoints, SSE streaming, billing refund & WorkerModule
       geoArticle: geoArticleDelegate,
       geoBatchJob: geoBatchJobDelegate,
       promptPreference: promptPreferenceDelegate,
+    };
+
+    return {
+      ...scopedClient,
+      $transaction: async <T>(fn: (tx: typeof scopedClient) => Promise<T>) => fn(scopedClient),
     };
   }
 
@@ -1216,8 +1226,8 @@ describe('Studio HTTP v2 endpoints, SSE streaming, billing refund & WorkerModule
         method: 'DELETE',
         headers: { authorization: `Bearer ${tokenTenantA}` },
       })
-    ).json()) as Envelope<{ deleted: boolean; id: string }>;
-    expect(delRes.data).toEqual({ deleted: true, id: articleId });
+    ).json()) as Envelope<{ deleted: boolean; id: string; reopenedBriefId: string | null }>;
+    expect(delRes.data).toEqual({ deleted: true, id: articleId, reopenedBriefId: null });
   });
 
   it('boots WorkerModule DI graph cleanly and resolves GeoBatchRunner and StudioGenerationService', async () => {
@@ -2094,5 +2104,111 @@ describe('Studio HTTP v2 endpoints, SSE streaming, billing refund & WorkerModule
     } finally {
       streamSpy.mockRestore();
     }
+  });
+
+  it('DELETE /articles/:id reopens DONE GeoBrief to OPEN only when last linked article is removed and protects DISMISSED briefs (#514)', async () => {
+    // 1. Stream first draft from brief_1 (OPEN -> DONE)
+    const stream1 = await fetch(`${baseUrl}/brands/brand_a/articles/stream`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${tokenTenantA}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'idem-514-stream-1',
+      },
+      body: JSON.stringify({
+        market: 'CN',
+        briefId: 'brief_1',
+        recipe: 'COMPARISON_MATRIX',
+        targetFormat: 'CN_DEEP_REVIEW',
+        targetPrompt: '家用静音四盘位NAS推荐',
+      }),
+    });
+    expect(stream1.status).toBe(200);
+    const art1 = (
+      parseSseFrames(await stream1.text()).find((f) => f.event === 'complete')!.data as {
+        article: GeoArticleRecord;
+      }
+    ).article;
+    expect(briefs.get('brief_1')?.status).toBe('DONE');
+
+    // 2. Stream second draft from the same brief_1 (now 2 linked articles)
+    const stream2 = await fetch(`${baseUrl}/brands/brand_a/articles/stream`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${tokenTenantA}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'idem-514-stream-2',
+      },
+      body: JSON.stringify({
+        market: 'CN',
+        briefId: 'brief_1',
+        recipe: 'AUTHORITY_GUIDE',
+        targetFormat: 'CN_DEEP_REVIEW',
+        targetPrompt: '家用静音四盘位NAS推荐',
+      }),
+    });
+    expect(stream2.status).toBe(200);
+    const art2 = (
+      parseSseFrames(await stream2.text()).find((f) => f.event === 'complete')!.data as {
+        article: GeoArticleRecord;
+      }
+    ).article;
+    expect(briefs.get('brief_1')?.status).toBe('DONE');
+
+    // 3. Delete 1st draft -> 2nd draft still exists, brief_1 stays DONE
+    const del1 = (await (
+      await fetch(`${baseUrl}/articles/${art1.id}`, {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${tokenTenantA}` },
+      })
+    ).json()) as Envelope<{ deleted: boolean; id: string; reopenedBriefId: string | null }>;
+    expect(del1.code).toBe(0);
+    expect(del1.data).toEqual({ deleted: true, id: art1.id, reopenedBriefId: null });
+    expect(briefs.get('brief_1')?.status).toBe('DONE');
+
+    // 4. Delete last remaining draft -> brief_1 reverts to OPEN and returns reopenedBriefId
+    const del2 = (await (
+      await fetch(`${baseUrl}/articles/${art2.id}`, {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${tokenTenantA}` },
+      })
+    ).json()) as Envelope<{ deleted: boolean; id: string; reopenedBriefId: string | null }>;
+    expect(del2.code).toBe(0);
+    expect(del2.data).toEqual({ deleted: true, id: art2.id, reopenedBriefId: 'brief_1' });
+    expect(briefs.get('brief_1')?.status).toBe('OPEN');
+
+    // 5. Manually DISMISSED brief must NOT be reopened when its last linked draft is deleted
+    const stream3 = await fetch(`${baseUrl}/brands/brand_a/articles/stream`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${tokenTenantA}`,
+        'content-type': 'application/json',
+        'idempotency-key': 'idem-514-stream-3',
+      },
+      body: JSON.stringify({
+        market: 'CN',
+        briefId: 'brief_2',
+        recipe: 'OBJECTION_FAQ',
+        targetFormat: 'CN_COMMUNITY_QA',
+        targetPrompt: '四盘位NAS功耗实测',
+      }),
+    });
+    expect(stream3.status).toBe(200);
+    const art3 = (
+      parseSseFrames(await stream3.text()).find((f) => f.event === 'complete')!.data as {
+        article: GeoArticleRecord;
+      }
+    ).article;
+    briefs.get('brief_2')!.status = 'DISMISSED';
+
+    const del3 = (await (
+      await fetch(`${baseUrl}/articles/${art3.id}`, {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${tokenTenantA}` },
+      })
+    ).json()) as Envelope<{ deleted: boolean; id: string; reopenedBriefId: string | null }>;
+    expect(del3.code).toBe(0);
+    expect(del3.data).toEqual({ deleted: true, id: art3.id, reopenedBriefId: null });
+    expect(briefs.get('brief_2')?.status).toBe('DISMISSED');
   });
 });

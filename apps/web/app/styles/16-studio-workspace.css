@@ -125,6 +125,40 @@
   margin-top: 4px;
 }
 
+.gm-studio-brief-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gm-studio-brief-tab {
+  appearance: none;
+  border: 0;
+  border-radius: var(--gm-radius-sm);
+  background: transparent;
+  color: var(--gm-fg-3);
+  font-size: var(--gm-fs-xs);
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 2px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.gm-studio-brief-tab:hover {
+  color: var(--gm-fg-1);
+  background: var(--gm-surface-2);
+}
+
+.gm-studio-brief-tab[aria-pressed='true'] {
+  color: var(--gm-fg-1);
+  background: var(--gm-surface-2);
+}
+
 .gm-studio-glossary-trigger {
   display: inline-flex;
   align-items: center;

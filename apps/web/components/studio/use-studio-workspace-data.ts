@@ -130,6 +130,7 @@ export function useStudioWorkspaceData({
   onContextSwitchCleanup,
 }: UseStudioWorkspaceDataOptions) {
   const [briefsLoading, setBriefsLoading] = useState(false);
+  const [briefStatusFilter, setBriefStatusFilter] = useState<'OPEN' | 'DONE'>('OPEN');
   const [selectedBriefIds, setSelectedBriefIds] = useState<string[]>([]);
   const [articlesLoading, setArticlesLoading] = useState(false);
   const [articleStatusFilter, setArticleStatusFilter] = useState<GeoArticleStatus | ''>('');
@@ -142,9 +143,16 @@ export function useStudioWorkspaceData({
 
   const urlHydratedSeqRef = useRef(0);
   const loadCtrlRef = useRef<AbortController | null>(null);
+  const briefsRefreshCtrlRef = useRef<AbortController | null>(null);
   const urlSyncCtrlRef = useRef<AbortController | null>(null);
   const hadActiveBatchRef = useRef(false);
   const lastLoadedBrandIdRef = useRef<string | null>(null);
+  const briefStatusFilterRef = useRef<'OPEN' | 'DONE'>('OPEN');
+  const lastBriefFilterFetchRef = useRef<{
+    contextKey: string;
+    status: 'OPEN' | 'DONE';
+  } | null>(null);
+  const pendingBriefFilterResetRef = useRef(false);
   const articleFiltersRef = useRef<{ status: GeoArticleStatus | ''; tag: string }>({
     status: '',
     tag: '',
@@ -161,6 +169,7 @@ export function useStudioWorkspaceData({
 
   const feedbackRef = useRef(feedback);
   feedbackRef.current = feedback;
+  briefStatusFilterRef.current = briefStatusFilter;
   articleFiltersRef.current = { status: articleStatusFilter, tag: articleTagFilter };
 
   const onContextSwitchResetRef = useRef(onContextSwitchReset);
@@ -185,6 +194,7 @@ export function useStudioWorkspaceData({
 
       const urlParams = readStudioUrlParams();
       const { status: currentStatus, tag: currentTag } = articleFiltersRef.current;
+      const currentBriefStatus = briefStatusFilterRef.current;
       const productLineId = options?.productLineId ?? null;
 
       const factsReq = getBrandFacts(brandId, {
@@ -201,7 +211,11 @@ export function useStudioWorkspaceData({
           fetchBriefs(
             brandId,
             market,
-            { status: 'OPEN', pageSize: 50, ...(productLineId ? { productLineId } : {}) },
+            {
+              status: currentBriefStatus,
+              pageSize: 50,
+              ...(productLineId ? { productLineId } : {}),
+            },
             { signal: ctrl.signal },
           ),
           fetchArticles(
@@ -378,6 +392,8 @@ export function useStudioWorkspaceData({
   // Brand / Market / ContextEpoch Switch Reset + Reload (Anti-Race)
   useEffect(() => {
     loadCtrlRef.current?.abort();
+    briefsRefreshCtrlRef.current?.abort();
+    briefsRefreshCtrlRef.current = null;
     urlSyncCtrlRef.current?.abort();
     urlSyncCtrlRef.current = null;
     setBatchSubmitting(false);
@@ -422,7 +438,13 @@ export function useStudioWorkspaceData({
       }
     }
 
-    // Reset history filters on brand/market switch without triggering a duplicate filter fetch
+    // Reset queue & history filters on brand/market switch without triggering a duplicate filter fetch
+    const hadNonDefaultBriefStatus = briefStatusFilterRef.current !== 'OPEN';
+    briefStatusFilterRef.current = 'OPEN';
+    lastBriefFilterFetchRef.current = { contextKey, status: 'OPEN' };
+    pendingBriefFilterResetRef.current = hadNonDefaultBriefStatus;
+    setBriefStatusFilter('OPEN');
+
     const hadNonEmptyFilters =
       articleFiltersRef.current.status !== '' || articleFiltersRef.current.tag !== '';
     articleFiltersRef.current = { status: '', tag: '' };
@@ -464,6 +486,8 @@ export function useStudioWorkspaceData({
 
     return () => {
       loadCtrlRef.current?.abort();
+      briefsRefreshCtrlRef.current?.abort();
+      briefsRefreshCtrlRef.current = null;
       urlSyncCtrlRef.current?.abort();
       urlSyncCtrlRef.current = null;
       onContextSwitchCleanupRef.current();
@@ -650,6 +674,111 @@ export function useStudioWorkspaceData({
     setArticles,
   ]);
 
+  const refreshBriefs = useCallback(async () => {
+    if (!activeBrandId || !activeBrandMarketId) return;
+    briefsRefreshCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    briefsRefreshCtrlRef.current = ctrl;
+    const seq = contextSeqRef.current;
+    const targetStatus = briefStatusFilterRef.current;
+    setBriefsLoading(true);
+    try {
+      const res = await fetchBriefs(
+        activeBrandId,
+        activeMarket,
+        {
+          status: targetStatus,
+          pageSize: 50,
+          ...(activeProductLineId ? { productLineId: activeProductLineId } : {}),
+        },
+        { signal: ctrl.signal },
+      );
+      if (seq !== contextSeqRef.current || ctrl.signal.aborted) return;
+      setBriefs(res.items);
+    } catch {
+      // Non-blocking refresh
+    } finally {
+      if (briefsRefreshCtrlRef.current === ctrl) {
+        briefsRefreshCtrlRef.current = null;
+      }
+      if (seq === contextSeqRef.current && !ctrl.signal.aborted) {
+        setBriefsLoading(false);
+      }
+    }
+  }, [
+    activeBrandId,
+    activeBrandMarketId,
+    activeMarket,
+    activeProductLineId,
+    contextSeqRef,
+    setBriefs,
+  ]);
+
+  // Refetch briefs ONLY when briefStatusFilter (OPEN / DONE) actually changes (never wipes editor or aborts stream)
+  useEffect(() => {
+    if (!activeBrandId || !activeBrandMarketId) return;
+    const contextKey = `${activeBrandId}::${activeBrandMarketId}::${activeMarket}::${activeProductLineId ?? ''}::${contextEpoch}`;
+    if (pendingBriefFilterResetRef.current) {
+      if (briefStatusFilter === 'OPEN') {
+        pendingBriefFilterResetRef.current = false;
+      }
+      return;
+    }
+    const prev = lastBriefFilterFetchRef.current;
+    if (prev && prev.contextKey === contextKey && prev.status === briefStatusFilter) {
+      return;
+    }
+    lastBriefFilterFetchRef.current = {
+      contextKey,
+      status: briefStatusFilter,
+    };
+
+    setSelectedBriefIds([]);
+    briefsRefreshCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    briefsRefreshCtrlRef.current = ctrl;
+    const seq = contextSeqRef.current;
+    setBriefsLoading(true);
+    void fetchBriefs(
+      activeBrandId,
+      activeMarket,
+      {
+        status: briefStatusFilter,
+        pageSize: 50,
+        ...(activeProductLineId ? { productLineId: activeProductLineId } : {}),
+      },
+      { signal: ctrl.signal },
+    )
+      .then((res) => {
+        if (seq !== contextSeqRef.current || ctrl.signal.aborted) return;
+        setBriefs(res.items);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (briefsRefreshCtrlRef.current === ctrl) {
+          briefsRefreshCtrlRef.current = null;
+        }
+        if (seq === contextSeqRef.current && !ctrl.signal.aborted) {
+          setBriefsLoading(false);
+        }
+      });
+    return () => {
+      ctrl.abort();
+      if (briefsRefreshCtrlRef.current === ctrl) {
+        briefsRefreshCtrlRef.current = null;
+      }
+    };
+  }, [
+    activeBrandId,
+    activeBrandMarketId,
+    activeMarket,
+    activeProductLineId,
+    contextEpoch,
+    contextSeqRef,
+    briefStatusFilter,
+    setBriefs,
+  ]);
+
   // Active batch job polling
   const hasActiveBatchJob = useMemo(
     () => batchJobs.some((j) => j.status === 'QUEUED' || j.status === 'RUNNING'),
@@ -780,6 +909,9 @@ export function useStudioWorkspaceData({
 
   return {
     briefsLoading,
+    briefStatusFilter,
+    setBriefStatusFilter,
+    refreshBriefs,
     selectedBriefIds,
     setSelectedBriefIds,
     articlesLoading,

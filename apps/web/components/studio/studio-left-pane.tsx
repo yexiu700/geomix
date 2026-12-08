@@ -22,12 +22,16 @@ import { useUxFeedback } from '../crud/ux-feedback';
 import { SignalPill, SignalSkeleton } from '../geo/primitives';
 import { CostChip, EmptyState, Explain } from '../ui';
 
+export type StudioBriefStatusFilter = 'OPEN' | 'DONE';
+
 export type StudioLeftPaneProps = {
   collapsed: boolean;
   onToggleCollapse: () => void;
   hideCollapseToggle?: boolean;
   briefs: readonly GeoBriefRecord[];
   briefsLoading: boolean;
+  briefStatusFilter?: StudioBriefStatusFilter;
+  onBriefStatusFilterChange?: (status: StudioBriefStatusFilter) => void;
   activeBriefId: string | null;
   selectedBriefIds: readonly string[];
   onSelectedBriefIdsChange: (next: string[]) => void;
@@ -55,6 +59,8 @@ export function StudioLeftPane({
   hideCollapseToggle = false,
   briefs,
   briefsLoading,
+  briefStatusFilter = 'OPEN',
+  onBriefStatusFilterChange,
   activeBriefId,
   selectedBriefIds,
   onSelectedBriefIdsChange,
@@ -78,14 +84,17 @@ export function StudioLeftPane({
   const feedback = useUxFeedback();
   const [batchMode, setBatchMode] = useState(false);
   const selectedSet = new Set(selectedBriefIds);
-  const openBriefs = briefs.filter((b) => b.status === 'OPEN');
-  const showBatchSelect = batchMode || selectedBriefIds.length > 0;
+  const isDoneView = briefStatusFilter === 'DONE';
+  const visibleBriefs = briefs.filter((b) =>
+    isDoneView ? b.status === 'DONE' : b.status === 'OPEN',
+  );
+  const showBatchSelect = !isDoneView && (batchMode || selectedBriefIds.length > 0);
 
   useEffect(() => {
-    if (openBriefs.length === 0) {
+    if (isDoneView || visibleBriefs.length === 0) {
       setBatchMode(false);
     }
-  }, [openBriefs.length]);
+  }, [isDoneView, visibleBriefs.length]);
 
   const toggleBrief = (briefId: string) => {
     if (selectedSet.has(briefId)) {
@@ -97,7 +106,7 @@ export function StudioLeftPane({
   };
 
   const handleSelectAllOpen = () => {
-    onSelectedBriefIdsChange(openBriefs.slice(0, GEO_BATCH_MAX).map((b) => b.id));
+    onSelectedBriefIdsChange(visibleBriefs.slice(0, GEO_BATCH_MAX).map((b) => b.id));
   };
 
   const handleConfirmDelete = (article: GeoArticleRecord) => {
@@ -232,10 +241,38 @@ export function StudioLeftPane({
           </div>
         ) : null}
 
-        {/* Section 1: Pending GeoBriefs (Checkboxes shown on demand in batchMode per Y21) */}
+        {/* Section 1: Pending / Completed GeoBriefs (Checkboxes shown on demand in batchMode per Y21) */}
         <div className="gm-studio-section-label">
-          <span>待写 ({openBriefs.length})</span>
-          {openBriefs.length > 0 && !readOnly ? (
+          {onBriefStatusFilterChange ? (
+            <div
+              className="gm-studio-brief-tabs"
+              role="group"
+              aria-label="意见队列状态"
+              data-testid="studio-brief-status-tabs"
+            >
+              <button
+                type="button"
+                className="gm-studio-brief-tab"
+                data-testid="studio-brief-tab-OPEN"
+                aria-pressed={!isDoneView}
+                onClick={() => onBriefStatusFilterChange('OPEN')}
+              >
+                待写{!isDoneView ? ` (${visibleBriefs.length})` : ''}
+              </button>
+              <button
+                type="button"
+                className="gm-studio-brief-tab"
+                data-testid="studio-brief-tab-DONE"
+                aria-pressed={isDoneView}
+                onClick={() => onBriefStatusFilterChange('DONE')}
+              >
+                已完成{isDoneView ? ` (${visibleBriefs.length})` : ''}
+              </button>
+            </div>
+          ) : (
+            <span>待写 ({visibleBriefs.length})</span>
+          )}
+          {!isDoneView && visibleBriefs.length > 0 && !readOnly ? (
             <div className="gm-studio-row">
               {!showBatchSelect ? (
                 <Button
@@ -291,16 +328,16 @@ export function StudioLeftPane({
           ) : null}
         </div>
 
-        {briefsLoading && openBriefs.length === 0 ? (
+        {briefsLoading && visibleBriefs.length === 0 ? (
           <SignalSkeleton variant="row" rows={2} />
-        ) : openBriefs.length > 0 ? (
+        ) : visibleBriefs.length > 0 ? (
           <div className="gm-studio-queue-list">
-            {openBriefs.map((brief) => {
+            {visibleBriefs.map((brief) => {
               const checked = selectedSet.has(brief.id);
               const isActive = activeBriefId === brief.id;
               const safeTitle = sanitizeEntityTitleSegment(
                 brief.suggestedTitle || brief.targetPrompt,
-                '待写写作意见',
+                isDoneView ? '已完成写作意见' : '待写写作意见',
               );
               return (
                 <div
@@ -357,8 +394,14 @@ export function StudioLeftPane({
           </div>
         ) : (
           <div className="gm-studio-explain-row gm-studio-item-meta">
-            <span>暂无待写</span>
-            <Explain text="暂无待写意见卡，可直接自由选题生成。" />
+            <span>{isDoneView ? '暂无已完成' : '暂无待写'}</span>
+            <Explain
+              text={
+                isDoneView
+                  ? '暂无已完成意见卡，点击任意已完成意见可回填重跑。'
+                  : '暂无待写意见卡，可直接自由选题生成。'
+              }
+            />
           </div>
         )}
 

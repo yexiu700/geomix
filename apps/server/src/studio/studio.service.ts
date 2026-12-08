@@ -564,16 +564,45 @@ export class StudioService {
     return this.presentSignedGeoArticle(updated, undefined, auth.tenantId);
   }
 
-  async deleteArticle(articleId: string): Promise<{ deleted: boolean; id: string }> {
-    const existing = await this.prisma.scoped.geoArticle.findFirst({
-      where: { id: articleId },
-      select: { id: true },
+  async deleteArticle(
+    articleId: string,
+  ): Promise<{ deleted: boolean; id: string; reopenedBriefId: string | null }> {
+    return this.prisma.scoped.$transaction(async (tx) => {
+      const existing = await tx.geoArticle.findFirst({
+        where: { id: articleId },
+        select: { id: true, briefId: true, status: true },
+      });
+      if (!existing) {
+        throw new ApiError(404, AUTH_ERROR.NOT_FOUND, '文章不存在');
+      }
+      const deleted = await tx.geoArticle.deleteMany({
+        where: { id: existing.id },
+      });
+      if (deleted.count === 0) {
+        throw new ApiError(404, AUTH_ERROR.NOT_FOUND, '文章不存在');
+      }
+
+      let reopenedBriefId: string | null = null;
+      if (existing.briefId) {
+        const remainingCount = await tx.geoArticle.count({
+          where: { briefId: existing.briefId },
+        });
+        if (remainingCount === 0) {
+          const reopened = await tx.geoBrief.updateMany({
+            where: {
+              id: existing.briefId,
+              status: { in: ['DONE', 'WRITING'] },
+            },
+            data: { status: 'OPEN' },
+          });
+          if (reopened.count > 0) {
+            reopenedBriefId = existing.briefId;
+          }
+        }
+      }
+
+      return { deleted: true, id: existing.id, reopenedBriefId };
     });
-    if (!existing) {
-      throw new ApiError(404, AUTH_ERROR.NOT_FOUND, '文章不存在');
-    }
-    await this.prisma.scoped.geoArticle.delete({ where: { id: existing.id } });
-    return { deleted: true, id: existing.id };
   }
 
   /**

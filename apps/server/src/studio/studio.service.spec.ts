@@ -284,4 +284,105 @@ describe('StudioService adversarial guards (B-03, B-06)', () => {
     const postCheck = compliance.scan(splitHtml.replace(/<[^>]+>/g, ''), { market: 'CN' });
     expect(postCheck.geoFlags.filter((f) => f.severity === 'replaced')).toHaveLength(0);
   });
+
+  it('reopens DONE/WRITING GeoBrief to OPEN only when deleting its last linked article and preserves DISMISSED briefs (#514)', async () => {
+    const articles = new Map<string, { id: string; briefId: string | null; status: string }>([
+      ['art_1', { id: 'art_1', briefId: 'brief_1', status: 'DRAFT' }],
+      ['art_2', { id: 'art_2', briefId: 'brief_1', status: 'DRAFT' }],
+      ['art_dismissed', { id: 'art_dismissed', briefId: 'brief_dismissed', status: 'DRAFT' }],
+      ['art_writing', { id: 'art_writing', briefId: 'brief_writing', status: 'DRAFT' }],
+      ['art_free', { id: 'art_free', briefId: null, status: 'DRAFT' }],
+    ]);
+    const briefs = new Map<string, { id: string; status: string }>([
+      ['brief_1', { id: 'brief_1', status: 'DONE' }],
+      ['brief_dismissed', { id: 'brief_dismissed', status: 'DISMISSED' }],
+      ['brief_writing', { id: 'brief_writing', status: 'WRITING' }],
+    ]);
+
+    const tx = {
+      geoArticle: {
+        findFirst: vi.fn(async (args: { where: { id: string } }) => {
+          const row = articles.get(args.where.id);
+          return row ? { ...row } : null;
+        }),
+        deleteMany: vi.fn(async (args: { where: { id: string } }) => {
+          const existed = articles.delete(args.where.id);
+          return { count: existed ? 1 : 0 };
+        }),
+        count: vi.fn(async (args: { where: { briefId: string } }) => {
+          return [...articles.values()].filter((a) => a.briefId === args.where.briefId).length;
+        }),
+      },
+      geoBrief: {
+        updateMany: vi.fn(
+          async (args: {
+            where: { id: string; status?: string | { in: string[] } };
+            data: { status: string };
+          }) => {
+            const brief = briefs.get(args.where.id);
+            if (!brief) return { count: 0 };
+            const statusCond = args.where.status;
+            const matched =
+              !statusCond ||
+              (typeof statusCond === 'string'
+                ? brief.status === statusCond
+                : statusCond.in.includes(brief.status));
+            if (!matched) return { count: 0 };
+            brief.status = args.data.status;
+            return { count: 1 };
+          },
+        ),
+      },
+    };
+
+    const prisma = {
+      scoped: {
+        $transaction: vi.fn(async <T>(fn: (client: typeof tx) => Promise<T>) => fn(tx)),
+      },
+    } as unknown as PrismaService;
+
+    const service = new StudioService(
+      prisma,
+      {} as BrandsService,
+      {} as BillingService,
+      {} as QuotaService,
+      new ComplianceService(),
+      new FreeActionRateLimiter(),
+      {} as StudioGenerationService,
+    );
+
+    // 1. Deleting 1 of 2 linked articles keeps brief DONE and returns reopenedBriefId: null
+    const firstDel = await service.deleteArticle('art_1');
+    expect(firstDel).toEqual({ deleted: true, id: 'art_1', reopenedBriefId: null });
+    expect(briefs.get('brief_1')?.status).toBe('DONE');
+    expect(tx.geoBrief.updateMany).not.toHaveBeenCalled();
+
+    // 2. Deleting the last linked article reopens brief_1 from DONE -> OPEN
+    const secondDel = await service.deleteArticle('art_2');
+    expect(secondDel).toEqual({ deleted: true, id: 'art_2', reopenedBriefId: 'brief_1' });
+    expect(briefs.get('brief_1')?.status).toBe('OPEN');
+
+    // 3. Deleting the last article of a WRITING brief also reopens it to OPEN
+    const writingDel = await service.deleteArticle('art_writing');
+    expect(writingDel).toEqual({
+      deleted: true,
+      id: 'art_writing',
+      reopenedBriefId: 'brief_writing',
+    });
+    expect(briefs.get('brief_writing')?.status).toBe('OPEN');
+
+    // 4. Deleting the last article of a DISMISSED brief must NOT reopen it
+    const dismissedDel = await service.deleteArticle('art_dismissed');
+    expect(dismissedDel).toEqual({ deleted: true, id: 'art_dismissed', reopenedBriefId: null });
+    expect(briefs.get('brief_dismissed')?.status).toBe('DISMISSED');
+
+    // 5. Deleting a free-topic article (briefId: null) skips brief checks cleanly
+    tx.geoArticle.count.mockClear();
+    const freeDel = await service.deleteArticle('art_free');
+    expect(freeDel).toEqual({ deleted: true, id: 'art_free', reopenedBriefId: null });
+    expect(tx.geoArticle.count).not.toHaveBeenCalled();
+
+    // 6. Deleting a missing article throws 404
+    await expect(service.deleteArticle('art_missing')).rejects.toMatchObject({ status: 404 });
+  });
 });

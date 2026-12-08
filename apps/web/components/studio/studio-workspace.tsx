@@ -148,6 +148,7 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
   // Bridge refs populated synchronously after sub-hooks so canvas helpers stay referentially stable
   const resetArticleSubstatesRef = useRef<() => void>(() => {});
   const clearStreamOnCanvasApplyRef = useRef<() => void>(() => {});
+  const refreshBriefsRef = useRef<() => Promise<void>>(async () => {});
 
   const resetActiveArticleContext = useCallback(
     (nextArticleId: string | null) => {
@@ -272,6 +273,7 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
     setBrandMedia,
     setBrandMediaLoading,
     setMobileRightDrawerOpen,
+    onRefreshBriefs: () => refreshBriefsRef.current(),
   });
 
   const humanize = useStudioHumanize({
@@ -376,6 +378,8 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
       clearFocusTimers();
     },
   });
+
+  refreshBriefsRef.current = workspaceData.refreshBriefs;
 
   const handleStartFreeTopic = () => {
     resetActiveArticleContext(null);
@@ -534,6 +538,8 @@ export function StudioWorkspace(slots?: StudioWorkspaceExtensionSlots): JSX.Elem
       onToggleCollapse={viewport.toggleLeftCollapse}
       briefs={briefs}
       briefsLoading={workspaceData.briefsLoading}
+      briefStatusFilter={workspaceData.briefStatusFilter}
+      onBriefStatusFilterChange={workspaceData.setBriefStatusFilter}
       activeBriefId={linkedBrief?.id ?? null}
       selectedBriefIds={workspaceData.selectedBriefIds}
       onSelectedBriefIdsChange={workspaceData.setSelectedBriefIds}

@@ -236,7 +236,9 @@ export function useStudioStream({
               ...prev.filter((a) => a.id !== complete.article.id),
             ]);
             if (linkedBrief) {
-              setBriefs((prev) => prev.filter((b) => b.id !== linkedBrief.id));
+              setBriefs((prev) =>
+                prev.filter((b) => !(b.id === linkedBrief.id && b.status === 'OPEN')),
+              );
               setLinkedBrief(null);
               replaceStudioUrlParam('briefId', null);
             }
