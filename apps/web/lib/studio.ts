@@ -127,8 +127,8 @@ export function updateArticle(
 export function deleteArticle(
   articleId: string,
   options?: StudioClientOptions,
-): Promise<{ deleted: boolean; id: string }> {
-  return authorizedV2Request<{ deleted: boolean; id: string }>(
+): Promise<{ deleted: boolean; id: string; reopenedBriefId?: string | null }> {
+  return authorizedV2Request<{ deleted: boolean; id: string; reopenedBriefId?: string | null }>(
     `/articles/${encodeURIComponent(articleId)}`,
     {
       method: 'DELETE',

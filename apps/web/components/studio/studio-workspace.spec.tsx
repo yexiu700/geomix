@@ -4144,4 +4144,78 @@ describe('StudioWorkspace 3-Pane UI (M4-A #331)', () => {
       );
     });
   });
+
+  it('refreshes OPEN briefs queue immediately when deleting a draft reopens its GeoBrief and supports switching to 已完成 briefs (#514)', async () => {
+    useWorkspaceStore.setState({
+      brandsLoading: false,
+      brandsLoaded: true,
+      brands: [DUAL_BRAND],
+      activeBrandId: DUAL_BRAND.id,
+      activeMarket: 'CN',
+    });
+
+    const doneBrief: GeoBriefRecord = {
+      ...BRIEF_2,
+      id: 'brief_done_1',
+      status: 'DONE',
+      targetPrompt: '已完成高优意见-客厅静音对比',
+      suggestedTitle: '已完成：客厅静音 NAS 功耗横评',
+    };
+
+    let reopened = false;
+    const fetchBriefsSpy = vi
+      .spyOn(briefsApi, 'fetchBriefs')
+      .mockImplementation(async (_brandId, _market, params) => {
+        if (params?.status === 'DONE') {
+          return { items: [doneBrief], total: 1 };
+        }
+        return reopened ? { items: [BRIEF_1], total: 1 } : { items: [], total: 0 };
+      });
+
+    const deleteSpy = vi.spyOn(studioApi, 'deleteArticle').mockImplementation(async (id) => {
+      reopened = true;
+      return { deleted: true, id, reopenedBriefId: BRIEF_1.id };
+    });
+
+    render(
+      <ConsoleProvider value={makeConsoleContext()}>
+        <StudioWorkspace />
+      </ConsoleProvider>,
+    );
+
+    // 1. Initially 0 OPEN briefs (brief_st_1 is DONE because SAMPLE_ARTICLE exists)
+    await screen.findByTestId('studio-article-item-art_st_1');
+    expect(screen.queryByTestId('studio-brief-item-brief_st_1')).toBeNull();
+    expect(fetchBriefsSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Delete the draft linked to brief_st_1 -> backend reopens brief_st_1 -> Studio refreshes 待写 immediately
+    fireEvent.click(screen.getByLabelText('删除文章-星辰存储 DXP4800 静音实测报告'));
+    const delOnOk = mockConfirm.mock.calls.at(-1)?.[0]?.onOk as (() => Promise<void>) | undefined;
+    await act(async () => {
+      await delOnOk?.();
+    });
+
+    expect(deleteSpy).toHaveBeenCalledWith('art_st_1');
+    await screen.findByTestId('studio-brief-item-brief_st_1');
+    expect(mockNotifySuccess).toHaveBeenCalledWith('已删除草稿，关联高优意见已退回待写队列');
+    expect(screen.queryByTestId('studio-article-item-art_st_1')).toBeNull();
+
+    // 3. Switch queue tab to 已完成 (DONE) -> fetches DONE briefs, hides batch button, clicking refills prewrite bar
+    fireEvent.click(screen.getByTestId('studio-brief-tab-DONE'));
+    await screen.findByTestId('studio-brief-item-brief_done_1');
+    expect(fetchBriefsSpy).toHaveBeenLastCalledWith(
+      DUAL_BRAND.id,
+      'CN',
+      expect.objectContaining({ status: 'DONE', pageSize: 50 }),
+      expect.anything(),
+    );
+    expect(screen.queryByTestId('studio-batch-mode-btn')).toBeNull();
+
+    fireEvent.click(
+      within(screen.getByTestId('studio-brief-item-brief_done_1')).getByRole('button'),
+    );
+    expect((screen.getByLabelText('目标问题') as HTMLTextAreaElement).value).toBe(
+      '已完成高优意见-客厅静音对比',
+    );
+  });
 });
