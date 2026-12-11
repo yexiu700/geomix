@@ -2,8 +2,11 @@ import { Inject, Logger, Module, type OnModuleInit } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { BillingModule } from '../billing/billing.module';
 import { BrandsModule } from '../brands/brands.module';
+import { SecretBox } from '../common/secret-box';
 import { AdaptersModule } from '../infra/adapters.module';
 import { PrismaModule } from '../prisma/prisma.module';
+import { ReportsModule } from '../reports/reports.module';
+import { FeishuWebhookService } from './feishu-webhook.service';
 import {
   VISIBILITY_CONFIG,
   readVisibilityConfig,
@@ -21,13 +24,15 @@ import { VisibilityScheduleService } from './visibility-schedule.service';
 import { VisibilityService } from './visibility.service';
 
 @Module({
-  imports: [PrismaModule, AuthModule, BillingModule, AdaptersModule, BrandsModule],
+  imports: [PrismaModule, AuthModule, BillingModule, AdaptersModule, BrandsModule, ReportsModule],
   controllers: [VisibilityController],
   providers: [
     {
       provide: VISIBILITY_CONFIG,
       useFactory: () => readVisibilityConfig(process.env),
     },
+    SecretBox,
+    FeishuWebhookService,
     VisibilityCollectorService,
     VisibilityEngineHealthService,
     VisibilityJudgeService,
@@ -44,6 +49,7 @@ import { VisibilityService } from './visibility.service';
   ],
   exports: [
     VISIBILITY_CONFIG,
+    FeishuWebhookService,
     VisibilityCollectorService,
     VisibilityEngineHealthService,
     VisibilityJudgeService,

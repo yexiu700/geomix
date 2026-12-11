@@ -6,6 +6,7 @@ import { UxFeedbackProvider } from '../crud/ux-feedback';
 import { VisibilityScheduleDrawer } from './visibility-schedule-drawer';
 
 const mockUpdateSchedule = vi.fn();
+const mockTestWebhook = vi.fn();
 
 vi.mock('../../lib/visibility', async () => {
   const actual =
@@ -13,12 +14,14 @@ vi.mock('../../lib/visibility', async () => {
   return {
     ...actual,
     updateVisibilitySchedule: (...args: unknown[]) => mockUpdateSchedule(...args),
+    testVisibilityScheduleWebhook: (...args: unknown[]) => mockTestWebhook(...args),
   };
 });
 
 afterEach(() => {
   cleanup();
   mockUpdateSchedule.mockReset();
+  mockTestWebhook.mockReset();
 });
 
 const DEFAULT_SCHEDULE: VisibilityScheduleRecord = {
@@ -40,6 +43,17 @@ const DEFAULT_SCHEDULE: VisibilityScheduleRecord = {
   lastStatus: null,
   lastSkipReason: null,
   consecutiveSkips: 0,
+  autoReportEnabled: false,
+  reportTitlePrefix: null,
+  feishuWebhookConfigured: false,
+  feishuWebhookMasked: null,
+  feishuSecretConfigured: false,
+  lastReportBatchId: null,
+  lastReportId: null,
+  lastReportPushStatus: null,
+  lastReportPushError: null,
+  lastReportPushedAt: null,
+  lastReportShareUrl: null,
   updatedAt: null,
 };
 
@@ -85,11 +99,8 @@ describe('VisibilityScheduleDrawer', () => {
       </UxFeedbackProvider>,
     );
 
-    const toggle = screen.getByTestId('visibility-schedule-enabled-switch');
-    fireEvent.click(toggle);
-
-    const saveBtn = screen.getByTestId('visibility-schedule-save-btn');
-    fireEvent.click(saveBtn);
+    fireEvent.click(screen.getByTestId('visibility-schedule-enabled-switch'));
+    fireEvent.click(screen.getByTestId('visibility-schedule-save-btn'));
 
     await waitFor(() => {
       expect(mockUpdateSchedule).toHaveBeenCalledWith('brand_1', 'GLOBAL', {
@@ -101,6 +112,8 @@ describe('VisibilityScheduleDrawer', () => {
         timezone: 'Asia/Shanghai',
         productLineIds: [],
         engines: [],
+        autoReportEnabled: false,
+        reportTitlePrefix: null,
       });
     });
 
@@ -108,7 +121,13 @@ describe('VisibilityScheduleDrawer', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('displays nextRunAt, lastStatus, skipReason, and consecutive skip alert when >= 2', () => {
+  it('displays nextRunAt, lastStatus, skipReason, consecutive skip alert, and Feishu report push status/link', async () => {
+    mockTestWebhook.mockResolvedValueOnce({
+      ok: true,
+      errorCode: 0,
+      message: '飞书推送成功',
+    });
+
     const skippingSchedule: VisibilityScheduleRecord = {
       ...DEFAULT_SCHEDULE,
       id: 'sch_2',
@@ -119,7 +138,15 @@ describe('VisibilityScheduleDrawer', () => {
       lastStatus: 'SKIPPED_INSUFFICIENT_POINTS',
       lastSkipReason: 'Alpha Line：预计需 12 点，当前可用 2 点',
       consecutiveSkips: 2,
-      updatedAt: '2026-12-11T04:01:00.000Z',
+      autoReportEnabled: true,
+      reportTitlePrefix: 'ARZOPA 海外 GEO 观测',
+      feishuWebhookConfigured: true,
+      feishuWebhookMasked: 'https://open.feishu.cn/open-apis/bot/v2/hook/****2517',
+      feishuSecretConfigured: true,
+      lastReportPushStatus: 'SENT',
+      lastReportPushedAt: '2026-12-11T04:10:00.000Z',
+      lastReportShareUrl: 'https://app.geomix.example/share/reports/tok_123',
+      updatedAt: '2026-12-11T04:10:00.000Z',
     };
 
     render(
@@ -145,5 +172,19 @@ describe('VisibilityScheduleDrawer', () => {
       '预计需 12 点',
     );
     expect(screen.getByTestId('visibility-schedule-skip-alert').textContent).toContain('连续跳过');
+    expect(screen.getByTestId('visibility-schedule-report-status').textContent).toContain('已推送');
+    expect(screen.getByTestId('visibility-schedule-report-link').getAttribute('href')).toBe(
+      'https://app.geomix.example/share/reports/tok_123',
+    );
+
+    fireEvent.click(screen.getByTestId('visibility-schedule-test-webhook-btn'));
+    await waitFor(() => {
+      expect(mockTestWebhook).toHaveBeenCalledWith('brand_1', 'GLOBAL', {
+        reportTitlePrefix: 'ARZOPA 海外 GEO 观测',
+      });
+    });
+    expect(screen.getByTestId('visibility-schedule-test-result').textContent).toContain(
+      '飞书推送成功',
+    );
   });
 });

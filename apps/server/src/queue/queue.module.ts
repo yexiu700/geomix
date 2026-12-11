@@ -13,6 +13,7 @@ import {
 } from '../brands/brand-media-tag.runner';
 import { BrandsService } from '../brands/brands.service';
 import { BriefsAutoGeneratorService } from '../briefs/briefs-auto-generator.service';
+import { FreeActionRateLimiter } from '../common/free-action-rate-limiter';
 import { SecretBox } from '../common/secret-box';
 import { ConnectionsService } from '../distribution/connections.service';
 import {
@@ -42,10 +43,13 @@ import {
   VariantJobRunner,
 } from '../distribution/variant-job.runner';
 import { AdaptersModule } from '../infra/adapters.module';
+import { RoiReportHtmlRenderer } from '../reports/roi-report-html.renderer';
+import { RoiReportsService } from '../reports/roi-reports.service';
 import { GEO_BATCH_ENQUEUER, GEO_BATCH_HANDLER, GeoBatchRunner } from '../studio/geo-batch.runner';
 import { GeoDeliveryService } from '../studio/geo-delivery.service';
 import { RetestMetricsHookService } from '../studio/retest-metrics-hook.service';
 import { StudioGenerationService } from '../studio/studio-generation.service';
+import { FeishuWebhookService } from '../visibility/feishu-webhook.service';
 import { VISIBILITY_CONFIG, readVisibilityConfig } from '../visibility/visibility.config';
 import { VisibilityAnalyticsService } from '../visibility/visibility-analytics.service';
 import { VisibilityCollectorService } from '../visibility/visibility-collector.service';
@@ -140,6 +144,10 @@ export class QueueModule {
         VisibilityEngineHealthService,
         VisibilityJudgeService,
         VisibilityRunLifecycleService,
+        FreeActionRateLimiter,
+        RoiReportHtmlRenderer,
+        RoiReportsService,
+        FeishuWebhookService,
         VisibilityScheduleService,
         VisibilityAnalyticsService,
         VisibilityService,

@@ -882,3 +882,36 @@
   justify-content: flex-end;
   gap: 8px;
 }
+
+.gm-vis-schedule-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gm-vis-schedule-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gm-vis-schedule-test-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.gm-vis-schedule-test-msg {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.gm-vis-schedule-test-msg--ok {
+  color: var(--gm-success);
+}
+
+.gm-vis-schedule-test-msg--err {
+  color: var(--gm-danger);
+}

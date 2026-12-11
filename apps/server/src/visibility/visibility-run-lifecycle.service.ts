@@ -88,6 +88,7 @@ export type LoadedRunRow = Prisma.VisibilityRunGetPayload<{
 export type VisibilityRunCreateWithSamplingInput = ParsedVisibilityRunV2CreateInput & {
   sampleCount?: 1 | 3;
   enqueueDelayMs?: number;
+  scheduleBatchId?: string | null;
 };
 
 @Injectable()
@@ -558,6 +559,7 @@ export class VisibilityRunLifecycleService {
             prompts: promptList,
             triggerType,
             retestArticleId,
+            scheduleBatchId: input.scheduleBatchId ?? null,
             totalChecks,
             doneCount: 0,
             failCount: 0,

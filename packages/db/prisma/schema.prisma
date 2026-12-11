@@ -687,6 +687,7 @@ model VisibilityRun {
   prompts           String[]              @default([])
   triggerType       VisibilityTriggerType @default(MANUAL)
   retestArticleId   String?
+  scheduleBatchId   String?
   briefsGeneratedAt DateTime?
   totalChecks       Int
   doneCount         Int                   @default(0)
@@ -706,6 +707,7 @@ model VisibilityRun {
   @@index([tenantId, brandMarketId, createdAt])
   @@index([tenantId, brandMarketId, productLineId, createdAt])
   @@index([tenantId, brandId, createdAt])
+  @@index([tenantId, scheduleBatchId])
   @@index([retestArticleId])
 }
 
@@ -1181,12 +1183,22 @@ model VisibilitySchedule {
   productLineIds   String[]                  @default([])
   engines          String[]                  @default([])
   nextRunAt        DateTime?
-  lastTriggeredAt  DateTime?
-  lastStatus       String?
-  lastSkipReason   String?
-  consecutiveSkips Int                       @default(0)
-  createdAt        DateTime                  @default(now())
-  updatedAt        DateTime                  @updatedAt
+  lastTriggeredAt      DateTime?
+  lastStatus           String?
+  lastSkipReason       String?
+  consecutiveSkips     Int                       @default(0)
+  autoReportEnabled    Boolean                   @default(false)
+  reportTitlePrefix    String?
+  feishuWebhookEnc     String?
+  feishuSecretEnc      String?
+  lastReportBatchId    String?
+  lastReportId         String?
+  lastReportPushStatus String?
+  lastReportPushError  String?
+  lastReportPushedAt   DateTime?
+  lastReportShareUrl   String?
+  createdAt            DateTime                  @default(now())
+  updatedAt            DateTime                  @updatedAt
 
   @@unique([brandId, brandMarketId])
   @@index([enabled, nextRunAt])

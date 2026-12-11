@@ -2,35 +2,56 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   API_ERROR,
   AUTH_ERROR,
+  DEFAULT_ROI_REPORT_SHARE_TTL_DAYS,
   VISIBILITY_ENGINE_LABELS,
   VISIBILITY_SCHEDULE_DEFAULTS,
   VISIBILITY_SCHEDULE_DRIFT_WINDOW_MS,
   VISIBILITY_SCHEDULE_RECENT_RUN_WINDOW_MS,
+  VISIBILITY_SCHEDULE_REPORT_WAIT_TIMEOUT_MS,
+  buildVisibilityScheduleBatchId,
   buildVisibilityScheduleIdempotencyKey,
   computeNextRunAfterExecution,
   computeNextVisibilityScheduleRunAt,
   findDisallowedMarketEngines,
   findRetiredVisibilityEngines,
   formatVisibilitySchedulePeriodKey,
+  isAllowedFeishuWebhookUrl,
+  maskFeishuWebhookUrl,
   readProductLineMarketSeedPrompts,
+  toShanghaiDateKey,
   type GeoMarket,
+  type ParsedVisibilityScheduleTestWebhookInput,
   type ParsedVisibilityScheduleUpsertInput,
   type VisibilityEngineKey,
   type VisibilityScheduleCadence,
   type VisibilityScheduleRecord,
   type VisibilityScheduleStatus,
+  type VisibilityScheduleTestWebhookResponse,
 } from '@geomix/shared';
 import { BillingService } from '../billing/billing.service';
 import { BrandsService } from '../brands/brands.service';
 import { ApiError } from '../common/api-error';
+import { FreeActionRateLimiter } from '../common/free-action-rate-limiter';
+import { SecretBox, SecretBoxError, type EncryptedEnvelope } from '../common/secret-box';
 import { PrismaService } from '../prisma/prisma.service';
+import { RoiReportsService } from '../reports/roi-reports.service';
 import { currentTenantId, runInTenant } from '../tenant/tenant-context';
+import {
+  FeishuWebhookService,
+  buildFeishuTestCard,
+  buildFeishuWeeklyReportCard,
+  resolveFeishuCardTitlePrefix,
+} from './feishu-webhook.service';
 import { VISIBILITY_CONFIG, type VisibilityConfig } from './visibility.config';
 import { VisibilityEngineHealthService } from './visibility-engine-health.service';
 import { VisibilityRunLifecycleService } from './visibility-run-lifecycle.service';
 
 const SWEEP_BATCH_LIMIT = 50;
 const STAGGER_ENQUEUE_STEP_MS = 30_000;
+const TEST_WEBHOOK_RATE_LIMIT = { max: 10, windowMs: 60_000 };
+const TERMINAL_RUN_STATUSES = new Set(['COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED']);
+const SUCCEEDED_RUN_STATUSES = new Set(['COMPLETED', 'PARTIAL']);
+const SIX_DAYS_MS = 6 * 86_400_000;
 
 export type VisibilityScheduleSweepReport = {
   scanned: number;
@@ -43,6 +64,15 @@ export type VisibilityScheduleSweepReport = {
   skippedNoPrompts: number;
   skippedRecentRun: number;
   skippedInsufficientPoints: number;
+  failed: number;
+};
+
+export type VisibilityScheduleReportSweepReport = {
+  scanned: number;
+  claimed: number;
+  sent: number;
+  skippedWaiting: number;
+  skippedAllFailed: number;
   failed: number;
 };
 
@@ -63,6 +93,16 @@ type ScheduleRowLike = {
   lastStatus: string | null;
   lastSkipReason: string | null;
   consecutiveSkips: number;
+  autoReportEnabled?: boolean;
+  reportTitlePrefix?: string | null;
+  feishuWebhookEnc?: string | null;
+  feishuSecretEnc?: string | null;
+  lastReportBatchId?: string | null;
+  lastReportId?: string | null;
+  lastReportPushStatus?: string | null;
+  lastReportPushError?: string | null;
+  lastReportPushedAt?: Date | null;
+  lastReportShareUrl?: string | null;
   updatedAt: Date;
 };
 
@@ -94,7 +134,43 @@ export class VisibilityScheduleService {
     @Optional()
     @Inject(VisibilityRunLifecycleService)
     private readonly runLifecycle?: VisibilityRunLifecycleService,
+    @Optional()
+    @Inject(SecretBox)
+    private readonly secretBox?: SecretBox,
+    @Optional()
+    @Inject(FeishuWebhookService)
+    private readonly feishuWebhook?: FeishuWebhookService,
+    @Optional()
+    @Inject(RoiReportsService)
+    private readonly roiReports?: RoiReportsService,
+    @Optional()
+    @Inject(FreeActionRateLimiter)
+    private readonly rateLimiter?: FreeActionRateLimiter,
   ) {}
+
+  private encryptSecretString(plaintext: string): string {
+    const box = this.secretBox ?? new SecretBox();
+    try {
+      return JSON.stringify(box.encryptJson({ v: plaintext }));
+    } catch (err) {
+      if (err instanceof SecretBoxError) {
+        throw new ApiError(500, 50001, err.message);
+      }
+      throw new ApiError(500, 50001, '凭据加密失败');
+    }
+  }
+
+  private decryptSecretString(raw: string | null | undefined): string | null {
+    if (!raw?.trim()) return null;
+    const box = this.secretBox ?? new SecretBox();
+    try {
+      const envelope = JSON.parse(raw) as EncryptedEnvelope;
+      const decoded = box.decryptJson<{ v?: unknown }>(envelope);
+      return typeof decoded?.v === 'string' && decoded.v.trim() ? decoded.v.trim() : null;
+    } catch {
+      return null;
+    }
+  }
 
   private presentRecord(
     brandId: string,
@@ -122,9 +198,30 @@ export class VisibilityScheduleService {
         lastStatus: null,
         lastSkipReason: null,
         consecutiveSkips: 0,
+        autoReportEnabled: false,
+        reportTitlePrefix: null,
+        feishuWebhookConfigured: false,
+        feishuWebhookMasked: null,
+        feishuSecretConfigured: false,
+        lastReportBatchId: null,
+        lastReportId: null,
+        lastReportPushStatus: null,
+        lastReportPushError: null,
+        lastReportPushedAt: null,
+        lastReportShareUrl: null,
         updatedAt: null,
       };
     }
+
+    const webhookConfigured = Boolean(row.feishuWebhookEnc?.trim());
+    let webhookMasked: string | null = null;
+    if (webhookConfigured) {
+      const decrypted = this.decryptSecretString(row.feishuWebhookEnc);
+      webhookMasked = decrypted
+        ? maskFeishuWebhookUrl(decrypted)
+        : 'https://open.feishu.cn/open-apis/bot/v2/hook/****';
+    }
+
     return {
       id: row.id,
       configured: true,
@@ -144,6 +241,17 @@ export class VisibilityScheduleService {
       lastStatus: row.lastStatus,
       lastSkipReason: row.lastSkipReason,
       consecutiveSkips: row.consecutiveSkips,
+      autoReportEnabled: Boolean(row.autoReportEnabled),
+      reportTitlePrefix: row.reportTitlePrefix ?? null,
+      feishuWebhookConfigured: webhookConfigured,
+      feishuWebhookMasked: webhookMasked,
+      feishuSecretConfigured: Boolean(row.feishuSecretEnc?.trim()),
+      lastReportBatchId: row.lastReportBatchId ?? null,
+      lastReportId: row.lastReportId ?? null,
+      lastReportPushStatus: row.lastReportPushStatus ?? null,
+      lastReportPushError: row.lastReportPushError ?? null,
+      lastReportPushedAt: row.lastReportPushedAt ? row.lastReportPushedAt.toISOString() : null,
+      lastReportShareUrl: row.lastReportShareUrl ?? null,
       updatedAt: row.updatedAt.toISOString(),
     };
   }
@@ -205,6 +313,46 @@ export class VisibilityScheduleService {
       }
     }
 
+    const existing = (await this.prisma.scoped.visibilitySchedule.findFirst({
+      where: { brandId: brand.id, brandMarketId: brandMarket.id },
+    })) as ScheduleRowLike | null;
+
+    let nextWebhookEnc: string | null = existing?.feishuWebhookEnc ?? null;
+    if (input.clearFeishuWebhook) {
+      nextWebhookEnc = null;
+    } else if (input.feishuWebhookUrl && input.feishuWebhookUrl.trim()) {
+      const trimmedUrl = input.feishuWebhookUrl.trim();
+      if (!isAllowedFeishuWebhookUrl(trimmedUrl)) {
+        throw new ApiError(
+          400,
+          API_ERROR.BAD_REQUEST,
+          '飞书 Webhook URL 仅支持 https://open.feishu.cn/open-apis/bot/v2/hook/... 或 open.larksuite.com',
+        );
+      }
+      nextWebhookEnc = this.encryptSecretString(trimmedUrl);
+    }
+
+    let nextSecretEnc: string | null = existing?.feishuSecretEnc ?? null;
+    if (input.clearFeishuSecret) {
+      nextSecretEnc = null;
+    } else if (input.feishuSecret && input.feishuSecret.trim()) {
+      nextSecretEnc = this.encryptSecretString(input.feishuSecret.trim());
+    }
+
+    const autoReportEnabled = Boolean(input.autoReportEnabled);
+    if (autoReportEnabled && !nextWebhookEnc) {
+      throw new ApiError(
+        400,
+        API_ERROR.BAD_REQUEST,
+        '开启自动推送飞书周报前，请先配置有效的飞书 Webhook URL',
+      );
+    }
+
+    const reportTitlePrefix =
+      input.reportTitlePrefix === undefined
+        ? (existing?.reportTitlePrefix ?? null)
+        : input.reportTitlePrefix?.trim() || null;
+
     const nextRunAt = input.enabled
       ? computeNextVisibilityScheduleRunAt(
           {
@@ -217,10 +365,6 @@ export class VisibilityScheduleService {
           now,
         )
       : null;
-
-    const existing = await this.prisma.scoped.visibilitySchedule.findFirst({
-      where: { brandId: brand.id, brandMarketId: brandMarket.id },
-    });
 
     let saved: ScheduleRowLike;
     if (existing) {
@@ -237,6 +381,10 @@ export class VisibilityScheduleService {
           productLineIds,
           engines,
           nextRunAt,
+          autoReportEnabled,
+          reportTitlePrefix,
+          feishuWebhookEnc: nextWebhookEnc,
+          feishuSecretEnc: nextSecretEnc,
           ...(shouldResetSkips ? { consecutiveSkips: 0 } : {}),
         },
       })) as ScheduleRowLike;
@@ -259,11 +407,67 @@ export class VisibilityScheduleService {
           productLineIds,
           engines,
           nextRunAt,
+          autoReportEnabled,
+          reportTitlePrefix,
+          feishuWebhookEnc: nextWebhookEnc,
+          feishuSecretEnc: nextSecretEnc,
         },
       })) as ScheduleRowLike;
     }
 
     return this.presentRecord(brand.id, brandMarket.id, effectiveMarket, saved);
+  }
+
+  async testWebhook(
+    brandId: string,
+    input: ParsedVisibilityScheduleTestWebhookInput,
+    market?: GeoMarket,
+  ): Promise<VisibilityScheduleTestWebhookResponse> {
+    const tenantId = currentTenantId();
+    if (!tenantId || tenantId === 'system') {
+      throw new ApiError(401, AUTH_ERROR.UNAUTHORIZED, '未登录或会话已失效');
+    }
+    this.rateLimiter?.assertAllowed('feishu_webhook_test', tenantId, TEST_WEBHOOK_RATE_LIMIT);
+
+    const { brand, market: brandMarket } = await this.brands.resolveBrandMarket(brandId, market);
+    const effectiveMarket: GeoMarket = brandMarket.market === 'GLOBAL' ? 'GLOBAL' : 'CN';
+
+    const existing = (await this.prisma.scoped.visibilitySchedule.findFirst({
+      where: { brandId: brand.id, brandMarketId: brandMarket.id },
+    })) as ScheduleRowLike | null;
+
+    const candidateUrl =
+      input.feishuWebhookUrl?.trim() || this.decryptSecretString(existing?.feishuWebhookEnc);
+    if (!candidateUrl) {
+      throw new ApiError(400, API_ERROR.BAD_REQUEST, '请先输入或保存飞书 Webhook URL 再发送测试');
+    }
+    if (!isAllowedFeishuWebhookUrl(candidateUrl)) {
+      throw new ApiError(
+        400,
+        API_ERROR.BAD_REQUEST,
+        '飞书 Webhook URL 仅支持 https://open.feishu.cn/open-apis/bot/v2/hook/... 或 open.larksuite.com',
+      );
+    }
+
+    const candidateSecret =
+      input.feishuSecret?.trim() || this.decryptSecretString(existing?.feishuSecretEnc);
+
+    const brandLabel = brandMarket.localBrandName?.trim() || brand.name;
+    const titlePrefix = input.reportTitlePrefix?.trim() || existing?.reportTitlePrefix || null;
+    const card = buildFeishuTestCard({
+      brandName: brandLabel,
+      market: effectiveMarket,
+      titlePrefix,
+      shareUrl: existing?.lastReportShareUrl ?? null,
+    });
+
+    const sender = this.feishuWebhook ?? new FeishuWebhookService();
+    return sender.sendCard({
+      webhookUrl: candidateUrl,
+      secret: candidateSecret,
+      card,
+      maxAttempts: 1,
+    });
   }
 
   async runDueSweep(now: Date = new Date()): Promise<VisibilityScheduleSweepReport> {
@@ -439,6 +643,7 @@ export class VisibilityScheduleService {
             timing.cadence,
             timing.timezone,
           );
+          const scheduleBatchId = buildVisibilityScheduleBatchId(schedule.id, periodKey);
           const recentSince = new Date(now.getTime() - VISIBILITY_SCHEDULE_RECENT_RUN_WINDOW_MS);
           const unitPrice = await this.billing.unitPrice('visibility_check');
 
@@ -496,6 +701,7 @@ export class VisibilityScheduleService {
                   prompts: target.prompts,
                   triggerType: 'SCHEDULED',
                   enqueueDelayMs,
+                  scheduleBatchId,
                 },
                 idempotencyKey,
                 'system:visibility-schedule',
@@ -549,6 +755,232 @@ export class VisibilityScheduleService {
           const msg = err instanceof Error ? err.message : '定时观测执行异常';
           this.logger.warn(`visibility-schedule-sweep failed for schedule=${schedule.id}: ${msg}`);
           await this.recordSkip(schedule.id, 'FAILED', msg.slice(0, 300), now, true);
+        }
+      });
+    }
+
+    return report;
+  }
+
+  /**
+   * 定时观测批次完结巡检：
+   * 同一 scheduleBatchId 下所有产品线进入终态（或超过 45 分钟等待上限）后，
+   * 只要 ≥ 1 条成功即自动生成近 7 天周报 + 公开分享链接并推送飞书群；全失败则跳过不发空周报。
+   */
+  async runReportSweep(now: Date = new Date()): Promise<VisibilityScheduleReportSweepReport> {
+    const report: VisibilityScheduleReportSweepReport = {
+      scanned: 0,
+      claimed: 0,
+      sent: 0,
+      skippedWaiting: 0,
+      skippedAllFailed: 0,
+      failed: 0,
+    };
+
+    if (!this.config.featureEnabled || !this.roiReports) {
+      return report;
+    }
+
+    const candidates = await this.prisma.base.visibilitySchedule.findMany({
+      where: {
+        autoReportEnabled: true,
+        feishuWebhookEnc: { not: null },
+      },
+      include: {
+        brand: { select: { name: true } },
+        brandMarket: {
+          select: {
+            id: true,
+            market: true,
+            localBrandName: true,
+          },
+        },
+      },
+      take: SWEEP_BATCH_LIMIT,
+    });
+
+    report.scanned = candidates.length;
+
+    for (const schedule of candidates) {
+      await runInTenant(schedule.tenantId, async () => {
+        const latestScheduledRun = await this.prisma.scoped.visibilityRun.findFirst({
+          where: {
+            brandId: schedule.brandId,
+            brandMarketId: schedule.brandMarketId,
+            triggerType: 'SCHEDULED',
+            scheduleBatchId: { not: null },
+          },
+          orderBy: { createdAt: 'desc' },
+          select: { scheduleBatchId: true },
+        });
+
+        const batchId = latestScheduledRun?.scheduleBatchId;
+        if (!batchId || batchId === schedule.lastReportBatchId) {
+          return;
+        }
+
+        const batchRuns = await this.prisma.scoped.visibilityRun.findMany({
+          where: {
+            brandId: schedule.brandId,
+            brandMarketId: schedule.brandMarketId,
+            scheduleBatchId: batchId,
+          },
+          include: {
+            productLine: { select: { name: true } },
+          },
+          orderBy: { createdAt: 'asc' },
+        });
+
+        if (batchRuns.length === 0) {
+          return;
+        }
+
+        const allTerminal = batchRuns.every((run) => TERMINAL_RUN_STATUSES.has(run.status));
+        const earliestCreatedAt = batchRuns[0]!.createdAt.getTime();
+        const timedOut =
+          now.getTime() - earliestCreatedAt >= VISIBILITY_SCHEDULE_REPORT_WAIT_TIMEOUT_MS;
+
+        if (!allTerminal && !timedOut) {
+          report.skippedWaiting += 1;
+          return;
+        }
+
+        // 原子占位：按 lastReportBatchId != batchId 保证同一批次最多出 1 份周报、推 1 次飞书
+        const claimed = await this.prisma.scoped.visibilitySchedule.updateMany({
+          where: {
+            id: schedule.id,
+            OR: [{ lastReportBatchId: null }, { lastReportBatchId: { not: batchId } }],
+          },
+          data: {
+            lastReportBatchId: batchId,
+            updatedAt: now,
+          },
+        });
+        if (claimed.count !== 1) {
+          return;
+        }
+        report.claimed += 1;
+
+        const succeededRuns = batchRuns.filter((run) => SUCCEEDED_RUN_STATUSES.has(run.status));
+        const failedRuns = batchRuns.filter((run) => !SUCCEEDED_RUN_STATUSES.has(run.status));
+
+        if (succeededRuns.length === 0) {
+          await this.prisma.scoped.visibilitySchedule.updateMany({
+            where: { id: schedule.id },
+            data: {
+              lastReportPushStatus: 'SKIPPED_ALL_FAILED',
+              lastReportPushError: '本批次所有产品线观测均失败或已取消，未生成空周报',
+              lastReportPushedAt: now,
+              updatedAt: now,
+            },
+          });
+          report.skippedAllFailed += 1;
+          return;
+        }
+
+        const webhookUrl = this.decryptSecretString(schedule.feishuWebhookEnc);
+        if (!webhookUrl) {
+          await this.prisma.scoped.visibilitySchedule.updateMany({
+            where: { id: schedule.id },
+            data: {
+              lastReportPushStatus: 'SKIPPED_NO_WEBHOOK',
+              lastReportPushError: '飞书 Webhook 配置缺失或解密失败',
+              lastReportPushedAt: now,
+              updatedAt: now,
+            },
+          });
+          report.failed += 1;
+          return;
+        }
+        const secret = this.decryptSecretString(schedule.feishuSecretEnc);
+
+        try {
+          const market: GeoMarket = schedule.brandMarket.market === 'GLOBAL' ? 'GLOBAL' : 'CN';
+          const brandName = schedule.brandMarket.localBrandName?.trim() || schedule.brand.name;
+          const periodEndDate = now;
+          const periodStartDate = new Date(now.getTime() - SIX_DAYS_MS);
+          const periodStart = toShanghaiDateKey(periodStartDate);
+          const periodEnd = toShanghaiDateKey(periodEndDate);
+          const titlePrefix = resolveFeishuCardTitlePrefix(
+            brandName,
+            market,
+            schedule.reportTitlePrefix,
+          );
+          const reportTitle = `${titlePrefix}（${periodStart} ~ ${periodEnd}）`.slice(0, 120);
+
+          const createdReport = await this.roiReports!.createReport(
+            schedule.brandId,
+            {
+              market,
+              periodStart,
+              periodEnd,
+              locale: 'zh-CN',
+              title: reportTitle,
+            },
+            { tenantId: schedule.tenantId },
+            market,
+          );
+
+          const share = await this.roiReports!.createShareLink(
+            createdReport.id,
+            { ttlDays: DEFAULT_ROI_REPORT_SHARE_TTL_DAYS },
+            { tenantId: schedule.tenantId },
+          );
+
+          const failedProductLines = failedRuns.map(
+            (run) => run.productLine?.name?.trim() || run.name,
+          );
+          const card = buildFeishuWeeklyReportCard({
+            brandName,
+            market,
+            titlePrefix: schedule.reportTitlePrefix,
+            periodStart: periodStartDate,
+            periodEnd: periodEndDate,
+            summary: createdReport.summary,
+            shareUrl: share.shareUrl,
+            failedProductLines,
+          });
+
+          const sender = this.feishuWebhook ?? new FeishuWebhookService();
+          const sendRes = await sender.sendCard({
+            webhookUrl,
+            secret,
+            card,
+            maxAttempts: 3,
+          });
+
+          await this.prisma.scoped.visibilitySchedule.updateMany({
+            where: { id: schedule.id },
+            data: {
+              lastReportId: createdReport.id,
+              lastReportShareUrl: share.shareUrl,
+              lastReportPushStatus: sendRes.ok ? 'SENT' : 'FAILED',
+              lastReportPushError: sendRes.ok ? null : sendRes.message.slice(0, 300),
+              lastReportPushedAt: now,
+              updatedAt: now,
+            },
+          });
+
+          if (sendRes.ok) {
+            report.sent += 1;
+          } else {
+            report.failed += 1;
+          }
+        } catch (err) {
+          report.failed += 1;
+          const msg = err instanceof Error ? err.message : '自动周报生成或推送失败';
+          this.logger.warn(
+            `visibility-schedule-report-sweep failed for schedule=${schedule.id} batch=${batchId}: ${msg}`,
+          );
+          await this.prisma.scoped.visibilitySchedule.updateMany({
+            where: { id: schedule.id },
+            data: {
+              lastReportPushStatus: 'FAILED',
+              lastReportPushError: msg.slice(0, 300),
+              lastReportPushedAt: now,
+              updatedAt: now,
+            },
+          });
         }
       });
     }

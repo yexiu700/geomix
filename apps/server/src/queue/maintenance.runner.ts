@@ -89,6 +89,13 @@ export class MaintenanceRunner {
       const res = await this.visibilitySchedule.runDueSweep();
       return `visibility-schedule-sweep:${res.triggeredRuns}/${res.scanned}`;
     }
+    if (kind === 'visibility-schedule-report-sweep') {
+      if (!this.visibilitySchedule) {
+        return 'visibility-schedule-report-sweep-skipped';
+      }
+      const res = await this.visibilitySchedule.runReportSweep();
+      return `visibility-schedule-report-sweep:${res.sent}/${res.scanned}`;
+    }
     if (kind === 'retention') {
       this.logger.log('article retention skipped; published articles are retained');
       return 'retention-skipped';

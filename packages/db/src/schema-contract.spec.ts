@@ -73,6 +73,7 @@ describe('schema migrations contract', () => {
       '20261203100000_geo_article_seo_metadata',
       '20261203120000_brand_media_tagging',
       '20261211090000_visibility_schedule',
+      '20261211140000_visibility_schedule_feishu_report',
     ]);
     const sql = readFileSync(
       resolve(migrationsDir, '20261116120000_init', 'migration.sql'),
@@ -283,6 +284,17 @@ describe('schema migrations contract', () => {
     expect(visScheduleSql).toContain('VisibilitySchedule_enabled_nextRunAt_idx');
     expect(visScheduleSql.toLowerCase()).not.toContain('drop table');
     expect(visScheduleSql.toLowerCase()).not.toContain('create extension');
+    const visReportSql = readFileSync(
+      resolve(migrationsDir, '20261211140000_visibility_schedule_feishu_report', 'migration.sql'),
+      'utf8',
+    );
+    expect(visReportSql).toContain('ADD COLUMN IF NOT EXISTS "scheduleBatchId"');
+    expect(visReportSql).toContain('VisibilityRun_tenantId_scheduleBatchId_idx');
+    expect(visReportSql).toContain('ADD COLUMN IF NOT EXISTS "autoReportEnabled"');
+    expect(visReportSql).toContain('ADD COLUMN IF NOT EXISTS "feishuWebhookEnc"');
+    expect(visReportSql).toContain('ADD COLUMN IF NOT EXISTS "feishuSecretEnc"');
+    expect(visReportSql.toLowerCase()).not.toContain('drop table');
+    expect(visReportSql.toLowerCase()).not.toContain('create extension');
     const schema = readFileSync(resolve(packageRoot, 'prisma/schema.prisma'), 'utf8');
     const models = [...schema.matchAll(/^model (\w+) \{/gm)].map((match) => match[1]);
     expect(models).toEqual(SCHEMA_MODELS);
