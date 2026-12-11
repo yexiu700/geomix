@@ -257,6 +257,7 @@ export function VisibilityRunsTab(props: VisibilityRunsTabProps): JSX.Element {
                 <TruncText text={safeTitle} lines={1} />
               </button>
               {row.triggerType === 'RETEST' ? <StatusBadge tone="active" label="复测" /> : null}
+              {row.triggerType === 'SCHEDULED' ? <StatusBadge tone="success" label="定时" /> : null}
             </div>
           );
         },

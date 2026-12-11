@@ -87,6 +87,7 @@ export type LoadedRunRow = Prisma.VisibilityRunGetPayload<{
 
 export type VisibilityRunCreateWithSamplingInput = ParsedVisibilityRunV2CreateInput & {
   sampleCount?: 1 | 3;
+  enqueueDelayMs?: number;
 };
 
 @Injectable()
@@ -586,7 +587,14 @@ export class VisibilityRunLifecycleService {
         });
       }, TX_OPTIONS);
 
-      await this.enqueuer.enqueueVisibilityRun({ tenantId, runId });
+      if (input.enqueueDelayMs && input.enqueueDelayMs > 0) {
+        await this.enqueuer.enqueueVisibilityRun(
+          { tenantId, runId },
+          { delayMs: input.enqueueDelayMs },
+        );
+      } else {
+        await this.enqueuer.enqueueVisibilityRun({ tenantId, runId });
+      }
     } catch (error) {
       if (isUniqueViolation(error)) {
         const winner = await this.prisma.scoped.visibilityRun.findFirst({

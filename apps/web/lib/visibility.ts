@@ -17,6 +17,8 @@ import {
   type VisibilityRunListResponse,
   type VisibilityRunRetryInput,
   type VisibilityRunV2CreateInput,
+  type VisibilityScheduleRecord,
+  type VisibilityScheduleUpsertInput,
 } from '@geomix/shared';
 import { authorizedV2Request } from './api';
 import type { SessionStorageLike } from './session';
@@ -325,6 +327,40 @@ export function fetchVisibilityNearMiss(
     buildBrandVisPath(brandId, '/near-miss', query),
     {
       method: 'GET',
+      storage: options?.storage,
+      signal: options?.signal,
+    },
+  );
+}
+
+export function fetchVisibilitySchedule(
+  brandId: string,
+  market: GeoMarket,
+  options?: VisibilityClientOptions,
+): Promise<VisibilityScheduleRecord> {
+  const query = new URLSearchParams({ market });
+  return authorizedV2Request<VisibilityScheduleRecord>(
+    buildBrandVisPath(brandId, '/schedule', query),
+    {
+      method: 'GET',
+      storage: options?.storage,
+      signal: options?.signal,
+    },
+  );
+}
+
+export function updateVisibilitySchedule(
+  brandId: string,
+  market: GeoMarket,
+  payload: VisibilityScheduleUpsertInput,
+  options?: VisibilityClientOptions,
+): Promise<VisibilityScheduleRecord> {
+  const query = new URLSearchParams({ market });
+  return authorizedV2Request<VisibilityScheduleRecord>(
+    buildBrandVisPath(brandId, '/schedule', query),
+    {
+      method: 'PUT',
+      body: payload,
       storage: options?.storage,
       signal: options?.signal,
     },

@@ -273,6 +273,11 @@ export class QueueRuntime implements OnModuleInit, OnModuleDestroy {
       { kind: 'retest-schedule-sweep' },
       { repeat: { pattern: '*/15 * * * *' }, jobId: 'retest-schedule-sweep' },
     );
+    await queue.add(
+      'visibility-schedule-sweep',
+      { kind: 'visibility-schedule-sweep' },
+      { repeat: { pattern: '*/5 * * * *' }, jobId: 'visibility-schedule-sweep' },
+    );
   }
 }
 

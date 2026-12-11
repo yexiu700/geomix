@@ -161,6 +161,10 @@
       "types": "./dist/visibility-ranking.d.ts",
       "default": "./dist/visibility-ranking.js"
     },
+    "./visibility-schedule": {
+      "types": "./dist/visibility-schedule.d.ts",
+      "default": "./dist/visibility-schedule.js"
+    },
     "./visibility-schemas": {
       "types": "./dist/visibility-schemas.d.ts",
       "default": "./dist/visibility-schemas.js"

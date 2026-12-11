@@ -114,6 +114,13 @@ enum MediaTagStatus {
 enum VisibilityTriggerType {
   MANUAL
   RETEST
+  SCHEDULED
+}
+
+enum VisibilityScheduleCadence {
+  WEEKLY
+  BIWEEKLY
+  MONTHLY
 }
 
 enum GeoBriefSource {
@@ -278,6 +285,7 @@ model Tenant {
   visibilityRetrievedSources VisibilityRetrievedSource[]
   geoRoiReports              GeoRoiReport[]
   extensionAccessTokens      ExtensionAccessToken[]
+  visibilitySchedules        VisibilitySchedule[]
 }
 
 model User {
@@ -512,6 +520,7 @@ model Brand {
   geoVariantJobs             GeoVariantJob[]
   visibilityRetrievedSources VisibilityRetrievedSource[]
   geoRoiReports              GeoRoiReport[]
+  visibilitySchedules        VisibilitySchedule[]
 
   @@unique([tenantId, name])
   @@index([tenantId, createdAt])
@@ -550,6 +559,7 @@ model BrandMarket {
   geoVariantJobs             GeoVariantJob[]
   visibilityRetrievedSources VisibilityRetrievedSource[]
   geoRoiReports              GeoRoiReport[]
+  visibilitySchedules        VisibilitySchedule[]
 
   @@unique([brandId, market])
   @@index([tenantId, brandId])
@@ -1152,4 +1162,33 @@ model ExtensionAccessToken {
 
   @@index([tenantId, revokedAt])
   @@index([userId, createdAt])
+}
+
+model VisibilitySchedule {
+  id               String                    @id @default(cuid())
+  tenantId         String
+  tenant           Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  brandId          String
+  brand            Brand                     @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  brandMarketId    String
+  brandMarket      BrandMarket               @relation(fields: [brandMarketId], references: [id], onDelete: Cascade)
+  enabled          Boolean                   @default(false)
+  cadence          VisibilityScheduleCadence @default(WEEKLY)
+  dayOfWeek        Int                       @default(5)
+  hour             Int                       @default(12)
+  minute           Int                       @default(0)
+  timezone         String                    @default("Asia/Shanghai")
+  productLineIds   String[]                  @default([])
+  engines          String[]                  @default([])
+  nextRunAt        DateTime?
+  lastTriggeredAt  DateTime?
+  lastStatus       String?
+  lastSkipReason   String?
+  consecutiveSkips Int                       @default(0)
+  createdAt        DateTime                  @default(now())
+  updatedAt        DateTime                  @updatedAt
+
+  @@unique([brandId, brandMarketId])
+  @@index([enabled, nextRunAt])
+  @@index([tenantId, brandId])
 }

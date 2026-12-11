@@ -771,3 +771,114 @@
   font-size: 12px;
   color: var(--gm-fg-2);
 }
+
+/* ===================== Scheduled Visibility Drawer & Button ===================== */
+.gm-vis-schedule-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gm-vis-schedule-btn--active {
+  border-color: var(--gm-accent-border, var(--gm-accent));
+  color: var(--gm-accent);
+  background: var(--gm-accent-subtle, transparent);
+}
+
+.gm-vis-schedule-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gm-success);
+  flex-shrink: 0;
+}
+
+.gm-vis-schedule-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.gm-vis-schedule-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gm-vis-schedule-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.gm-vis-schedule-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gm-text-primary);
+}
+
+.gm-vis-schedule-hint {
+  font-size: 12px;
+  color: var(--gm-text-secondary);
+}
+
+.gm-vis-schedule-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.gm-vis-schedule-tz {
+  width: 100%;
+}
+
+.gm-vis-schedule-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--gm-radius-sm, 6px);
+  background: var(--gm-surface-elevated, var(--gm-surface));
+}
+
+.gm-vis-schedule-status-box {
+  padding: 12px;
+  border-radius: var(--gm-radius-sm, 6px);
+  background: var(--gm-surface-elevated, var(--gm-surface));
+}
+
+.gm-vis-schedule-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--gm-text-primary);
+}
+
+.gm-vis-schedule-status-key {
+  color: var(--gm-text-secondary);
+}
+
+.gm-vis-schedule-skip-reason {
+  font-size: 12px;
+  color: var(--gm-text-secondary);
+  line-height: 1.5;
+}
+
+.gm-vis-schedule-warn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--gm-radius-sm, 6px);
+  background: color-mix(in srgb, var(--gm-warning) 10%, transparent);
+  color: var(--gm-warning);
+  font-size: 12px;
+}
+
+.gm-vis-schedule-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

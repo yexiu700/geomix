@@ -43,6 +43,7 @@ export const REQUIRED_TENANT_MODELS = [
   'VisibilityRetrievedSource',
   'GeoRoiReport',
   'ExtensionAccessToken',
+  'VisibilitySchedule',
 ] as const;
 
 export const NULLABLE_TENANT_MODELS = [] as const;

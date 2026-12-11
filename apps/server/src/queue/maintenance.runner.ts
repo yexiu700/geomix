@@ -4,10 +4,11 @@ import { CrawlProbeService } from '../distribution/crawl-probe.service';
 import { RetestSchedulerService } from '../distribution/retest-scheduler.service';
 import { VisibilityEngineHealthService } from '../visibility/visibility-engine-health.service';
 import { VisibilityRunRunner } from '../visibility/visibility-run.runner';
+import { VisibilityScheduleService } from '../visibility/visibility-schedule.service';
 import { WorkDriver } from './work-driver';
 
 /**
- * 维护队列负责对账、任务恢复、远端可见度引擎健康探测、T+1 爬虫体检、T+7/14/30 定时复测以及清理占位。
+ * 维护队列负责对账、任务恢复、远端可见度引擎健康探测、T+1 爬虫体检、T+7/14/30 定时复测、品牌周期定时观测以及清理占位。
  */
 @Injectable()
 export class MaintenanceRunner {
@@ -28,6 +29,9 @@ export class MaintenanceRunner {
     @Optional()
     @Inject(VisibilityRunRunner)
     private readonly visibilityRunner?: VisibilityRunRunner,
+    @Optional()
+    @Inject(VisibilityScheduleService)
+    private readonly visibilitySchedule?: VisibilityScheduleService,
   ) {}
 
   async run(kind: string): Promise<string> {
@@ -77,6 +81,13 @@ export class MaintenanceRunner {
       }
       const res = await this.retestScheduler.runDueSweep();
       return `retest-schedule-sweep:${res.triggered}/${res.scanned}`;
+    }
+    if (kind === 'visibility-schedule-sweep') {
+      if (!this.visibilitySchedule) {
+        return 'visibility-schedule-sweep-skipped';
+      }
+      const res = await this.visibilitySchedule.runDueSweep();
+      return `visibility-schedule-sweep:${res.triggeredRuns}/${res.scanned}`;
     }
     if (kind === 'retention') {
       this.logger.log('article retention skipped; published articles are retained');

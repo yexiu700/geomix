@@ -454,7 +454,7 @@ export type RunRowForMapper = {
   name: string;
   engines: string[];
   prompts: string[];
-  triggerType?: 'MANUAL' | 'RETEST';
+  triggerType?: 'MANUAL' | 'RETEST' | 'SCHEDULED';
   retestArticleId?: string | null;
   briefsGeneratedAt?: Date | null;
   totalChecks: number;
