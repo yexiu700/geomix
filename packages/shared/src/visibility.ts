@@ -154,3 +154,4 @@ export type {
 } from './visibility-schemas';
 
 export * from './visibility-queries';
+export * from './visibility-schedule';

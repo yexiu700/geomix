@@ -43,6 +43,7 @@ const SCHEMA_MODELS = [
   'VisibilityRetrievedSource',
   'GeoRoiReport',
   'ExtensionAccessToken',
+  'VisibilitySchedule',
 ];
 
 describe('schema migrations contract', () => {
@@ -71,6 +72,7 @@ describe('schema migrations contract', () => {
       '20261126090000_geomix_product_lines_budget_cap',
       '20261203100000_geo_article_seo_metadata',
       '20261203120000_brand_media_tagging',
+      '20261211090000_visibility_schedule',
     ]);
     const sql = readFileSync(
       resolve(migrationsDir, '20261116120000_init', 'migration.sql'),
@@ -270,6 +272,17 @@ describe('schema migrations contract', () => {
     expect(mediaTagSql).toContain('ON DELETE SET NULL');
     expect(mediaTagSql.toLowerCase()).not.toContain('drop table');
     expect(mediaTagSql.toLowerCase()).not.toContain('create extension');
+    const visScheduleSql = readFileSync(
+      resolve(migrationsDir, '20261211090000_visibility_schedule', 'migration.sql'),
+      'utf8',
+    );
+    expect(visScheduleSql).toContain("ADD VALUE IF NOT EXISTS 'SCHEDULED'");
+    expect(visScheduleSql).toContain('CREATE TYPE "VisibilityScheduleCadence" AS ENUM');
+    expect(visScheduleSql).toContain('CREATE TABLE IF NOT EXISTS "VisibilitySchedule"');
+    expect(visScheduleSql).toContain('VisibilitySchedule_brandId_brandMarketId_key');
+    expect(visScheduleSql).toContain('VisibilitySchedule_enabled_nextRunAt_idx');
+    expect(visScheduleSql.toLowerCase()).not.toContain('drop table');
+    expect(visScheduleSql.toLowerCase()).not.toContain('create extension');
     const schema = readFileSync(resolve(packageRoot, 'prisma/schema.prisma'), 'utf8');
     const models = [...schema.matchAll(/^model (\w+) \{/gm)].map((match) => match[1]);
     expect(models).toEqual(SCHEMA_MODELS);

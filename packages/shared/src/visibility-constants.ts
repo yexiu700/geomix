@@ -104,7 +104,7 @@ export function findDisallowedMarketEngines(
   return engines.filter((engine) => !isEngineAllowedForMarket(engine, market));
 }
 
-export const VISIBILITY_TRIGGER_TYPES = ['MANUAL', 'RETEST'] as const;
+export const VISIBILITY_TRIGGER_TYPES = ['MANUAL', 'RETEST', 'SCHEDULED'] as const;
 
 export type VisibilityTriggerType = (typeof VISIBILITY_TRIGGER_TYPES)[number];
 

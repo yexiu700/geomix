@@ -1,8 +1,9 @@
 'use client';
 
-import type { GeoMarket } from '@geomix/shared';
+import type { GeoMarket, VisibilityScheduleRecord } from '@geomix/shared';
 import {
   BRAND_MAX_COMPETITORS,
+  formatVisibilityScheduleSummary,
   isNoAiOverviewObservation,
   isNonCounterableCitationUrl,
   readProductLineMarketCompetitors,
@@ -13,7 +14,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { updateBrandMarket, updateBrandProductLine } from '../../lib/brands';
 import { GEO_MARKET_SHORT } from '../../lib/short-labels';
 import { invalidateFreshness, useTabFreshness } from '../../lib/tab-freshness';
-import { filterEnginesForMarket, isSafeHttpUrl } from '../../lib/visibility';
+import {
+  fetchVisibilitySchedule,
+  filterEnginesForMarket,
+  isSafeHttpUrl,
+} from '../../lib/visibility';
 import {
   selectActiveBrand,
   selectActiveBrandMarket,
@@ -35,6 +40,7 @@ import { VisibilityCitationsTab } from './visibility-citations-tab';
 import { VisibilityNearMissPanel } from './visibility-near-miss-panel';
 import { VisibilityOverviewTab } from './visibility-overview-tab';
 import { VisibilityRunsTab } from './visibility-runs-tab';
+import { VisibilityScheduleDrawer } from './visibility-schedule-drawer';
 import {
   DAY_WINDOWS,
   buildVisibilityContextKey,
@@ -57,6 +63,38 @@ export function VisibilityWorkspace(): JSX.Element {
   const readOnly = Boolean(consoleCtx?.readOnly);
 
   const [activeTab, setActiveTab] = useState<VisibilityTabKey>(() => readInitialTab());
+  const [schedule, setSchedule] = useState<VisibilityScheduleRecord | null>(null);
+  const [scheduleLoading, setScheduleLoading] = useState(false);
+  const [scheduleDrawerOpen, setScheduleDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    if (!activeBrandId || !activeBrandMarket?.id) {
+      setSchedule(null);
+      setScheduleLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setScheduleLoading(true);
+    fetchVisibilitySchedule(activeBrandId, activeMarket, { signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setSchedule(res);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setSchedule(null);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setScheduleLoading(false);
+        }
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [activeBrandId, activeBrandMarket?.id, activeMarket, state.contextEpoch]);
 
   const currentContextKey = buildVisibilityContextKey(
     activeBrandId,
@@ -779,6 +817,10 @@ export function VisibilityWorkspace(): JSX.Element {
     },
   ];
 
+  const scheduleButtonLabel = schedule?.enabled
+    ? formatVisibilityScheduleSummary(schedule)
+    : '定时观测';
+
   return (
     <section
       className="gm-vis-page"
@@ -813,6 +855,21 @@ export function VisibilityWorkspace(): JSX.Element {
                 </button>
               ))}
             </div>
+            <Button
+              size="small"
+              data-testid="visibility-schedule-btn"
+              className={
+                schedule?.enabled
+                  ? 'gm-vis-schedule-btn gm-vis-schedule-btn--active'
+                  : 'gm-vis-schedule-btn'
+              }
+              onClick={() => setScheduleDrawerOpen(true)}
+            >
+              {schedule?.enabled ? (
+                <span className="gm-vis-schedule-dot" aria-hidden="true" />
+              ) : null}
+              {scheduleButtonLabel}
+            </Button>
             {missingMarket && !readOnly ? (
               <Button size="small" onClick={() => consoleCtx?.openEnableMarketModal(missingMarket)}>
                 {missingMarket === 'GLOBAL' ? '开启海外' : '开启国内'}
@@ -847,6 +904,22 @@ export function VisibilityWorkspace(): JSX.Element {
         items={tabItems}
         className="gm-vis-tabs"
       />
+
+      {/* Scheduled Visibility Configuration Drawer */}
+      {activeBrandId ? (
+        <VisibilityScheduleDrawer
+          open={scheduleDrawerOpen}
+          brandId={activeBrandId}
+          market={activeMarket}
+          schedule={schedule}
+          loading={scheduleLoading}
+          productLines={brandProductLines}
+          engines={telemetry.engines}
+          readOnly={readOnly}
+          onClose={() => setScheduleDrawerOpen(false)}
+          onSaved={(saved) => setSchedule(saved)}
+        />
+      ) : null}
 
       {/* M3 Diagnosis-to-Brief Drawer */}
       <GeoBriefDrawer

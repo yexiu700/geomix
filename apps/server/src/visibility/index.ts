@@ -3,6 +3,7 @@ export * from './visibility-raw-meta';
 export * from './visibility-collector.service';
 export * from './visibility-judge.service';
 export * from './visibility-near-miss.service';
+export * from './visibility-schedule.service';
 export * from './visibility-run.runner';
 export * from './visibility.service';
 export * from './visibility.controller';

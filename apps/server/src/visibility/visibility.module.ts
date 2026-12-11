@@ -17,6 +17,7 @@ import { VisibilityJudgeService } from './visibility-judge.service';
 import { VISIBILITY_RUN_HANDLER, VisibilityRunRunner } from './visibility-run.runner';
 import { VisibilityNearMissService } from './visibility-near-miss.service';
 import { VisibilityRunLifecycleService } from './visibility-run-lifecycle.service';
+import { VisibilityScheduleService } from './visibility-schedule.service';
 import { VisibilityService } from './visibility.service';
 
 @Module({
@@ -31,6 +32,7 @@ import { VisibilityService } from './visibility.service';
     VisibilityEngineHealthService,
     VisibilityJudgeService,
     VisibilityRunLifecycleService,
+    VisibilityScheduleService,
     VisibilityAnalyticsService,
     VisibilityNearMissService,
     VisibilityService,
@@ -45,6 +47,7 @@ import { VisibilityService } from './visibility.service';
     VisibilityCollectorService,
     VisibilityEngineHealthService,
     VisibilityJudgeService,
+    VisibilityScheduleService,
     VisibilityNearMissService,
     VisibilityService,
     VisibilityRunRunner,

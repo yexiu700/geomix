@@ -8,6 +8,7 @@ import {
   Inject,
   Param,
   Post,
+  Put,
   Query,
   Req,
   UseGuards,
@@ -22,6 +23,7 @@ import {
   visibilityRunBulkDeleteSchema,
   visibilityRunRetrySchema,
   visibilityRunV2CreateSchema,
+  visibilityScheduleUpsertSchema,
   visibilityV2CitationQuerySchema,
   visibilityV2OpportunitiesQuerySchema,
   visibilityV2OverviewQuerySchema,
@@ -41,6 +43,7 @@ import { parseBrandId, parseMarket, requireAuth } from '../brands/brands.http-ut
 import { ApiError } from '../common/api-error';
 import { parseBody } from '../common/parse-body';
 import { VisibilityNearMissService } from './visibility-near-miss.service';
+import { VisibilityScheduleService } from './visibility-schedule.service';
 import { VisibilityService } from './visibility.service';
 
 function readVisibilityId(raw: string, label = '编号'): string {
@@ -107,6 +110,7 @@ export class VisibilityController {
   constructor(
     @Inject(VisibilityService) private readonly visibility: VisibilityService,
     @Inject(VisibilityNearMissService) private readonly nearMissService: VisibilityNearMissService,
+    @Inject(VisibilityScheduleService) private readonly scheduleService: VisibilityScheduleService,
   ) {}
 
   // ===================== Engines =====================
@@ -322,5 +326,28 @@ export class VisibilityController {
     }
     const parsed = parseBody(nearMissQuerySchema, cleaned);
     return ok(await this.nearMissService.listNearMiss(brandId, parsed));
+  }
+
+  // ===================== Schedule =====================
+
+  @Get('schedule')
+  async getSchedule(@Param('brandId') brandIdRaw: string, @Query() query: Record<string, unknown>) {
+    const brandId = parseBrandId(brandIdRaw);
+    const market = parseOptionalMarket(flattenQuery(query).market);
+    return ok(await this.scheduleService.getSchedule(brandId, market));
+  }
+
+  @Put('schedule')
+  @HttpCode(200)
+  @UseGuards(TenantActiveGuard)
+  async upsertSchedule(
+    @Param('brandId') brandIdRaw: string,
+    @Query() query: Record<string, unknown>,
+    @Body() body: unknown,
+  ) {
+    const brandId = parseBrandId(brandIdRaw);
+    const market = parseOptionalMarket(flattenQuery(query).market);
+    const parsed = parseBody(visibilityScheduleUpsertSchema, body);
+    return ok(await this.scheduleService.upsertSchedule(brandId, parsed, market));
   }
 }

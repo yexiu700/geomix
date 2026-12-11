@@ -52,6 +52,7 @@ import { VisibilityCollectorService } from '../visibility/visibility-collector.s
 import { VisibilityEngineHealthService } from '../visibility/visibility-engine-health.service';
 import { VisibilityJudgeService } from '../visibility/visibility-judge.service';
 import { VisibilityRunLifecycleService } from '../visibility/visibility-run-lifecycle.service';
+import { VisibilityScheduleService } from '../visibility/visibility-schedule.service';
 import {
   VISIBILITY_RUN_COMPLETE_HOOKS,
   VISIBILITY_RUN_ENQUEUER,
@@ -139,6 +140,7 @@ export class QueueModule {
         VisibilityEngineHealthService,
         VisibilityJudgeService,
         VisibilityRunLifecycleService,
+        VisibilityScheduleService,
         VisibilityAnalyticsService,
         VisibilityService,
         CrawlProbeService,
@@ -198,6 +200,7 @@ export class QueueModule {
         VARIANT_JOB_ENQUEUER,
         VARIANT_JOB_HANDLER,
         VisibilityRunLifecycleService,
+        VisibilityScheduleService,
         CrawlProbeService,
         RetestSchedulerService,
         SecretBox,
