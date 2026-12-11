@@ -19,6 +19,9 @@ describe('MaintenanceRunner v2.1 sweeps', () => {
     expect(await runner.run('crawl-probe-sweep')).toBe('crawl-probe-sweep-skipped');
     expect(await runner.run('retest-schedule-sweep')).toBe('retest-schedule-sweep-skipped');
     expect(await runner.run('visibility-schedule-sweep')).toBe('visibility-schedule-sweep-skipped');
+    expect(await runner.run('visibility-schedule-report-sweep')).toBe(
+      'visibility-schedule-report-sweep-skipped',
+    );
   });
 
   it('delegates crawl-probe-sweep, retest-schedule-sweep, and visibility-schedule-sweep to injected services', async () => {
@@ -50,6 +53,14 @@ describe('MaintenanceRunner v2.1 sweeps', () => {
         skippedInsufficientPoints: 0,
         failed: 0,
       })),
+      runReportSweep: vi.fn(async () => ({
+        scanned: 2,
+        claimed: 1,
+        sent: 1,
+        skippedWaiting: 1,
+        skippedAllFailed: 0,
+        failed: 0,
+      })),
     } as unknown as VisibilityScheduleService;
 
     const runner = new MaintenanceRunner(
@@ -70,5 +81,10 @@ describe('MaintenanceRunner v2.1 sweeps', () => {
 
     expect(await runner.run('visibility-schedule-sweep')).toBe('visibility-schedule-sweep:4/2');
     expect(visibilitySchedule.runDueSweep).toHaveBeenCalledTimes(1);
+
+    expect(await runner.run('visibility-schedule-report-sweep')).toBe(
+      'visibility-schedule-report-sweep:1/2',
+    );
+    expect(visibilitySchedule.runReportSweep).toHaveBeenCalledTimes(1);
   });
 });

@@ -18,6 +18,8 @@ import {
   type VisibilityRunRetryInput,
   type VisibilityRunV2CreateInput,
   type VisibilityScheduleRecord,
+  type VisibilityScheduleTestWebhookInput,
+  type VisibilityScheduleTestWebhookResponse,
   type VisibilityScheduleUpsertInput,
 } from '@geomix/shared';
 import { authorizedV2Request } from './api';
@@ -360,6 +362,24 @@ export function updateVisibilitySchedule(
     buildBrandVisPath(brandId, '/schedule', query),
     {
       method: 'PUT',
+      body: payload,
+      storage: options?.storage,
+      signal: options?.signal,
+    },
+  );
+}
+
+export function testVisibilityScheduleWebhook(
+  brandId: string,
+  market: GeoMarket,
+  payload: VisibilityScheduleTestWebhookInput,
+  options?: VisibilityClientOptions,
+): Promise<VisibilityScheduleTestWebhookResponse> {
+  const query = new URLSearchParams({ market });
+  return authorizedV2Request<VisibilityScheduleTestWebhookResponse>(
+    buildBrandVisPath(brandId, '/schedule/test-webhook', query),
+    {
+      method: 'POST',
       body: payload,
       storage: options?.storage,
       signal: options?.signal,

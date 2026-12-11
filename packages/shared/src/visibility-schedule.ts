@@ -77,6 +77,65 @@ export const VISIBILITY_SCHEDULE_DEFAULTS = {
 export const VISIBILITY_SCHEDULE_RECENT_RUN_WINDOW_MS = 6 * 60 * 60 * 1000;
 export const VISIBILITY_SCHEDULE_DRIFT_WINDOW_MS = 6 * 60 * 60 * 1000;
 export const VISIBILITY_SCHEDULE_CONSECUTIVE_SKIP_ALERT_THRESHOLD = 2;
+export const VISIBILITY_SCHEDULE_REPORT_WAIT_TIMEOUT_MS = 45 * 60 * 1000;
+
+export const VISIBILITY_SCHEDULE_REPORT_PUSH_STATUSES = [
+  'SENT',
+  'SKIPPED_ALL_FAILED',
+  'SKIPPED_NO_WEBHOOK',
+  'FAILED',
+] as const;
+export type VisibilityScheduleReportPushStatus =
+  (typeof VISIBILITY_SCHEDULE_REPORT_PUSH_STATUSES)[number];
+
+export const VISIBILITY_SCHEDULE_REPORT_PUSH_STATUS_LABELS: Record<
+  VisibilityScheduleReportPushStatus,
+  string
+> = {
+  SENT: '已推送',
+  SKIPPED_ALL_FAILED: '全失败未推送',
+  SKIPPED_NO_WEBHOOK: '未配置飞书 Webhook',
+  FAILED: '推送失败',
+};
+
+const ALLOWED_FEISHU_WEBHOOK_HOSTS = new Set(['open.feishu.cn', 'open.larksuite.com']);
+const FEISHU_WEBHOOK_PATH_RE = /^\/open-apis\/bot\/v2\/hook\/[A-Za-z0-9_-]{8,128}$/;
+
+/**
+ * 严格校验飞书 / Lark 机器人 Webhook URL（防 SSRF）：
+ * 仅允许 HTTPS + open.feishu.cn / open.larksuite.com + /open-apis/bot/v2/hook/<token>，
+ * 禁止端口、用户信息、查询参数、片段或任意第三方/内网地址。
+ */
+export function isAllowedFeishuWebhookUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  if (parsed.username || parsed.password || parsed.port) return false;
+  if (parsed.search || parsed.hash) return false;
+  if (!ALLOWED_FEISHU_WEBHOOK_HOSTS.has(parsed.hostname.toLowerCase())) return false;
+  return FEISHU_WEBHOOK_PATH_RE.test(parsed.pathname);
+}
+
+/**
+ * 脱敏展示飞书 Webhook URL，例如 `https://open.feishu.cn/open-apis/bot/v2/hook/****2517`。
+ */
+export function maskFeishuWebhookUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!isAllowedFeishuWebhookUrl(trimmed)) {
+    return 'https://open.feishu.cn/open-apis/bot/v2/hook/****';
+  }
+  const parsed = new URL(trimmed);
+  const segments = parsed.pathname.split('/');
+  const token = segments[segments.length - 1] ?? '';
+  const tail = token.length >= 4 ? token.slice(-4) : '';
+  return `${parsed.origin}/open-apis/bot/v2/hook/****${tail}`;
+}
 
 export function isValidIanaTimeZone(tz: string): boolean {
   const trimmed = tz.trim();
@@ -107,10 +166,51 @@ export const visibilityScheduleUpsertSchema = z.object({
     .max(50)
     .default([]),
   engines: z.array(z.enum(VISIBILITY_ENGINE_KEYS)).max(VISIBILITY_ENGINE_KEYS.length).default([]),
+  autoReportEnabled: z.boolean().optional().default(false),
+  reportTitlePrefix: z.string().trim().max(80).nullable().optional(),
+  feishuWebhookUrl: z
+    .string()
+    .trim()
+    .max(512)
+    .refine((value) => value === '' || isAllowedFeishuWebhookUrl(value), {
+      message:
+        '飞书 Webhook URL 仅支持 https://open.feishu.cn/open-apis/bot/v2/hook/... 或 open.larksuite.com',
+    })
+    .optional(),
+  feishuSecret: z.string().trim().max(256).optional(),
+  clearFeishuWebhook: z.boolean().optional().default(false),
+  clearFeishuSecret: z.boolean().optional().default(false),
 });
 
 export type VisibilityScheduleUpsertInput = z.input<typeof visibilityScheduleUpsertSchema>;
 export type ParsedVisibilityScheduleUpsertInput = z.infer<typeof visibilityScheduleUpsertSchema>;
+
+export const visibilityScheduleTestWebhookSchema = z.object({
+  feishuWebhookUrl: z
+    .string()
+    .trim()
+    .max(512)
+    .refine((value) => value === '' || isAllowedFeishuWebhookUrl(value), {
+      message:
+        '飞书 Webhook URL 仅支持 https://open.feishu.cn/open-apis/bot/v2/hook/... 或 open.larksuite.com',
+    })
+    .optional(),
+  feishuSecret: z.string().trim().max(256).optional(),
+  reportTitlePrefix: z.string().trim().max(80).nullable().optional(),
+});
+
+export type VisibilityScheduleTestWebhookInput = z.input<
+  typeof visibilityScheduleTestWebhookSchema
+>;
+export type ParsedVisibilityScheduleTestWebhookInput = z.infer<
+  typeof visibilityScheduleTestWebhookSchema
+>;
+
+export type VisibilityScheduleTestWebhookResponse = {
+  ok: boolean;
+  errorCode: number | null;
+  message: string;
+};
 
 export type VisibilityScheduleRecord = {
   id: string | null;
@@ -131,6 +231,17 @@ export type VisibilityScheduleRecord = {
   lastStatus: VisibilityScheduleStatus | string | null;
   lastSkipReason: string | null;
   consecutiveSkips: number;
+  autoReportEnabled: boolean;
+  reportTitlePrefix: string | null;
+  feishuWebhookConfigured: boolean;
+  feishuWebhookMasked: string | null;
+  feishuSecretConfigured: boolean;
+  lastReportBatchId: string | null;
+  lastReportId: string | null;
+  lastReportPushStatus: VisibilityScheduleReportPushStatus | string | null;
+  lastReportPushError: string | null;
+  lastReportPushedAt: string | null;
+  lastReportShareUrl: string | null;
   updatedAt: string | null;
 };
 
@@ -374,4 +485,8 @@ export function buildVisibilityScheduleIdempotencyKey(
   productLineId?: string | null,
 ): string {
   return `schedule:${scheduleId}:${periodKey}:${productLineId?.trim() || 'default'}`;
+}
+
+export function buildVisibilityScheduleBatchId(scheduleId: string, periodKey: string): string {
+  return `schedbatch:${scheduleId}:${periodKey}`;
 }

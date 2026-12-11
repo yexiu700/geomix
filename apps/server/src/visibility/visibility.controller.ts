@@ -23,6 +23,7 @@ import {
   visibilityRunBulkDeleteSchema,
   visibilityRunRetrySchema,
   visibilityRunV2CreateSchema,
+  visibilityScheduleTestWebhookSchema,
   visibilityScheduleUpsertSchema,
   visibilityV2CitationQuerySchema,
   visibilityV2OpportunitiesQuerySchema,
@@ -349,5 +350,19 @@ export class VisibilityController {
     const market = parseOptionalMarket(flattenQuery(query).market);
     const parsed = parseBody(visibilityScheduleUpsertSchema, body);
     return ok(await this.scheduleService.upsertSchedule(brandId, parsed, market));
+  }
+
+  @Post('schedule/test-webhook')
+  @HttpCode(200)
+  @UseGuards(TenantActiveGuard)
+  async testScheduleWebhook(
+    @Param('brandId') brandIdRaw: string,
+    @Query() query: Record<string, unknown>,
+    @Body() body: unknown,
+  ) {
+    const brandId = parseBrandId(brandIdRaw);
+    const market = parseOptionalMarket(flattenQuery(query).market);
+    const parsed = parseBody(visibilityScheduleTestWebhookSchema, body ?? {});
+    return ok(await this.scheduleService.testWebhook(brandId, parsed, market));
   }
 }

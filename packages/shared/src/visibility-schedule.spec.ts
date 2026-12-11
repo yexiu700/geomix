@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildVisibilityScheduleBatchId,
   buildVisibilityScheduleIdempotencyKey,
   computeNextRunAfterExecution,
   computeNextVisibilityScheduleRunAt,
   formatVisibilitySchedulePeriodKey,
   formatVisibilityScheduleSummary,
+  isAllowedFeishuWebhookUrl,
   isValidIanaTimeZone,
+  maskFeishuWebhookUrl,
   visibilityScheduleUpsertSchema,
 } from './visibility-schedule';
 
@@ -16,6 +19,38 @@ describe('visibility-schedule', () => {
     expect(isValidIanaTimeZone('UTC')).toBe(true);
     expect(isValidIanaTimeZone('Mars/Olympus')).toBe(false);
     expect(isValidIanaTimeZone('')).toBe(false);
+  });
+
+  it('strictly validates Feishu/Lark webhook URLs against SSRF and masks tokens', () => {
+    expect(
+      isAllowedFeishuWebhookUrl('https://open.feishu.cn/open-apis/bot/v2/hook/abc12345-6789-abcd'),
+    ).toBe(true);
+    expect(
+      isAllowedFeishuWebhookUrl(
+        'https://open.larksuite.com/open-apis/bot/v2/hook/abc12345-6789-abcd',
+      ),
+    ).toBe(true);
+    // Reject HTTP, internal IPs, third-party domains, query strings, ports, path traversal
+    expect(
+      isAllowedFeishuWebhookUrl('http://open.feishu.cn/open-apis/bot/v2/hook/abc12345-6789'),
+    ).toBe(false);
+    expect(isAllowedFeishuWebhookUrl('https://127.0.0.1/open-apis/bot/v2/hook/abc12345')).toBe(
+      false,
+    );
+    expect(
+      isAllowedFeishuWebhookUrl('https://evil.example.com/open-apis/bot/v2/hook/abc12345'),
+    ).toBe(false);
+    expect(
+      isAllowedFeishuWebhookUrl('https://open.feishu.cn/open-apis/bot/v2/hook/abc12345?foo=bar'),
+    ).toBe(false);
+    expect(
+      isAllowedFeishuWebhookUrl('https://open.feishu.cn:8443/open-apis/bot/v2/hook/abc12345'),
+    ).toBe(false);
+
+    expect(
+      maskFeishuWebhookUrl('https://open.feishu.cn/open-apis/bot/v2/hook/abc12345-6789-9999'),
+    ).toBe('https://open.feishu.cn/open-apis/bot/v2/hook/****9999');
+    expect(buildVisibilityScheduleBatchId('sch_1', '2026-W50')).toBe('schedbatch:sch_1:2026-W50');
   });
 
   it('parses schedule upsert schema with defaults', () => {
@@ -29,6 +64,9 @@ describe('visibility-schedule', () => {
       timezone: 'Asia/Shanghai',
       productLineIds: [],
       engines: [],
+      autoReportEnabled: false,
+      clearFeishuWebhook: false,
+      clearFeishuSecret: false,
     });
   });
 

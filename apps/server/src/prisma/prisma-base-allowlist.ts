@@ -68,5 +68,5 @@ export const PRISMA_BASE_ALLOWLIST: Readonly<Record<string, PrismaBaseAllowance>
     txOrRaw: 3,
   },
   'visibility/visibility-run.runner.ts': { category: 'worker', direct: 5, txOrRaw: 6 },
-  'visibility/visibility-schedule.service.ts': { category: 'worker', direct: 1, txOrRaw: 0 },
+  'visibility/visibility-schedule.service.ts': { category: 'worker', direct: 2, txOrRaw: 0 },
 };
